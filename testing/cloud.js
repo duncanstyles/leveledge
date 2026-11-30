@@ -1,6 +1,7 @@
 // cloud.js
 import { difficultyMatrix, getStarRating, getShaftTwist, calculateImpactForce, calculateTrueDwell, calculatePendulumDelta } from './kinematics.js';
-import { showToast, formatOffset, buildCastRowHTML } from './utils.js';
+import { showToast, formatOffset, buildCastRowHTML, formatTargetHitMissHTML } from './utils.js';
+import { updateDashboardData, clearDashboardData } from './dashboard.js';
 
 const SUPABASE_URL = 'https://ymqqthvgfsrdmairukfi.supabase.co';
 const SUPABASE_ANON_KEY = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InltcXF0aHZnZnNyZG1haXJ1a2ZpIiwicm9sZSI6ImFub24iLCJpYXQiOjE3ODM3NjIxMjQsImV4cCI6MjA5OTMzODEyNH0.IXf5VkCCVgBBRzmfD4BLOq_xNEcyhcySmDySq677E-E';
@@ -11,14 +12,13 @@ export let playerProfile = null;
 export let playerMallets = [];   // Array of { role, nickname, last_connected_at, mallet: {...} }
 export let activeMallet = null;    // Currently active physical mallet record
 
-let performanceChartInstance = null;
-
 export function setCurrentUser(user) {
     currentUser = user;
     if (!user) {
         playerProfile = null;
         playerMallets = [];
         activeMallet = null;
+        clearDashboardData();
     }
 }
 
@@ -87,8 +87,8 @@ function readPreferencesFromDOM() {
 
 function applyPreferencesToDOM(prefs) {
     if (!prefs) return;
-    const setCheck = (id, val) => { const el = document.getElementById(id); if (el && val !== undefined) el.checked = !!val; };
-    const setVal   = (id, val) => { const el = document.getElementById(id); if (el && val !== undefined) el.value = val; };
+    const setCheck = (id, val) => { const el = document.getElementById(id); if (el && val != null) el.checked = !!val; };
+    const setVal   = (id, val) => { const el = document.getElementById(id); if (el && val != null && val !== '') el.value = val; };;
 
     setCheck('darkThemeCheck', prefs.darkTheme);
     setCheck('soundCheck', prefs.soundEnabled);
@@ -209,6 +209,25 @@ export async function fetchPlayerMallets() {
     return playerMallets;
 }
 
+function doesFlashProfileMatch(flashProfile, mallet) {
+    if (!flashProfile || !mallet) return false;
+    const eq = (a, b, eps) => Math.abs((a ?? 0) - (b ?? 0)) <= eps;
+    return (
+        Boolean(flashProfile.isCalibrated) === Boolean(mallet.is_calibrated) &&
+        eq(flashProfile.w, mallet.matrix_w ?? 1.0, 1e-4) &&
+        eq(flashProfile.x, mallet.matrix_x ?? 0.0, 1e-4) &&
+        eq(flashProfile.y, mallet.matrix_y ?? 0.0, 1e-4) &&
+        eq(flashProfile.z, mallet.matrix_z ?? 0.0, 1e-4) &&
+        eq(flashProfile.headLength_cm, mallet.head_length_cm ?? 27.6, 1e-2) &&
+        eq(flashProfile.faceWidth_cm, mallet.face_width_cm ?? 6.0, 1e-2) &&
+        eq(flashProfile.handleLength_cm, mallet.handle_length_cm ?? 91.4, 1e-2) &&
+        eq(flashProfile.mass_g, mallet.mass_g ?? 1000, 0.1) &&
+        eq(flashProfile.offsetY_cm, mallet.offset_y_cm ?? 5.5, 1e-2) &&
+        eq(flashProfile.offsetZ_cm, mallet.offset_z_cm ?? 10.0, 1e-2) &&
+        eq(flashProfile.sweetSpot_cm, mallet.sweet_spot_cm ?? 1.5, 1e-2)
+    );
+}
+
 /**
  * Reconciles a newly connected BLE mallet across:
  *   1) Xiao Onboard Internal Flash (flashProfile)
@@ -250,7 +269,7 @@ export async function syncConnectedMallet(bleMac, bleName, flashProfile) {
             };
         } else if (localCached) {
             resolved = localCached;
-            if (window.bleManager?.isConnected()) {
+            if (window.bleManager?.isConnected() && !doesFlashProfileMatch(flashProfile, resolved)) {
                 await window.bleManager.writeMalletProfile({
                     isCalibrated: !!resolved.is_calibrated,
                     w: resolved.matrix_w, x: resolved.matrix_x, y: resolved.matrix_y, z: resolved.matrix_z,
@@ -433,8 +452,8 @@ export async function syncConnectedMallet(bleMac, bleName, flashProfile) {
         }
     }
 
-    // Push authoritative profile to Xiao flash so hardware & cloud always match
-    if (window.bleManager?.isConnected()) {
+    // Only write to Xiao flash if onboard profile differs from cloud (preserves flash endurance)
+    if (window.bleManager?.isConnected() && !doesFlashProfileMatch(flashProfile, cloudMallet)) {
         await window.bleManager.writeMalletProfile({
             isCalibrated: !!cloudMallet.is_calibrated,
             w: cloudMallet.matrix_w,
@@ -869,7 +888,7 @@ function buildCloudCastPayload(c, index, swingId, isoTimestamp, currentTempo, ct
         impact_twist: c.impactTwist !== null && c.impactTwist !== undefined ? parseFloat(c.impactTwist.toFixed(2)) : null,
         face_to_path_deg: faceToPathDeg,
         strike_angle_deg: c.aoaDeg !== undefined && c.aoaDeg !== null ? parseFloat(c.aoaDeg.toFixed(2)) : null,
-        deflection_deg: c.isStrike && c.deflectionDeg !== undefined && c.deflectionDeg !== null
+        deflection_deg: !c.isWhiff && c.deflectionDeg !== undefined && c.deflectionDeg !== null
             ? parseFloat(c.deflectionDeg.toFixed(2))
             : null,
         true_launch_deg: c.trueLaunchDeg !== undefined && c.trueLaunchDeg !== null
@@ -963,6 +982,7 @@ export async function fetchCloudTraining() {
     container.innerHTML = '<div class="text-muted text-center p-5">Fetching cloud swings...</div>';
     
     if (!currentUser) {
+        clearDashboardData();
         container.innerHTML = '<div class="text-muted text-center p-5">Please log in to view Cloud Swings.</div>';
         return;
     }
@@ -975,9 +995,12 @@ export async function fetchCloudTraining() {
         .limit(1000);
 
     if (error || !casts || casts.length === 0) { 
+        clearDashboardData();
         container.innerHTML = '<div class="text-muted text-center p-5">No cloud swings found.</div>'; 
         return; 
     }
+
+    updateDashboardData(casts, playerMallets);
 
     let uniqueSwingIds = [...new Set(casts.map(c => c.swing_id).filter(id => id))].slice(0, 100);
     let recentCasts = casts.filter(c => uniqueSwingIds.includes(c.swing_id));
@@ -993,96 +1016,6 @@ export async function fetchCloudTraining() {
         }
         sessions[sId].push(c);
     });
-
-    let sumPDelta = 0, sumDev = 0, sumFace = 0;
-    let countPDelta = 0, countDev = 0, countFace = 0;
-
-    const distanceBuckets = [2, 4, 6, 8, 10, 12, 14, 16, 18, 20];
-    let attemptsPerBucket = {2:0, 4:0, 6:0, 8:0, 10:0, 12:0, 14:0, 16:0, 18:0, 20:0};
-    let hitsPerBucket = {2:0, 4:0, 6:0, 8:0, 10:0, 12:0, 14:0, 16:0, 18:0, 20:0};
-
-    recentCasts.forEach(c => {
-        if (c.p_delta !== null && c.p_delta !== undefined) {
-            sumPDelta += c.p_delta; countPDelta++;
-        }
-        if (c.path_dev_cm !== null && c.path_dev_cm !== undefined) {
-            sumDev += c.path_dev_cm; countDev++;
-        }
-        if (c.plane_twist !== null && c.plane_twist !== undefined) {
-            sumFace += Math.abs(c.plane_twist); countFace++;
-        }
-
-        if (c.true_acc_range !== null && c.est_dist_m !== null) {
-            distanceBuckets.forEach(d => {
-                if (c.est_dist_m >= d) {
-                    attemptsPerBucket[d]++;
-                    if (c.true_acc_range >= d) {
-                        hitsPerBucket[d]++;
-                    }
-                }
-            });
-        }
-    });
-
-    let accuracyData = distanceBuckets.map(d => {
-        return attemptsPerBucket[d] > 0 ? (hitsPerBucket[d] / attemptsPerBucket[d] * 100) : 0;
-    });
-
-    if (countPDelta > 0) document.getElementById('dash-avg-pdelta').innerText = (sumPDelta / countPDelta).toFixed(1) + ' cm';
-    if (countDev > 0) document.getElementById('dash-avg-dev').innerText = (sumDev / countDev).toFixed(1) + ' cm';
-    if (countFace > 0) document.getElementById('dash-avg-face').innerText = '±' + (sumFace / countFace).toFixed(1) + '°';
-
-    document.getElementById('performance-dashboard').classList.remove('hidden');
-    
-    if (window.Chart) {
-        const ctx = document.getElementById('performanceChart');
-        if (performanceChartInstance) performanceChartInstance.destroy();
-        
-        performanceChartInstance = new Chart(ctx, {
-            type: 'bar',
-            data: {
-                labels: distanceBuckets.map(d => d + 'm'),
-                datasets: [{
-                    label: 'Hit Percentage (%)',
-                    data: accuracyData,
-                    backgroundColor: 'rgba(56, 189, 248, 0.4)',
-                    borderColor: '#38bdf8',
-                    borderWidth: 1,
-                    borderRadius: 4
-                }]
-            },
-            options: {
-                responsive: true,
-                maintainAspectRatio: false,
-                scales: {
-                    y: {
-                        type: 'linear',
-                        display: true,
-                        position: 'left',
-                        min: 0,
-                        max: 100,
-                        title: { display: true, text: 'Accuracy (%)', color: '#94a3b8' },
-                        grid: { color: 'rgba(200,200,200,0.1)' }
-                    },
-                    x: {
-                        title: { display: true, text: 'Target Distance', color: '#94a3b8' },
-                        grid: { display: false }
-                    }
-                },
-                plugins: {
-                    legend: { display: false },
-                    tooltip: {
-                        callbacks: {
-                            label: function(context) {
-                                let d = distanceBuckets[context.dataIndex];
-                                return `${hitsPerBucket[d]} hits / ${attemptsPerBucket[d]} attempts (${context.parsed.y.toFixed(0)}%)`;
-                            }
-                        }
-                    }
-                }
-            }
-        });
-    }
 
     container.innerHTML = '';
     const showRawData = document.getElementById('showCloudDataCheck')?.checked;
@@ -1110,31 +1043,7 @@ export async function fetchCloudTraining() {
             const formattedDist = Number.isInteger(distM) ? `${distM}` : `${parseFloat(distM.toFixed(1))}`;
             const targetLabelStr = `TARGET: ${formattedDist}m`;
 
-            let hitMissStr = `N/A`;
-            if (cast.isWhiff) {
-                hitMissStr = `Mishit`;
-            } else {
-                let launchRads = cast.trueLaunchRads;
-                if ((launchRads === undefined || launchRads === null || isNaN(launchRads)) &&
-                    cast.trueLaunchDeg !== undefined && cast.trueLaunchDeg !== null && !isNaN(cast.trueLaunchDeg)) {
-                    launchRads = cast.trueLaunchDeg * (Math.PI / 180.0);
-                }
-                if (launchRads !== undefined && launchRads !== null && !isNaN(launchRads)) {
-                    let lateralCm = (distM * 100.0) * Math.sin(launchRads);
-                    let centerDistCm = Math.abs(lateralCm);
-                    const BALL_DIAMETER_CM = 9.2;
-                    if (centerDistCm <= BALL_DIAMETER_CM) {
-                        let side = centerDistCm < 0.5 ? '' : (lateralCm > 0 ? ' L' : ' R');
-                        let distStr = centerDistCm < 0.5 ? '0cm' : `${Math.round(centerDistCm)}cm${side}`;
-                        hitMissStr = `<span class="text-success">Hit ${distStr}</span>`;
-                    } else {
-                        let missEdgeCm = centerDistCm - BALL_DIAMETER_CM;
-                        let side = lateralCm > 0 ? ' L' : ' R';
-                        let distStr = missEdgeCm < 1.0 ? `${missEdgeCm.toFixed(1)}cm${side}` : `${Math.round(missEdgeCm)}cm${side}`;
-                        hitMissStr = `<span class="text-danger">Miss ${distStr}</span>`;
-                    }
-                }
-            }
+            const hitMissStr = formatTargetHitMissHTML(cast, distM);
 
             let velStr = cast.passSpeed ? `${(cast.passSpeed * 3.6).toFixed(1)} kph` : `--`;
             let locStr = `N/A`;
@@ -1166,8 +1075,8 @@ export async function fetchCloudTraining() {
             let leanStr = (cast.lean !== undefined && cast.lean !== null)
                 ? `${cast.lean.toFixed(1)}° ${cast.leanDir || ''}`.trim()
                 : `N/A`;
-            let deflStr = (cast.isStrike && cast.deflectionDeg !== undefined && cast.deflectionDeg !== null)
-                ? fmtSignedDeg(cast.deflectionDeg)
+            let deflStr = (!cast.isWhiff && cast.deflectionDeg !== undefined && cast.deflectionDeg !== null)
+                ? `${cast.isStrike ? '' : '~'}${fmtSignedDeg(cast.deflectionDeg)}`
                 : `N/A`;
             let strikeForceStr = cast.isStrike
                 ? `${((cast.passForce || calculateImpactForce(cast.passSpeed || 0, massKg)) / 1000).toFixed(2)} kN`

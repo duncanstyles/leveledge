@@ -1,33 +1,30 @@
 // audio.js
 
 export let audioCtx; 
-export let oscillator; 
-export let gainNode; 
+export let oscillator = null; 
+export let gainNode = null; 
 export let isAudioInitialized = false; 
 export let isSoundEnabled = true;
 
 // Helper to toggle state safely from main.js
 export function toggleSoundState(enabled) {
     isSoundEnabled = enabled;
-    if (!isSoundEnabled && isAudioInitialized && gainNode && audioCtx) {
-        gainNode.gain.setTargetAtTime(0, audioCtx.currentTime, 0.05);
+    if (isAudioInitialized && audioCtx) {
+        if (!isSoundEnabled && audioCtx.state === 'running') {
+            audioCtx.suspend().catch(() => {});
+        } else if (isSoundEnabled && audioCtx.state === 'suspended') {
+            audioCtx.resume().catch(() => {});
+        }
     }
 }
 
 export function initAudio() {
     if (!isAudioInitialized) { 
         audioCtx = new (window.AudioContext || window.webkitAudioContext)(); 
-        oscillator = audioCtx.createOscillator(); 
-        gainNode = audioCtx.createGain();
-        oscillator.type = 'sine'; 
-        oscillator.frequency.value = 440; 
-        gainNode.gain.value = 0; 
-        oscillator.connect(gainNode); 
-        gainNode.connect(audioCtx.destination); 
-        oscillator.start(); 
         isAudioInitialized = true;
-    } else { 
-        audioCtx.resume(); 
+    }
+    if (isSoundEnabled && audioCtx.state === 'suspended') {
+        audioCtx.resume().catch(() => {});
     }
 }
 

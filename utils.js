@@ -53,7 +53,7 @@ export function buildCastRowHTML(c, castIndex, swingIndex, isCloud = false) {
     
     // formatOffset is already in utils.js, so we can call it directly
     let pDeltaStr = `PΔ: ${formatOffset(c.pDelta)}`;
-    let accRange = (c.isStrike && c.trueAccRange !== undefined && c.trueAccRange !== null) ? c.trueAccRange : c.estAccRange;
+    let accRange = (c.trueAccRange !== undefined && c.trueAccRange !== null) ? c.trueAccRange : c.estAccRange;
     let launchDeg = (c.trueLaunchDeg !== undefined && c.trueLaunchDeg !== null)
         ? c.trueLaunchDeg
         : ((c.trueLaunchRads ?? c.estLaunchRads ?? 0) * (180 / Math.PI));
@@ -107,4 +107,43 @@ export function buildCastRowHTML(c, castIndex, swingIndex, isCloud = false) {
         </div>
         
     </div>`;
+}
+
+export function formatTargetHitMissHTML(cast, targetDistM = 5.0) {
+    if (!cast || cast.isWhiff) return `Mishit`;
+
+    let launchRads = cast.trueLaunchRads;
+    if (launchRads === undefined || launchRads === null || isNaN(launchRads)) {
+        if (cast.trueLaunchDeg !== undefined && cast.trueLaunchDeg !== null && !isNaN(cast.trueLaunchDeg)) {
+            launchRads = cast.trueLaunchDeg * (Math.PI / 180.0);
+        } else {
+            return `N/A`;
+        }
+    }
+
+    const distM = (targetDistM !== undefined && targetDistM !== null && !isNaN(targetDistM)) ? targetDistM : 5.0;
+    const lateralCm = (distM * 100.0) * Math.sin(launchRads);
+    const centerDistCm = Math.abs(lateralCm);
+    const BALL_DIAMETER_CM = 9.2; // 46mm + 46mm combined radii of both balls
+
+    if (centerDistCm <= BALL_DIAMETER_CM) {
+        if (cast.estDist !== undefined && cast.estDist !== null && !isNaN(cast.estDist) && cast.estDist < distM) {
+            const shortM = distM - cast.estDist;
+            const shortStr = shortM >= 1.0
+                ? `${shortM.toFixed(1)}m`
+                : `${Math.max(1, Math.round(shortM * 100))}cm`;
+            return `<span class="text-danger">Short ${shortStr}</span>`;
+        }
+        const strikePointOffsetCm = centerDistCm * 0.5;
+        const side = strikePointOffsetCm < 0.25 ? '' : (lateralCm > 0 ? ' L' : ' R');
+        const distStr = strikePointOffsetCm < 0.25
+            ? '0cm'
+            : (strikePointOffsetCm < 1.0 ? `${strikePointOffsetCm.toFixed(1)}cm${side}` : `${Math.round(strikePointOffsetCm)}cm${side}`);
+        return `<span class="text-success">Hit ${distStr}</span>`;
+    } else {
+        const missEdgeCm = centerDistCm - BALL_DIAMETER_CM;
+        const side = lateralCm > 0 ? ' L' : ' R';
+        const distStr = missEdgeCm < 1.0 ? `${missEdgeCm.toFixed(1)}cm${side}` : `${Math.round(missEdgeCm)}cm${side}`;
+        return `<span class="text-danger">Miss ${distStr}</span>`;
+    }
 }

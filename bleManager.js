@@ -381,10 +381,12 @@ class LevelEdgeBLEManager {
         if (header === 66 && data.byteLength >= 5) { 
             const compressed_V = data.getUint8(1); 
             const voltage_mV = (compressed_V * 5) + 3000;
-            const isCharging = data.getUint8(2) === 1; 
+            const chargeState = data.getUint8(2); // 0 = battery, 1 = charging, 2 = charged
+            const isCharging = chargeState === 1;
+            const isCharged  = chargeState === 2;
             const availStrikes = data.getUint16(3, true); 
             
-            if (this.onBatteryUpdate) this.onBatteryUpdate(voltage_mV, isCharging, availStrikes);
+            if (this.onBatteryUpdate) this.onBatteryUpdate(voltage_mV, isCharging, availStrikes, isCharged);
             return;
         }
 

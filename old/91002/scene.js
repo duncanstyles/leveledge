@@ -21,7 +21,10 @@ export const ghostBlock = new THREE.Group();
 export const ghostHeadJoint = new THREE.Group(); 
 
 export const targetEnvironmentGroup = new THREE.Group();
-export let ghostRail = new THREE.Mesh(new THREE.BufferGeometry(), new THREE.MeshBasicMaterial({ color: 0x38bdf8, transparent: true, opacity: 0.8 })); 
+export let ghostRail = new THREE.Line(
+    new THREE.BufferGeometry(),
+    new THREE.LineDashedMaterial({ color: 0x38bdf8, dashSize: 3, gapSize: 2, transparent: true, opacity: 0.85 })
+);
 export let floorGrid = new THREE.GridHelper(100, 40, 0x38bdf8, 0x94a3b8);
 
 function createScaledVerticalGrid(heightCm = 75, lengthCm = 200, stepCm = 2.5, centerColor = 0x38bdf8, gridColor = 0x94a3b8) {
@@ -76,7 +79,35 @@ export let handleMesh = null;      // NEW
 export let ghostHandleMesh = null; // NEW
 export let baseStlSize = new THREE.Vector3(1, 1, 1);
 export let impactLasers = [];
+export let activeTargetBallMesh = null;
+export let rollingBallMesh = null;
 export let controls = null;
+
+let ballAnimState = null;
+let explosionParticles = [];
+let droneCamEnabled = true;
+let droneCamActive = false;
+let droneSavedCamPos = null;
+let droneSavedTarget = null;
+
+export function setDroneCamEnabled(enabled) {
+    droneCamEnabled = !!enabled;
+    if (!droneCamEnabled) {
+        releaseDroneCamera(true);
+    }
+}
+
+export function releaseDroneCamera(restoreView = false) {
+    if (!droneCamActive) return;
+    droneCamActive = false;
+    if (restoreView && droneSavedCamPos && droneSavedTarget && controls) {
+        camera.position.copy(droneSavedCamPos);
+        controls.target.copy(droneSavedTarget);
+        controls.update();
+    }
+    droneSavedCamPos = null;
+    droneSavedTarget = null;
+}
 
 // --- TRAIL SETUP ---
 export const MAX_TRAIL_POINTS = 5000; 
@@ -300,27 +331,91 @@ export function drawStrikeLaser(cast) {
         direction.applyQuaternion(ghostPivot.quaternion);
     }
     
-    // 4. Extend the line forward 10 meters, and slightly backward into the mallet
-    let distance = 100.0; 
-    let endPos = startPos.clone().add(direction.clone().multiplyScalar(distance));
+    // 4. Target distance (for green target line & target ball) vs. actual hit distance (for red ball path line)
+    let isMatchActive = !document.getElementById('game-mode-dashboard')?.classList.contains('hidden');
+    let targetDistMeters = (cast.targetDistM !== undefined && cast.targetDistM !== null && !isNaN(cast.targetDistM))
+        ? cast.targetDistM
+        : (isMatchActive
+            ? (parseFloat(document.getElementById('matchDistSetup')?.value) || 10.0)
+            : (parseFloat(document.getElementById('trainerDistSetup')?.value) || 10.0));
+    let targetDistance = (targetDistMeters * 100.0) + 4.6;
+
+    let hitDistMeters = Math.max(0.2, cast.estDist ?? targetDistMeters);
+    let actualDistance = (hitDistMeters * 100.0) + 4.6;
+
+    let endPos = startPos.clone().add(direction.clone().multiplyScalar(actualDistance));
     let backPos = startPos.clone().add(direction.clone().multiplyScalar(-0.25)); 
 
-    // 5. Build the Red Dotted Line
-    let laserGeo = new THREE.BufferGeometry().setFromPoints([backPos, endPos]);
-    let laserMat = new THREE.LineDashedMaterial({
-        color: 0xff0000,
+    // 5. Build the Green Dashed Perfect Target Line (0° straight along target line)
+    let targetDir = new THREE.Vector3(0, 0, 1);
+    if (typeof ghostPivot !== 'undefined' && ghostPivot) {
+        targetDir.applyQuaternion(ghostPivot.quaternion);
+    }
+    let targetEndPos = startPos.clone().add(targetDir.clone().multiplyScalar(targetDistance));
+    let targetBackPos = startPos.clone().add(targetDir.clone().multiplyScalar(-0.25));
+
+    let targetGeo = new THREE.BufferGeometry().setFromPoints([targetBackPos, targetEndPos]);
+    let targetMat = new THREE.LineDashedMaterial({
+        color: 0x10b981,
         linewidth: 5,
-        dashSize: 1,
-        gapSize: 0.5,
+        dashSize: 4,
+        gapSize: 2,
         transparent: true,
-        opacity: 0.8
+        opacity: 0.75
     });
 
-    let laserMesh = new THREE.Line(laserGeo, laserMat);
-    laserMesh.computeLineDistances(); 
+    let targetMesh = new THREE.Line(targetGeo, targetMat);
+    targetMesh.computeLineDistances();
 
-    scene.add(laserMesh);         
-    impactLasers.push(laserMesh); 
+    scene.add(targetMesh);
+    impactLasers.push(targetMesh);
+
+    // 6. Add Virtual Target Ball on the Perfect Target Line at the Target Distance
+    let targetBallGeo = new THREE.SphereGeometry(4.6, 16, 12);
+    let targetBallMat = new THREE.MeshBasicMaterial({
+        color: 0x10b981,
+        wireframe: true,
+        transparent: true,
+        opacity: 0.75
+    });
+    let targetBallMesh = new THREE.Mesh(targetBallGeo, targetBallMat);
+    targetBallMesh.position.copy(targetEndPos);
+    scene.add(targetBallMesh);
+    impactLasers.push(targetBallMesh);
+    activeTargetBallMesh = targetBallMesh;
+
+    if (!cast.isWhiff) {
+        // 7. Build the Red Dotted Actual Ball Launch Line
+        let laserGeo = new THREE.BufferGeometry().setFromPoints([backPos, endPos]);
+        let laserMat = new THREE.LineDashedMaterial({
+            color: 0xff0000,
+            linewidth: 5,
+            dashSize: 4,
+            gapSize: 2,
+            transparent: true,
+            opacity: 0.8
+        });
+
+        let laserMesh = new THREE.Line(laserGeo, laserMat);
+        laserMesh.computeLineDistances(); 
+
+        scene.add(laserMesh);         
+        impactLasers.push(laserMesh); 
+
+        // 8. Add Red Striker Ball on the Actual Launch Line at the Target Distance
+        let launchTargetPos = startPos.clone().add(direction.clone().multiplyScalar(targetDistance));
+        let launchBallGeo = new THREE.SphereGeometry(4.6, 16, 12);
+        let launchBallMat = new THREE.MeshBasicMaterial({
+            color: 0xff0000,
+            wireframe: true,
+            transparent: true,
+            opacity: 0.85
+        });
+        rollingBallMesh = new THREE.Mesh(launchBallGeo, launchBallMat);
+        rollingBallMesh.userData.targetLinePos = launchTargetPos.clone();
+        rollingBallMesh.position.copy(launchTargetPos);
+        scene.add(rollingBallMesh);
+    }
 }
 
 function rebuildTraceTube(pts, hideBackswing) {
@@ -425,6 +520,7 @@ export function updateSmoothTrail(limitIndex = rawTracePoints.length) {
     // PERFORMANCE FIX: Check the UI toggle ONCE before the loop, not 5000 times!
     let hideBackswingToggle = document.getElementById('hideBackswingCheck');
     let hideBackswing = hideBackswingToggle ? hideBackswingToggle.checked : true;
+    let lastValidTangent = new THREE.Vector3(0, 0, 1);
     
     for (let i = 0; i <= sampleCount; i++) {
         if (i >= MAX_TRAIL_POINTS) break;
@@ -474,22 +570,40 @@ export function updateSmoothTrail(limitIndex = rawTracePoints.length) {
             rightPts.push(faceCenter.clone().add(vRightOffset));
             leftPts.push(faceCenter.clone().add(vLeftOffset));
 
-            let pathTangent = new THREE.Vector3();
-            let segmentLength = 0; 
-            
-            if (i < sampleCount) {
-                pathTangent.subVectors(smoothPoints[i+1], smoothPoints[i]);
-                segmentLength = pathTangent.length();
-                pathTangent.normalize();
-            } else {
-                pathTangent.subVectors(smoothPoints[i], smoothPoints[i-1]);
-                segmentLength = pathTangent.length();
-                pathTangent.normalize();
+            // Smoothed tangent over ±3 samples within the same swing direction (prevents impact-zone spikes)
+            let curForward = !!pts[idx1].isForward;
+            let iPrev = i;
+            let iNext = i;
+            for (let step = 1; step <= 3; step++) {
+                if (i - step >= 0) {
+                    let pIdx = Math.floor(((i - step) / sampleCount) * (pts.length - 1));
+                    if (!!pts[pIdx].isForward === curForward) iPrev = i - step;
+                }
+                if (i + step <= sampleCount) {
+                    let nIdx = Math.floor(((i + step) / sampleCount) * (pts.length - 1));
+                    if (!!pts[nIdx].isForward === curForward) iNext = i + step;
+                }
             }
-            
+
+            let pathTangent = new THREE.Vector3().subVectors(smoothPoints[iNext], smoothPoints[iPrev]);
+            let chordLen = pathTangent.length();
+            let segmentLength = chordLen / Math.max(1, iNext - iPrev);
+
+            if (chordLen > 0.2) {
+                pathTangent.divideScalar(chordLen);
+                if (!curForward) pathTangent.negate();
+                if (pathTangent.dot(vNormal) > 0.5) {
+                    lastValidTangent.copy(pathTangent);
+                } else {
+                    pathTangent.copy(lastValidTangent);
+                }
+            } else {
+                pathTangent.copy(lastValidTangent);
+            }
+
             let vUp = new THREE.Vector3(0, 1, 0).applyQuaternion(qInterp);
             let vLeft = new THREE.Vector3().crossVectors(vUp, pathTangent).normalize();
-            if (vLeft.lengthSq() < 0.001) vLeft = new THREE.Vector3(1,0,0).applyQuaternion(qInterp); 
+            if (vLeft.lengthSq() < 0.001) vLeft = new THREE.Vector3(1, 0, 0).applyQuaternion(qInterp);
 
             let progress = i / sampleCount; 
             let edgeFade = 1.0;
@@ -503,6 +617,7 @@ export function updateSmoothTrail(limitIndex = rawTracePoints.length) {
             }
 
             let totalLateralExposure = vNormal.dot(vLeft) * (activeOffsetZ * 2.0) * twistMagnifier * edgeFade * speedFade;
+            totalLateralExposure = Math.max(-15.0, Math.min(15.0, totalLateralExposure));
             
             let pRoot = faceCenter.clone();
             let pEdge = faceCenter.clone();
@@ -555,23 +670,29 @@ export function updateSmoothTrail(limitIndex = rawTracePoints.length) {
     twistRibbonGeometry.setDrawRange(0, twistVertexIndex);
 }
 
-export function rebuildArcPts(radius, halfAngleDeg = 60) {
-    let arcPts = []; 
-    // Shift the origin of the perfect ghost arc forward by malletHalfLength
-    let baseVec = new THREE.Vector3(0, -radius, activeOffsetZ); 
+export function rebuildArcPts(radius, halfAngleDeg = 60, faceZ = activeOffsetZ) {
+    let arcPts = [];
+    let zOrigin = (typeof faceZ === 'number' && !isNaN(faceZ)) ? faceZ : activeOffsetZ;
+    let baseVec = new THREE.Vector3(0, -radius, zOrigin);
     let maxDeg = Math.max(10, Math.min(110, halfAngleDeg || 60));
-    let step = Math.max(1, maxDeg / 30);
-    
-    for (let aDeg = -maxDeg; aDeg <= maxDeg + 0.001; aDeg += step) { 
-        let a = THREE.MathUtils.degToRad(aDeg); 
-        let v = baseVec.clone().applyAxisAngle(new THREE.Vector3(1,0,0), a); 
+    let steps = 60;
+
+    for (let i = 0; i <= steps; i++) {
+        let aDeg = -maxDeg + (2 * maxDeg * (i / steps));
+        let a = THREE.MathUtils.degToRad(aDeg);
+        let v = baseVec.clone().applyAxisAngle(new THREE.Vector3(1, 0, 0), a);
         arcPts.push(v);
     }
-    let curve = new THREE.CatmullRomCurve3(arcPts); let tubeGeo = new THREE.TubeGeometry(curve, 60, 0.15, 8, false); 
-    if (ghostRail.geometry) ghostRail.geometry.dispose(); ghostRail.geometry = tubeGeo;
+
+    let curve = new THREE.CatmullRomCurve3(arcPts);
+    let lineGeo = new THREE.BufferGeometry().setFromPoints(curve.getPoints(120));
+    if (ghostRail.geometry) ghostRail.geometry.dispose();
+    ghostRail.geometry = lineGeo;
+    ghostRail.computeLineDistances();
 }
 
 export function clearImpactLasers() {
+    ballAnimState = null;
     impactLasers.forEach(m => {
         scene.remove(m);
         // THE FIX: Explicitly destroy the geometry and material to prevent GPU memory leaks
@@ -579,6 +700,263 @@ export function clearImpactLasers() {
         if (m.material) m.material.dispose();
     }); 
     impactLasers.length = 0;
+    activeTargetBallMesh = null;
+    if (rollingBallMesh) {
+        scene.remove(rollingBallMesh);
+        if (rollingBallMesh.geometry) rollingBallMesh.geometry.dispose();
+        if (rollingBallMesh.material) rollingBallMesh.material.dispose();
+        rollingBallMesh = null;
+    }
 }
 
 export function setLoadedRadius(val) { loadedRadius = val; }
+
+export function positionGhostReferenceBehindBall(extensionCm = 0, faceZ = malletHalfLength) {
+    const safeExt = Number.isFinite(extensionCm) ? extensionCm : 0;
+    const zFace = (typeof faceZ === 'number' && !isNaN(faceZ)) ? faceZ : malletHalfLength;
+    ghostPivot.quaternion.identity();
+    ghostPivot.position.set(0, pivotBaseY + safeExt, 0);
+    ghostBlock.position.set(0, -(loadedRadius + safeExt), 0);
+    // Place front striking face (+malletHalfLength) flush against the back of the ball (zFace)
+    ghostHeadJoint.quaternion.identity();
+    ghostHeadJoint.position.set(0, 0, zFace - malletHalfLength);
+}
+
+export function resetGhostHeadToPivot() {
+    ghostHeadJoint.quaternion.identity();
+    ghostHeadJoint.position.set(0, 0, 0);
+}
+
+function spawnBallExplosion(centerPos) {
+    const colors = [0xff4500, 0xffae00, 0xef4444, 0x38bdf8, 0xffffff];
+    for (let i = 0; i < 48; i++) {
+        const size = 0.7 + Math.random() * 1.1;
+        const geo = new THREE.SphereGeometry(size, 6, 6);
+        const mat = new THREE.MeshBasicMaterial({
+            color: colors[i % colors.length],
+            transparent: true,
+            opacity: 1.0
+        });
+        const mesh = new THREE.Mesh(geo, mat);
+        mesh.position.copy(centerPos);
+
+        // Random outward velocity burst (cm/s) biased slightly upward
+        const theta = Math.random() * Math.PI * 2;
+        const phi = Math.random() * Math.PI * 0.65;
+        const speed = 60 + Math.random() * 180;
+        const vel = new THREE.Vector3(
+            Math.sin(phi) * Math.cos(theta) * speed,
+            Math.cos(phi) * speed + 40,
+            Math.sin(phi) * Math.sin(theta) * speed
+        );
+
+        scene.add(mesh);
+        explosionParticles.push({ mesh, vel, life: 1.0 });
+    }
+}
+
+export function resetBallRollAnimation(preImpact = false) {
+    ballAnimState = null;
+    releaseDroneCamera(false);
+    if (impactLasers[2]) impactLasers[2].visible = !preImpact;
+    if (virtualBall) virtualBall.visible = true;
+    if (rollingBallMesh) {
+        if (preImpact && virtualBall) {
+            rollingBallMesh.position.copy(virtualBall.position);
+        } else if (rollingBallMesh.userData.targetLinePos) {
+            rollingBallMesh.position.copy(rollingBallMesh.userData.targetLinePos);
+        }
+        rollingBallMesh.visible = true;
+    }
+    if (activeTargetBallMesh) {
+        activeTargetBallMesh.visible = true;
+    }
+    explosionParticles.forEach(p => {
+        scene.remove(p.mesh);
+        if (p.mesh.geometry) p.mesh.geometry.dispose();
+        if (p.mesh.material) p.mesh.material.dispose();
+    });
+    explosionParticles.length = 0;
+}
+
+export function startBallRollAnimation(cast, onBombHitCallback = null) {
+    if (!cast || !virtualBall) return;
+
+    // Ensure lasers, green target ball, and red striker ball exist
+    if (!activeTargetBallMesh || !rollingBallMesh) drawStrikeLaser(cast);
+    resetBallRollAnimation(true);
+
+    // Blue wireframe virtualBall remains stationary at startCenter
+    let startCenter = virtualBall.position.clone();
+    let targetHomePos = activeTargetBallMesh
+        ? activeTargetBallMesh.position.clone()
+        : startCenter.clone();
+
+    let launchRads = cast.trueLaunchRads || 0;
+    let dir = new THREE.Vector3(0, 0, 1).applyAxisAngle(new THREE.Vector3(0, 1, 0), launchRads);
+    if (typeof ghostPivot !== 'undefined' && ghostPivot) {
+        dir.applyQuaternion(ghostPivot.quaternion);
+    }
+    dir.normalize();
+
+    let isMatchActive = !document.getElementById('game-mode-dashboard')?.classList.contains('hidden');
+    let targetDistMeters = (cast.targetDistM !== undefined && cast.targetDistM !== null && !isNaN(cast.targetDistM))
+        ? cast.targetDistM
+        : (isMatchActive
+            ? (parseFloat(document.getElementById('matchDistSetup')?.value) || 10.0)
+            : (parseFloat(document.getElementById('trainerDistSetup')?.value) || 10.0));
+    let targetDistCm = targetDistMeters * 100.0;
+    let targetLinePos = startCenter.clone().addScaledVector(dir, targetDistCm);
+
+    // Ensure a hit shot always travels at least to the green target ball so it never stops millimeter-short
+    let totalDistM = Math.max(0.25, cast.estDist ?? 2.0);
+    let totalDistCm = totalDistM * 100.0;
+    if (cast.isHit && totalDistCm < targetDistCm + 5.0) {
+        totalDistCm = targetDistCm + 5.0;
+    }
+
+    // Pace roll duration so acceleration & lawn-drag deceleration are clearly visible (1.2s to 3.2s)
+    let stopTimeSec = Math.max(1.2, Math.min(3.2, Math.sqrt(totalDistCm / 100.0) * 0.85));
+
+    // Place the red ball at the strike point to begin rolling
+    if (rollingBallMesh) {
+        rollingBallMesh.position.copy(startCenter);
+        rollingBallMesh.visible = true;
+    }
+
+    if (droneCamEnabled && !droneCamActive) {
+        droneCamActive = true;
+        droneSavedCamPos = camera.position.clone();
+        droneSavedTarget = controls ? controls.target.clone() : new THREE.Vector3(0, pivotBaseY - loadedRadius, 0);
+    }
+
+    ballAnimState = {
+        startPos: startCenter,
+        targetHomePos,
+        targetLinePos,
+        dir,
+        totalDistCm,
+        stopTimeSec,
+        elapsedSec: 0,
+        exploded: false,
+        postExplosionTimer: 0,
+        onBombHit: onBombHitCallback
+    };
+}
+
+export function updateBallAndExplosionAnimation(dtSec, onAnimationComplete = null) {
+    // 1. Update rolling red ball & explosion state
+    if (ballAnimState) {
+        if (!ballAnimState.exploded) {
+            ballAnimState.elapsedSec += dtSec;
+            let u = Math.min(1.0, ballAnimState.elapsedSec / ballAnimState.stopTimeSec);
+
+            // Exact constant-deceleration kinematics: v(u) = v0*(1 - u), s(u) = D*(2u - u^2)
+            // Starts at full launch speed (2*D/T) and decelerates linearly to 0 m/s at u = 1
+            let traveledCm = ballAnimState.totalDistCm * (2.0 * u - u * u);
+
+            if (rollingBallMesh) {
+                rollingBallMesh.visible = true;
+                rollingBallMesh.position.copy(ballAnimState.startPos).addScaledVector(ballAnimState.dir, traveledCm);
+            }
+
+            // Check collision with the green target ball (two 4.6cm radius balls touch at 9.2cm center distance)
+            if (rollingBallMesh && activeTargetBallMesh && activeTargetBallMesh.visible) {
+                let distToTarget = rollingBallMesh.position.distanceTo(activeTargetBallMesh.position);
+                if (distToTarget <= 9.5) {
+                    ballAnimState.exploded = true;
+                    ballAnimState.postExplosionTimer = 0;
+                    let boomPos = rollingBallMesh.position.clone().lerp(activeTargetBallMesh.position, 0.5);
+                    rollingBallMesh.visible = false;
+                    activeTargetBallMesh.visible = false;
+                    spawnBallExplosion(boomPos);
+                    if (typeof ballAnimState.onBombHit === 'function') {
+                        ballAnimState.onBombHit();
+                    }
+                }
+            }
+
+            // Once the red ball comes to a complete stop, return it to its spot on the red line beside the green ball
+            if (!ballAnimState.exploded && u >= 1.0) {
+                if (rollingBallMesh) {
+                    rollingBallMesh.position.copy(ballAnimState.targetLinePos);
+                    rollingBallMesh.visible = true;
+                }
+                ballAnimState = null;
+                if (typeof onAnimationComplete === 'function') onAnimationComplete();
+            }
+        } else {
+            // After explosion finishes (~1.1s), restore both balls at the target distance on their respective lines
+            ballAnimState.postExplosionTimer += dtSec;
+            if (ballAnimState.postExplosionTimer >= 1.1) {
+                if (activeTargetBallMesh) {
+                    activeTargetBallMesh.position.copy(ballAnimState.targetHomePos);
+                    activeTargetBallMesh.visible = true;
+                }
+                if (rollingBallMesh) {
+                    rollingBallMesh.position.copy(ballAnimState.targetLinePos);
+                    rollingBallMesh.visible = true;
+                }
+                ballAnimState = null;
+                if (typeof onAnimationComplete === 'function') onAnimationComplete();
+            }
+        }
+        if (impactLasers[2]) impactLasers[2].visible = !ballAnimState;
+    }
+
+    // 1b. Update Drone Follow camera while ball is rolling or exploding
+    if (droneCamActive && controls) {
+        if (ballAnimState) {
+            const currentBallPos = (rollingBallMesh && rollingBallMesh.visible)
+                ? rollingBallMesh.position
+                : ballAnimState.startPos;
+            const forwardDir = ballAnimState.dir;
+            const followDistCm = 38.0;
+            const followHeightCm = 24.0;
+            const lookAheadCm = 45.0;
+
+            const desiredCamPos = currentBallPos.clone()
+                .addScaledVector(forwardDir, -followDistCm)
+                .add(new THREE.Vector3(0, followHeightCm, 0));
+
+            const desiredLookAt = currentBallPos.clone()
+                .addScaledVector(forwardDir, lookAheadCm)
+                .add(new THREE.Vector3(0, 2.0, 0));
+
+            const blend = Math.min(1.0, dtSec * 6.0);
+            camera.position.lerp(desiredCamPos, blend);
+            controls.target.lerp(desiredLookAt, blend);
+            controls.update();
+        } else {
+            releaseDroneCamera(true);
+        }
+    }
+
+    // 2. Update 3D explosion shrapnel particles
+    for (let i = explosionParticles.length - 1; i >= 0; i--) {
+        let p = explosionParticles[i];
+        p.life -= dtSec * 0.85;
+        if (p.life <= 0) {
+            scene.remove(p.mesh);
+            if (p.mesh.geometry) p.mesh.geometry.dispose();
+            if (p.mesh.material) p.mesh.material.dispose();
+            explosionParticles.splice(i, 1);
+            continue;
+        }
+
+        // Apply gravity (-350 cm/s^2) and air drag
+        p.vel.y -= 350.0 * dtSec;
+        p.vel.multiplyScalar(Math.max(0, 1.0 - 1.5 * dtSec));
+        p.mesh.position.addScaledVector(p.vel, dtSec);
+
+        // Bounce off lawn plane (-loadedRadius + pivotBaseY)
+        let floorY = pivotBaseY - loadedRadius + 0.5;
+        if (p.mesh.position.y < floorY) {
+            p.mesh.position.y = floorY;
+            p.vel.y = Math.abs(p.vel.y) * 0.45;
+        }
+
+        p.mesh.material.opacity = Math.max(0, p.life);
+        p.mesh.scale.setScalar(Math.max(0.2, p.life));
+    }
+}

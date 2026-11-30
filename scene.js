@@ -337,7 +337,7 @@ export function drawStrikeLaser(cast) {
         ? cast.targetDistM
         : (isMatchActive
             ? (parseFloat(document.getElementById('matchDistSetup')?.value) || 10.0)
-            : (parseFloat(document.getElementById('trainerDistSetup')?.value) || 10.0));
+            : (parseFloat(document.getElementById('trainerDistSetup')?.value) || 5.0));
     let targetDistance = (targetDistMeters * 100.0) + 4.6;
 
     let hitDistMeters = Math.max(0.2, cast.estDist ?? targetDistMeters);
@@ -418,6 +418,10 @@ export function drawStrikeLaser(cast) {
     }
 }
 
+let trailDrawMap = [];
+let lastTrailPointCount = 0;
+let lastRibbonSampleCount = 0;
+
 function rebuildTraceTube(pts, hideBackswing) {
     let runs = [];
     let currentRun = [];
@@ -431,6 +435,7 @@ function rebuildTraceTube(pts, hideBackswing) {
             let q = p.rot || new THREE.Quaternion();
             let vNormal = new THREE.Vector3(0, 0, 1).applyQuaternion(q);
             currentRun.push({
+                ptIdx: i,
                 facePos: p.pos.clone().addScaledVector(vNormal, malletHalfLength),
                 color: p.color
             });
@@ -443,6 +448,9 @@ function rebuildTraceTube(pts, hideBackswing) {
     let allIndices = [];
     let vertexOffset = 0;
     const radialSegments = 8;
+    const indicesPerStep = radialSegments * 6;
+
+    trailDrawMap = new Array(pts.length + 1).fill(0);
 
     for (let r = 0; r < runs.length; r++) {
         let run = runs[r];
@@ -470,11 +478,27 @@ function rebuildTraceTube(pts, hideBackswing) {
             }
         }
 
+        const runIndexStart = allIndices.length;
         let idxArr = tube.index.array;
         for (let k = 0; k < idxArr.length; k++) allIndices.push(idxArr[k] + vertexOffset);
+        const runIndexEnd = allIndices.length;
+
+        // Map each raw point index in this run to its exact tube triangle index count
+        for (let m = 0; m < run.length; m++) {
+            const stepsUpToM = Math.round((m / (run.length - 1)) * segSteps);
+            const drawCount = Math.min(runIndexStart + stepsUpToM * indicesPerStep, runIndexEnd);
+            trailDrawMap[run[m].ptIdx + 1] = drawCount;
+        }
 
         vertexOffset += tube.attributes.position.count;
         tube.dispose();
+    }
+
+    // Forward-fill skipped (backswing) indices so scrubbing is always monotonic
+    for (let i = 1; i < trailDrawMap.length; i++) {
+        if (trailDrawMap[i] < trailDrawMap[i - 1]) {
+            trailDrawMap[i] = trailDrawMap[i - 1];
+        }
     }
 
     let mergedGeo = new THREE.BufferGeometry();
@@ -482,14 +506,44 @@ function rebuildTraceTube(pts, hideBackswing) {
         mergedGeo.setAttribute('position', new THREE.Float32BufferAttribute(allPositions, 3));
         mergedGeo.setAttribute('color', new THREE.Float32BufferAttribute(allColors, 3));
         mergedGeo.setIndex(allIndices);
+        mergedGeo.setDrawRange(0, allIndices.length);
     }
     if (trailLine.geometry) trailLine.geometry.dispose();
     trailLine.geometry = mergedGeo;
 }
 
+// Zero-allocation GPU clip for smooth 60 FPS replay & scrubbing
+export function setTrailDrawLimit(limitIndex = rawTracePoints.length) {
+    if (!trailDrawMap || trailDrawMap.length === 0) {
+        if (trailLine.geometry) trailLine.geometry.setDrawRange(0, 0);
+        ribbonGeometry.setDrawRange(0, 0);
+        twistRibbonGeometry.setDrawRange(0, 0);
+        return;
+    }
+
+    const clampedIdx = Math.max(0, Math.min(Math.floor(limitIndex), trailDrawMap.length - 1));
+    if (trailLine.geometry) {
+        trailLine.geometry.setDrawRange(0, trailDrawMap[clampedIdx]);
+    }
+
+    if (clampedIdx < 2 || lastTrailPointCount < 2 || lastRibbonSampleCount === 0) {
+        ribbonGeometry.setDrawRange(0, 0);
+        twistRibbonGeometry.setDrawRange(0, 0);
+    } else {
+        const frac = (clampedIdx - 1) / (lastTrailPointCount - 1);
+        const stepCount = Math.min(lastRibbonSampleCount, Math.round(frac * lastRibbonSampleCount));
+        const vertCount = stepCount * 6;
+        ribbonGeometry.setDrawRange(0, vertCount);
+        twistRibbonGeometry.setDrawRange(0, vertCount);
+    }
+}
+
 export function updateSmoothTrail(limitIndex = rawTracePoints.length) {
     let pts = rawTracePoints.slice(0, limitIndex); 
     if (pts.length < 2) { 
+        trailDrawMap = [];
+        lastTrailPointCount = 0;
+        lastRibbonSampleCount = 0;
         if (trailLine.geometry) trailLine.geometry.dispose();
         trailLine.geometry = new THREE.BufferGeometry();
         ribbonGeometry.setDrawRange(0, 0);
@@ -497,7 +551,8 @@ export function updateSmoothTrail(limitIndex = rawTracePoints.length) {
         return; 
     }
     let hideBackswingEl = document.getElementById('hideBackswingCheck');
-    rebuildTraceTube(pts, hideBackswingEl ? hideBackswingEl.checked : true);
+    let hideBackswing = hideBackswingEl ? hideBackswingEl.checked : true;
+    rebuildTraceTube(pts, hideBackswing);
     
     let curve = new THREE.CatmullRomCurve3(pts.map(p => p.pos), false, 'centripetal', 0.5);
     let sampleCount = pts.length * 3; 
@@ -508,18 +563,9 @@ export function updateSmoothTrail(limitIndex = rawTracePoints.length) {
     let tLeftPts = [], tRightPts = []; 
     let interpColors = [];
 
-    // THE FIX: If drawing a new trace, clear any NaN gaps from the GPU buffers
-    // by instantly resetting the draw range and forcing a clean attribute update.
-    trailGeometry.setDrawRange(0, 0);
     ribbonGeometry.setDrawRange(0, 0);
     twistRibbonGeometry.setDrawRange(0, 0);
-    
-    trailPositions.fill(0);
-    trailColors.fill(0);
-    
-    // PERFORMANCE FIX: Check the UI toggle ONCE before the loop, not 5000 times!
-    let hideBackswingToggle = document.getElementById('hideBackswingCheck');
-    let hideBackswing = hideBackswingToggle ? hideBackswingToggle.checked : true;
+
     let lastValidTangent = new THREE.Vector3(0, 0, 1);
     
     for (let i = 0; i <= sampleCount; i++) {
@@ -535,7 +581,6 @@ export function updateSmoothTrail(limitIndex = rawTracePoints.length) {
         let cG = pts[idx1].color.g + (pts[idx2].color.g - pts[idx1].color.g) * lerpFactor;
         let cB = pts[idx1].color.b + (pts[idx2].color.b - pts[idx1].color.b) * lerpFactor;
         
-        trailColors[i * 3] = cR; trailColors[i * 3 + 1] = cG; trailColors[i * 3 + 2] = cB;
         interpColors.push({r: cR, g: cG, b: cB});
         
         let q1 = pts[idx1].rot || new THREE.Quaternion();
@@ -547,11 +592,6 @@ export function updateSmoothTrail(limitIndex = rawTracePoints.length) {
 
         // --- THE VISUAL BREAK LOGIC ---
         if (hideBackswing && !pts[idx1].isForward) {
-            // Break Center Trace
-            trailPositions[i * 3] = NaN; 
-            trailPositions[i * 3 + 1] = NaN; 
-            trailPositions[i * 3 + 2] = NaN;
-            
             // Break Wobble Ribbon
             leftPts.push(new THREE.Vector3(NaN, NaN, NaN));
             rightPts.push(new THREE.Vector3(NaN, NaN, NaN));
@@ -560,11 +600,6 @@ export function updateSmoothTrail(limitIndex = rawTracePoints.length) {
             tLeftPts.push({ pos: new THREE.Vector3(NaN, NaN, NaN), color: { r: 0, g: 0, b: 0 } });
             tRightPts.push({ pos: new THREE.Vector3(NaN, NaN, NaN), color: { r: 0, g: 0, b: 0 } });
         } else {
-            // Draw standard forward trace normally
-            trailPositions[i * 3] = faceCenter.x; 
-            trailPositions[i * 3 + 1] = faceCenter.y; 
-            trailPositions[i * 3 + 2] = faceCenter.z;
-            
             let vRightOffset = new THREE.Vector3(malletHalfWidth, 0, 0).applyQuaternion(qInterp);
             let vLeftOffset = new THREE.Vector3(-malletHalfWidth, 0, 0).applyQuaternion(qInterp);
             rightPts.push(faceCenter.clone().add(vRightOffset));
@@ -637,10 +672,6 @@ export function updateSmoothTrail(limitIndex = rawTracePoints.length) {
         }
     }
     
-    trailGeometry.attributes.position.needsUpdate = true; 
-    trailGeometry.attributes.color.needsUpdate = true; 
-    trailGeometry.setDrawRange(0, sampleCount + 1);
-    
     let vertexIndex = 0;
     let twistVertexIndex = 0;
 
@@ -662,7 +693,10 @@ export function updateSmoothTrail(limitIndex = rawTracePoints.length) {
         addTwistVertex(twistVertexIndex++, tRightPts[i].pos, tRightPts[i].color.r, tRightPts[i].color.g, tRightPts[i].color.b);
         addTwistVertex(twistVertexIndex++, tLeftPts[i].pos, tLeftPts[i].color.r, tLeftPts[i].color.g, tLeftPts[i].color.b);
     }
-    
+
+    lastTrailPointCount = pts.length;
+    lastRibbonSampleCount = Math.floor(vertexIndex / 6);
+
     ribbonGeometry.attributes.position.needsUpdate = true; ribbonGeometry.attributes.color.needsUpdate = true;
     ribbonGeometry.setDrawRange(0, vertexIndex);
     
@@ -804,7 +838,7 @@ export function startBallRollAnimation(cast, onBombHitCallback = null) {
         ? cast.targetDistM
         : (isMatchActive
             ? (parseFloat(document.getElementById('matchDistSetup')?.value) || 10.0)
-            : (parseFloat(document.getElementById('trainerDistSetup')?.value) || 10.0));
+            : (parseFloat(document.getElementById('trainerDistSetup')?.value) || 5.0));
     let targetDistCm = targetDistMeters * 100.0;
     let targetLinePos = startCenter.clone().addScaledVector(dir, targetDistCm);
 
@@ -830,15 +864,20 @@ export function startBallRollAnimation(cast, onBombHitCallback = null) {
         droneSavedTarget = controls ? controls.target.clone() : new THREE.Vector3(0, pivotBaseY - loadedRadius, 0);
     }
 
+    let finalRestPos = startCenter.clone().addScaledVector(dir, totalDistCm);
+
     ballAnimState = {
         startPos: startCenter,
         targetHomePos,
         targetLinePos,
+        finalRestPos,
         dir,
         totalDistCm,
         stopTimeSec,
         elapsedSec: 0,
         exploded: false,
+        stopped: false,
+        postStopTimer: 0,
         postExplosionTimer: 0,
         onBombHit: onBombHitCallback
     };
@@ -847,26 +886,36 @@ export function startBallRollAnimation(cast, onBombHitCallback = null) {
 export function updateBallAndExplosionAnimation(dtSec, onAnimationComplete = null) {
     // 1. Update rolling red ball & explosion state
     if (ballAnimState) {
-        if (!ballAnimState.exploded) {
+        if (!ballAnimState.exploded && !ballAnimState.stopped) {
+            let prevPos = rollingBallMesh ? rollingBallMesh.position.clone() : ballAnimState.startPos.clone();
+
             ballAnimState.elapsedSec += dtSec;
             let u = Math.min(1.0, ballAnimState.elapsedSec / ballAnimState.stopTimeSec);
 
             // Exact constant-deceleration kinematics: v(u) = v0*(1 - u), s(u) = D*(2u - u^2)
             // Starts at full launch speed (2*D/T) and decelerates linearly to 0 m/s at u = 1
             let traveledCm = ballAnimState.totalDistCm * (2.0 * u - u * u);
+            let newPos = ballAnimState.startPos.clone().addScaledVector(ballAnimState.dir, traveledCm);
 
             if (rollingBallMesh) {
                 rollingBallMesh.visible = true;
-                rollingBallMesh.position.copy(ballAnimState.startPos).addScaledVector(ballAnimState.dir, traveledCm);
+                rollingBallMesh.position.copy(newPos);
             }
 
-            // Check collision with the green target ball (two 4.6cm radius balls touch at 9.2cm center distance)
+            // Check closest approach along this frame's path segment against the 9.2cm roquet diameter
             if (rollingBallMesh && activeTargetBallMesh && activeTargetBallMesh.visible) {
-                let distToTarget = rollingBallMesh.position.distanceTo(activeTargetBallMesh.position);
-                if (distToTarget <= 9.5) {
+                let seg = new THREE.Vector3().subVectors(newPos, prevPos);
+                let segLenSq = seg.lengthSq();
+                let tSeg = segLenSq > 1e-6
+                    ? Math.max(0, Math.min(1, new THREE.Vector3().subVectors(activeTargetBallMesh.position, prevPos).dot(seg) / segLenSq))
+                    : 1;
+                let closestPt = prevPos.clone().addScaledVector(seg, tSeg);
+                let distToTarget = closestPt.distanceTo(activeTargetBallMesh.position);
+
+                if (distToTarget <= 9.2) {
                     ballAnimState.exploded = true;
                     ballAnimState.postExplosionTimer = 0;
-                    let boomPos = rollingBallMesh.position.clone().lerp(activeTargetBallMesh.position, 0.5);
+                    let boomPos = closestPt.lerp(activeTargetBallMesh.position, 0.5);
                     rollingBallMesh.visible = false;
                     activeTargetBallMesh.visible = false;
                     spawnBallExplosion(boomPos);
@@ -876,12 +925,19 @@ export function updateBallAndExplosionAnimation(dtSec, onAnimationComplete = nul
                 }
             }
 
-            // Once the red ball comes to a complete stop, return it to its spot on the red line beside the green ball
+            // Once the red ball comes to a complete stop, leave it at its full travel distance (no snap-back)
             if (!ballAnimState.exploded && u >= 1.0) {
+                ballAnimState.stopped = true;
+                ballAnimState.postStopTimer = 0;
                 if (rollingBallMesh) {
-                    rollingBallMesh.position.copy(ballAnimState.targetLinePos);
+                    rollingBallMesh.position.copy(ballAnimState.finalRestPos);
                     rollingBallMesh.visible = true;
                 }
+            }
+        } else if (ballAnimState.stopped) {
+            // Brief pause at final resting position before Drone Camera releases back to mallet
+            ballAnimState.postStopTimer += dtSec;
+            if (ballAnimState.postStopTimer >= 0.35) {
                 ballAnimState = null;
                 if (typeof onAnimationComplete === 'function') onAnimationComplete();
             }
@@ -901,7 +957,7 @@ export function updateBallAndExplosionAnimation(dtSec, onAnimationComplete = nul
                 if (typeof onAnimationComplete === 'function') onAnimationComplete();
             }
         }
-        if (impactLasers[2]) impactLasers[2].visible = !ballAnimState;
+        if (impactLasers[2]) impactLasers[2].visible = !ballAnimState || ballAnimState.stopped;
     }
 
     // 1b. Update Drone Follow camera while ball is rolling or exploding

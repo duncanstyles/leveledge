@@ -1,6 +1,6 @@
 import { initAudio, audioCtx, playBeep, playDoubleBeep, playTick, isAudioInitialized, isSoundEnabled, toggleSoundState, playSuccessSound, playBombSound } from './audio.js';
-import { difficultyMatrix, getStarRating, getShaftTwist, calcAccuracyData, calculateImpactForce, calculateMomentum, calculateEstimatedDistance, calculatePendulumDelta, calculateCollisionDeflection, calculateTrueDwell, calculateOffCenterImpact, anchorSwingToImpact } from './kinematics.js';
-import { showToast, formatOffset, buildCastRowHTML } from './utils.js';
+import { difficultyMatrix, getStarRating, getShaftTwist, calcAccuracyData, calculateImpactForce, calculateMomentum, calculateEstimatedDistance, calculatePendulumDelta, calculateTrueDwell, calculateOffCenterImpact, estimateVirtualRecoil, anchorSwingToImpact } from './kinematics.js';
+import { showToast, formatOffset, buildCastRowHTML, formatTargetHitMissHTML as formatTargetHitMissCore } from './utils.js';
 import {
     supabaseClient, currentUser, setCurrentUser,
     playerProfile, playerMallets, activeMallet, setActiveMalletLocal,
@@ -21,7 +21,7 @@ import {
     mainMalletMesh, ghostMalletMesh, baseStlSize, impactLasers, clearImpactLasers,
     handleMesh, ghostHandleMesh,
     MAX_TRAIL_POINTS, trailPositions, trailColors, rawTracePoints, trailGeometry, trailLine,
-    initScene, drawStrikeLaser, updateSmoothTrail, rebuildArcPts, hemiLight,
+    initScene, drawStrikeLaser, updateSmoothTrail, setTrailDrawLimit, rebuildArcPts, hemiLight,
     ribbonMesh, setMalletHalfWidth, twistRibbonMesh, setMalletDimensions, setTwistMagnifier,
     setActiveOffsetZ, startBallRollAnimation, resetBallRollAnimation, updateBallAndExplosionAnimation,
     positionGhostReferenceBehindBall, resetGhostHeadToPivot, setDroneCamEnabled, releaseDroneCamera
@@ -426,33 +426,7 @@ function isTargetBallHit(cast) {
 }
 
 function formatTargetHitMissHTML(cast) {
-    if (!cast || cast.isWhiff) return `Mishit`;
-    let launchRads = cast.trueLaunchRads;
-    if (launchRads === undefined || launchRads === null || isNaN(launchRads)) {
-        if (cast.trueLaunchDeg !== undefined && cast.trueLaunchDeg !== null && !isNaN(cast.trueLaunchDeg)) {
-            launchRads = THREE.MathUtils.degToRad(cast.trueLaunchDeg);
-        } else {
-            return `N/A`;
-        }
-    }
-    let targetDistM = getActiveTargetDistM(cast);
-    let lateralCm = (targetDistM * 100.0) * Math.sin(launchRads);
-    let centerDistCm = Math.abs(lateralCm);
-    const BALL_DIAMETER_CM = 9.2; // 46mm + 46mm combined radii of both balls
-
-    if (centerDistCm <= BALL_DIAMETER_CM) {
-        let strikePointOffsetCm = centerDistCm * 0.5;
-        let side = strikePointOffsetCm < 0.25 ? '' : (lateralCm > 0 ? ' L' : ' R');
-        let distStr = strikePointOffsetCm < 0.25
-            ? '0cm'
-            : (strikePointOffsetCm < 1.0 ? `${strikePointOffsetCm.toFixed(1)}cm${side}` : `${Math.round(strikePointOffsetCm)}cm${side}`);
-        return `<span class="text-success">Hit ${distStr}</span>`;
-    } else {
-        let missEdgeCm = centerDistCm - BALL_DIAMETER_CM;
-        let side = lateralCm > 0 ? ' L' : ' R';
-        let distStr = missEdgeCm < 1.0 ? `${missEdgeCm.toFixed(1)}cm${side}` : `${Math.round(missEdgeCm)}cm${side}`;
-        return `<span class="text-danger">Miss ${distStr}</span>`;
-    }
+    return formatTargetHitMissCore(cast, getActiveTargetDistM(cast));
 }
 
 function computeFallbackPreImpactAccelPct(trailIndex, traceArr = rawTracePoints) {
@@ -701,6 +675,8 @@ async function resetSystemState(silent = false, wipeHistory = false) {
         currentSwingDeviation = 0; 
         swingDatabase = []; 
         window.fullSwingTraceBuffer = [];
+        window.lastHudSpeedCast = null;
+        renderDiagnosticHUD();
         document.getElementById('history-list').innerHTML = '<div class="text-muted italic text-center mt-5" style="font-size: 0.85rem;">No swings recorded yet. Arm and swing!</div>';
         document.getElementById('menu-drawer').classList.remove('open');
     }
@@ -1461,8 +1437,8 @@ function updateFaultSensitivityLabel() {
     let el = document.getElementById('faultSensitivityInput');
     let lbl = document.getElementById('faultSensitivityLabel');
     if (!el || !lbl) return;
-    const labels = ["Off", "Conservative", "Standard", "Sensitive"];
-    const idx = Math.max(0, Math.min(3, parseInt(el.value, 10) || 0));
+    const labels = ["Off", "Conservative", "Standard"];
+    const idx = Math.max(0, Math.min(2, parseInt(el.value, 10) || 0));
     lbl.innerText = labels[idx];
 }
 
@@ -1478,9 +1454,7 @@ if (faultSensInput) {
 }
 
 function getOptimumArcHalfAngleDeg(radiusCm) {
-    let targetDist = inGameMode
-        ? (parseFloat(document.getElementById('matchDistSetup')?.value) || 10.0)
-        : (parseFloat(document.getElementById('trainerDistSetup')?.value) || 5.0);
+    let targetDist = getActiveTargetDistM();
     let lawnSpd = inGameMode
         ? (parseFloat(document.getElementById('matchLawnSetup')?.value) || AppConfig.lawnSpeed || 10.0)
         : (AppConfig.lawnSpeed || 10.0);
@@ -1718,7 +1692,12 @@ window.onPlayerPreferencesApplied = function() {
         if (trainerTwistEl) trainerTwistEl.value = (Math.atan(0.092 / d) * (180 / Math.PI)).toFixed(2);
     }
 
-    syncAppConfig();
+   syncAppConfig();
+    if (AppConfig.radiusInput >= 50) {
+        setLoadedRadius(AppConfig.radiusInput);
+        updateSystemGeometry();
+        rebuildArcPts(loadedRadius, getOptimumArcHalfAngleDeg(loadedRadius));
+    }
     updateExperimentalFeatures();
 
     ['darkThemeCheck', 'soundCheck', 'flipViewCheck', 'floorGridToggle', 'verticalGridToggle', 'optimumArcToggle', 'hideBackswingCheck'].forEach(id => {
@@ -1745,7 +1724,7 @@ function loadLocalPlayerPrefs() {
         if (saved) {
             const prefs = JSON.parse(saved);
             playerSettingsElements.forEach(id => {
-                if (prefs[id] !== undefined) {
+                if (prefs[id] != null && prefs[id] !== '') {
                     const el = document.getElementById(id);
                     if (el) {
                         if (el.type === 'checkbox') el.checked = prefs[id];
@@ -1918,7 +1897,12 @@ document.getElementById('hideBackswingCheck').addEventListener('change', (e) => 
         el.classList.toggle('active', isShown);
         el.style.color = isShown ? 'var(--accent-primary)' : '';
     });
-    if (rawTracePoints.length > 0) updateSmoothTrail(); // Instantly redraws the line
+    if (rawTracePoints.length > 0) {
+        updateSmoothTrail(); // Instantly redraws the line
+        if (playbackMode && recordedFrames[playbackIndex]) {
+            setTrailDrawLimit(recordedFrames[playbackIndex].rawPtIndex);
+        }
+    }
 });
 
 function syncDroneCamUI(enabled) {
@@ -2122,7 +2106,7 @@ if (scrubberInput) {
         playbackElapsedMs = Math.max(0, (frame.time ?? (playbackIndex * 40)) - t0);
         lastAnimFrameTime = performance.now();
         lastRenderedTrailIdx = frame.rawPtIndex;
-        masterPivot.quaternion.copy(frame.rotation); masterPivot.position.copy(frame.pivotPos); masterBlock.position.set(0, -(loadedRadius + frame.extension), 0); headJoint.quaternion.identity(); updateSmoothTrail(frame.rawPtIndex); document.getElementById('scrubberLabel').innerText = `Frame: ${playbackIndex + 1} / ${recordedFrames.length}`;
+        masterPivot.quaternion.copy(frame.rotation); masterPivot.position.copy(frame.pivotPos); masterBlock.position.set(0, -(loadedRadius + frame.extension), 0); headJoint.quaternion.identity(); setTrailDrawLimit(frame.rawPtIndex); document.getElementById('scrubberLabel').innerText = `Frame: ${playbackIndex + 1} / ${recordedFrames.length}`;
         if (window._replayTargetCast) {
             if (frame.rawPtIndex < (window._replayTargetCast.trailIndex || 0)) {
                 window._replayBallLaunched = false;
@@ -2220,7 +2204,7 @@ document.getElementById('exitReplayBtn').onclick = () => {
     releaseDroneCamera(true);
     resetBallRollAnimation();
     let swingStateTxt = document.getElementById('swing-state'); if(swingStateTxt) { swingStateTxt.innerText = "SWING REVIEW. DRAG CAMERA."; swingStateTxt.className = "text-warning text-center font-bold mb-4"; }
-    if (recordedFrames.length > 0) updateSmoothTrail(recordedFrames[recordedFrames.length-1].rawPtIndex); 
+    if (recordedFrames.length > 0) setTrailDrawLimit(recordedFrames[recordedFrames.length-1].rawPtIndex); 
     if (mainMalletMesh) { mainMalletMesh.visible = true; ghostMalletMesh.visible = isGhostEnabled; }
     masterPivot.quaternion.copy(finalReviewPivotQuat); masterPivot.position.copy(finalReviewPivotPos); masterBlock.position.set(0, -(loadedRadius + finalReviewExtension), 0); headJoint.quaternion.identity();
     
@@ -2245,6 +2229,7 @@ window.stopSwingReview = function() {
     }
 
     isReviewingLog = false; window.currentlyViewedCast = null;
+    renderDiagnosticHUD();
 
     const togglePanel = document.getElementById('trace-toggles-panel');
     if (togglePanel) togglePanel.classList.add('hidden');
@@ -2466,7 +2451,7 @@ function animate() {
 
         if (f1.rawPtIndex !== lastRenderedTrailIdx) {
             lastRenderedTrailIdx = f1.rawPtIndex;
-            updateSmoothTrail(f1.rawPtIndex);
+            setTrailDrawLimit(f1.rawPtIndex);
         }
         if (window._replayTargetCast && !autoSlowMoActive && rawTracePoints.length > 0) {
             let strikeIdx = window._replayTargetCast.trailIndex || 0;
@@ -2492,7 +2477,7 @@ function animate() {
             playbackIndex = recordedFrames.length - 1;
             isPaused = true;
             document.getElementById('pauseBtn').innerText = "▶ PLAY";
-            updateSmoothTrail();
+            setTrailDrawLimit(rawTracePoints.length);
             masterPivot.quaternion.copy(finalReviewPivotQuat);
             masterPivot.position.copy(finalReviewPivotPos);
             masterBlock.position.set(0, -(loadedRadius + finalReviewExtension), 0);
@@ -2545,6 +2530,7 @@ function triggerReplay(index) {
     rawTracePoints.length = 0; 
     rawTracePoints.push(...data.rawTracePoints); 
     updateSmoothTrail();
+    setTrailDrawLimit(0);
     playbackMode = true; isPaused = false; setAutoSlowMo(false); playbackIndex = 0; playbackElapsedMs = 0; lastAnimFrameTime = performance.now(); lastRenderedTrailIdx = -1; isReviewingLog = true; ghostMalletMesh.visible = isGhostEnabled; lastPlaybackTime = Date.now();    
     if (isBallEnabled) { 
         ghostPivot.quaternion.copy(data.setupQuat || new THREE.Quaternion());
@@ -2595,6 +2581,7 @@ function highlightPass(swingIdx, castIdx) {
     window.currentlyViewedCast = cast;
     window.currentReviewSwingIdx = swingIdx;
     window.currentReviewCastIdx = castIdx;
+    renderDiagnosticHUD();
     
     playbackMode = false; isPaused = false; isReviewingLog = true; 
     let pbPanel = document.getElementById('playback-panel');
@@ -2652,7 +2639,9 @@ function highlightPass(swingIdx, castIdx) {
             
             let pDeltaStr = cast.pDelta !== null && cast.pDelta !== undefined ? formatOffset(cast.pDelta) : `N/A`;
             let tempoStr = cast.tempo > 0 ? `${Math.round(cast.tempo)} BPM` : `--`;
-            let deflStr = (cast.isStrike && cast.deflectionDeg !== undefined && cast.deflectionDeg !== null) ? fmtSignedDeg(cast.deflectionDeg) : `N/A`;
+            let deflStr = (!cast.isWhiff && cast.deflectionDeg !== undefined && cast.deflectionDeg !== null)
+                ? `${cast.isStrike ? '' : '~'}${fmtSignedDeg(cast.deflectionDeg)}`
+                : `N/A`;
             let hasAoa = cast.aoaDeg !== undefined && cast.aoaDeg !== null;
             let cAoa = hasAoa ? cast.aoaDeg : 0;
             let cAoaDir = Math.abs(cAoa) < 0.2 ? 'Level' : (cAoa > 0 ? 'Up' : 'Dn');
@@ -2807,9 +2796,7 @@ document.getElementById('askAiCoachBtn').onclick = async () => {
     modal.showModal();
 
     // 3. Grab the current target distance from the settings
-    let targetDist = inGameMode ? 
-        (parseFloat(document.getElementById('matchDistSetup').value) || 10.0) : 
-        (parseFloat(document.getElementById('trainerDistSetup').value) || 10.0);
+    let targetDist = getActiveTargetDistM();
 
     // 4. Send the recent cast array & croquet context to the Gemini Edge Function
     const coachContext = {
@@ -2842,7 +2829,21 @@ function handleHistoricalStrike(s) {
     }); 
 }
 
+function computeDualSpeedMetrics(dynSpeedMps, dynRadiusM) {
+    const dynSpeed = Number.isFinite(dynSpeedMps) ? dynSpeedMps : 0;
+    const cfgRadiusM = (AppConfig.radiusInput || loadedRadius || 127) / 100.0;
+    const validDynR = (Number.isFinite(dynRadiusM) && dynRadiusM > 0.1) ? dynRadiusM : cfgRadiusM;
+    const fixedSpeed = validDynR > 0.05 ? dynSpeed * (cfgRadiusM / validDynR) : dynSpeed;
+    const fixedDist = calculateEstimatedDistance(fixedSpeed, AppConfig.massKg, AppConfig.lawnSpeed);
+    const dynDist = calculateEstimatedDistance(dynSpeed, AppConfig.massKg, AppConfig.lawnSpeed);
+    return { cfgRadiusM, dynRadiusM: validDynR, fixedSpeed, dynSpeed, fixedDist, dynDist };
+}
+
 function handleLiveStrike(s) {
+    const cfgR = (AppConfig.radiusInput || loadedRadius || 127) / 100.0;
+    if (Number.isFinite(s.dynRadius) && s.dynRadius > 0.1 && cfgR > 0.05) {
+        s.zVel = s.zVel * (s.dynRadius / cfgR);
+    }
     let rawDwell = (s.dwell !== undefined && s.dwell !== null && s.dwell > 0) ? s.dwell : calculateTrueDwell(s.zVel, s.peakG, AppConfig.massKg);
     
     // PHYSICS FIX: Sensor clipping on hard strikes artificially inflates the math.
@@ -2856,6 +2857,9 @@ function handleLiveStrike(s) {
     currentSwingMaxG = s.peakG; maxTwist = s.peakTwist; currentSwingDwell = s.dwell;
     let pristineVel = s.zVel; let dynRadiusM = s.dynRadius;
     let downTime = s.downwardSwingTime; let decelFact = s.decelFactor;
+    const dualStrike = computeDualSpeedMetrics(pristineVel, dynRadiusM);
+    window.lastHudSpeedCast = { isStrike: true, passSpeed: pristineVel, dynRadius: dynRadiusM, dynSpeed: dualStrike.dynSpeed, dynDist: dualStrike.dynDist };
+    renderDiagnosticHUD();
     
     if (inGameMode) {
         gmStrokeCount++; document.getElementById('gm-stroke-count').innerText = gmStrokeCount;
@@ -2886,6 +2890,10 @@ function handleLiveStrike(s) {
         recentCast.impactTwist = locTwist;
         recentCast.passSpeed = pristineVel;
         recentCast.dynRadius = dynRadiusM;
+        recentCast.dynSpeed = dualStrike.dynSpeed;
+        recentCast.dynDist = dualStrike.dynDist;
+        window.lastHudSpeedCast = recentCast;
+        renderDiagnosticHUD();
         if (dynRadiusM && dynRadiusM > 0.1) {
             recentCast.extension = Math.max(-40.0, Math.min(40.0, (dynRadiusM * 100.0) - loadedRadius));
         }
@@ -2927,9 +2935,9 @@ function handleLiveStrike(s) {
         recentCast.starColor = passRating.color;
 
         let currentTwistTol = parseFloat(document.getElementById('twistToleranceInput').value) || 1.0;
-        let targetDist = inGameMode ? (parseFloat(document.getElementById('matchDistSetup').value) || 10.0) : (parseFloat(document.getElementById('trainerDistSetup').value) || 5.0);
+        let targetDist = getActiveTargetDistM();
         recentCast.targetDistM = targetDist;
-recentCast.isHit = (Math.abs(liveTargetX_cm) <= AppConfig.sweetSpot) && (Math.abs(accData.trueLaunchDeg) <= currentTwistTol) && (recentCast.estDist >= targetDist);
+        recentCast.isHit = isTargetBallHit(recentCast);
 
         window.strikeCastGenerated = true;
         window.pendingStrikePacket = null;
@@ -3267,10 +3275,20 @@ function handleParsedTelemetry(t) {
     prevSwingAngle = currentSwingAngle;
     let nowTime = hwTimestamp; 
 
+    let fixedHeadPos = new THREE.Vector3(addressPivotX, pivotBaseY, 0)
+        .add(new THREE.Vector3(0, -loadedRadius, 0).applyQuaternion(targetQuaternion));
     if (jsNow < ignoreSpeedUntilTime) { currentAbsoluteSpeed = 0; posHistory = []; preRollBuffer = []; rawTracePoints.length = 0; updateSmoothTrail(0); }
     else {
-        posHistory.push({ pos: centerPosition.clone(), time: nowTime }); if (posHistory.length > 5) posHistory.shift(); currentAbsoluteSpeed = 0;
-        if (posHistory.length === 5) { let dt = (posHistory[4].time - posHistory[0].time) / 1000.0; if (dt > 0.01) currentAbsoluteSpeed = (posHistory[4].pos.distanceTo(posHistory[0].pos) / 100.0) / dt; }
+        posHistory.push({ pos: fixedHeadPos, time: nowTime }); if (posHistory.length > 5) posHistory.shift(); currentAbsoluteSpeed = 0;
+        if (posHistory.length === 5) {
+            let dt = (posHistory[4].time - posHistory[0].time) / 1000.0;
+            if (dt > 0.01) {
+                currentAbsoluteSpeed = (posHistory[4].pos.distanceTo(posHistory[0].pos) / 100.0) / dt;
+                if (Number.isFinite(t.dynRadius) && t.dynRadius > 0.1 && loadedRadius > 5) {
+                    currentAbsoluteSpeed *= (t.dynRadius / (loadedRadius / 100.0));
+                }
+            }
+        }
     }
     
     let isArmedForTracking = (appState === 3) || (inGameMode && window.matchAligned && !window.matchSwinging);
@@ -3467,37 +3485,43 @@ function handleParsedTelemetry(t) {
                 liveTargetX_cm = strikeX;
             }
 
-            // Only apply collision recoil when an actual ball strike occurred
-            let simulatedRecoil = isTrueStrike ? maxTwist : 0;
-            let accData = calcAccuracyData(liveTargetX_cm, locTwist, pathAngleRads, simulatedRecoil, isTrueStrike ? currentSwingDwell : 2.0);
+            // Real strikes use measured gyro recoil; virtual casts estimate recoil from off-center contact
+            let simulatedRecoil = isTrueStrike ? maxTwist : estimateVirtualRecoil(liveTargetX_cm, passSpeed);
+            let effectiveDwell = isTrueStrike ? currentSwingDwell : calculateTrueDwell(passSpeed, 0, AppConfig.massKg);
+            let accData = calcAccuracyData(liveTargetX_cm, locTwist, pathAngleRads, simulatedRecoil, effectiveDwell);
             if (isTrueStrike) accData.isWhiff = false;
 
             let passRating = getStarRating(liveTargetX_cm, accData.trueLaunchDeg, isTrueStrike);
 
-            let isHit = false;
-            let currentTwistTol = parseFloat(document.getElementById('twistToleranceInput').value) || 1.0;
-            let targetDist = inGameMode ? (parseFloat(document.getElementById('matchDistSetup').value) || 10.0) : (parseFloat(document.getElementById('trainerDistSetup').value) || 10.0);
-            let inContactZone = isTrueStrike ? (Math.abs(liveTargetX_cm) <= AppConfig.sweetSpot) : !accData.isWhiff;
-            
-            isHit = !accData.isWhiff && inContactZone && (Math.abs(accData.trueLaunchDeg) <= currentTwistTol) && (estDist >= targetDist);
+            let targetDist = getActiveTargetDistM();
+            let isHit = isTargetBallHit({
+                isWhiff: accData.isWhiff,
+                trueLaunchRads: accData.trueLaunchRads,
+                trueLaunchDeg: accData.trueLaunchDeg,
+                estDist: estDist,
+                targetDistM: targetDist
+            });
 
             // Practice casts keep the original live hit tone; real strikes resolve in finalizeSwingData()
             if (!isTrueStrike && isHit && !inGameMode && AppConfig.ledGuidance) {
                 playSuccessSound();
             }
 
+            let dualCastSpeed = computeDualSpeedMetrics(passSpeed, dynRadiusM);
             let strikeCast = {
                 rawDev: strikeX, unclampedRawDev: localFaceAtImpact.x, dev: devCM, dir: dir, lean: leanDeg, leanDir: leanDir, deflectionDeg: accData.collisionDeflection,
                 isStrike: isTrueStrike, pos: exactFacePos.clone(), rot: tempFace.getWorldQuaternion(new THREE.Quaternion()),
                 localX: strikeX, localY: strikeY, faceAngle: locTwist, planeTwist: locTwist, impactTwist: locTwist,
                 pathAngleRads: pathAngleRads, aoaDeg: isTrueStrike ? currentSwingAoA : null, passSpeed: passSpeed, passForce: passForce, dynRadius: dynRadiusM,
+                dynSpeed: dualCastSpeed.dynSpeed, dynDist: dualCastSpeed.dynDist,
                 stars: passRating.string, starColor: passRating.color, trailIndex: Math.max(0, rawTracePoints.length - 1), pivotQuat: iQuat.clone(), pivotPos: snapshotPos, extension: extension, time: nowTime,
                 isWhiff: accData.isWhiff, estAccRange: accData.estAccRange, trueAccRange: accData.trueAccRange, trueLaunchDeg: accData.trueLaunchDeg, 
                 estLaunchRads: accData.estLaunchRads, trueLaunchRads: accData.trueLaunchRads, maxAccRange: accData.trueAccRange, estDist: estDist, pDelta: p_delta,
                 rawBLE: iRawBLE, isHit: isHit, targetDistM: targetDist, decelFactor: decelFact, backArc: backArc, backswingTime: backswingTime, tempo: lastComputedTempo, faultDetected: faultDetected
             };
             castData.push(strikeCast);
-            
+            window.lastHudSpeedCast = strikeCast;
+            renderDiagnosticHUD();
             if(!isDynamicCalibrationActive && !inGameMode) {
                 if (DisplayElements.liveDev) DisplayElements.liveDev.innerText = `${devCM.toFixed(1)} cm${dir}`;
                 if (DisplayElements.liveLean) DisplayElements.liveLean.innerText = `${leanDeg.toFixed(1)}°${leanDir}`.trim();
@@ -3760,7 +3784,6 @@ function smoothImpactTraceJoin(impactIdx, anchorQuat, anchorExt, anchorPivotPos 
     if (Array.isArray(castsList)) {
         let halfHeadLen = (AppConfig.malletLengthCm || 27.6) / 2.0;
         let halfWidth = (AppConfig.malletWidthCm || 6.0) / 2.0;
-        let currentTwistTol = parseFloat(document.getElementById('twistToleranceInput')?.value) || 1.0;
 
         castsList.forEach(c => {
             if (!c || c.isStrike) return;
@@ -3807,10 +3830,10 @@ function smoothImpactTraceJoin(impactIdx, anchorQuat, anchorExt, anchorPivotPos 
             c.dev = devCM;
             c.dir = (devCM >= halfWidth) ? 'M' : (shiftedRawDev > 0.1 ? 'R' : (shiftedRawDev < -0.1 ? 'L' : 'C'));
 
-            let accData = calcAccuracyData(shiftedRawDev, updatedTwist, c.pathAngleRads || 0, 0, 2.0);
+            let estRecoil = estimateVirtualRecoil(shiftedRawDev, c.passSpeed || 0);
+            let estDwell = calculateTrueDwell(c.passSpeed || 0, 0, AppConfig.massKg);
+            let accData = calcAccuracyData(shiftedRawDev, updatedTwist, c.pathAngleRads || 0, estRecoil, estDwell);
             let passRating = getStarRating(shiftedRawDev, accData.trueLaunchDeg, false);
-            let targetDist = getActiveTargetDistM(c);
-            let castDist = c.estDist ?? 0;
 
             c.deflectionDeg = accData.collisionDeflection;
             c.trueLaunchDeg = accData.trueLaunchDeg;
@@ -3821,7 +3844,7 @@ function smoothImpactTraceJoin(impactIdx, anchorQuat, anchorExt, anchorPivotPos 
             c.isWhiff = accData.isWhiff;
             c.stars = passRating.string;
             c.starColor = passRating.color;
-            c.isHit = !accData.isWhiff && (Math.abs(accData.trueLaunchDeg) <= currentTwistTol) && (castDist >= targetDist);
+            c.isHit = isTargetBallHit(c);
         });
     }
 }
@@ -3882,9 +3905,7 @@ async function finalizeSwingData(nowTime) {
         const synthTrailIdx = (window.peakFollowThroughIdx >= 0 && window.peakFollowThroughIdx < rawTracePoints.length)
             ? window.peakFollowThroughIdx
             : Math.max(0, rawTracePoints.length - 1);
-        const targetDist = inGameMode
-            ? (parseFloat(document.getElementById('matchDistSetup')?.value) || 10.0)
-            : (parseFloat(document.getElementById('trainerDistSetup')?.value) || 5.0);
+        const targetDist = getActiveTargetDistM();
 
         castData.push({
             rawDev: 0, unclampedRawDev: 0, dev: 0, dir: 'C', lean: leanDeg, leanDir: leanDir, deflectionDeg: 0,
@@ -3970,10 +3991,8 @@ async function finalizeSwingData(nowTime) {
         displayPass.stars = passRating.string;
         displayPass.starColor = passRating.color;
 
-        let currentTwistTol = parseFloat(document.getElementById('twistToleranceInput').value) || 1.0;
-        let targetDist = inGameMode ? (parseFloat(document.getElementById('matchDistSetup').value) || 10.0) : (parseFloat(document.getElementById('trainerDistSetup').value) || 10.0);
-        
-        displayPass.isHit = !accData.isWhiff && (Math.abs(hwTargetX_cm) <= AppConfig.sweetSpot) && (Math.abs(accData.trueLaunchDeg) <= currentTwistTol) && (displayPass.estDist >= targetDist);
+        displayPass.targetDistM = getActiveTargetDistM(displayPass);
+        displayPass.isHit = isTargetBallHit(displayPass);
     }    
 
     // 3. --- RESOLVE STRIKE ANGLE & STATIC 3D MALLET IMPACT POSE ---
@@ -4029,6 +4048,11 @@ async function finalizeSwingData(nowTime) {
     if (lastFrame) { rewindStartQuat.copy(lastFrame.rotation); rewindStartPos.copy(lastFrame.pivotPos); rewindStartExt = lastFrame.extension; } else { rewindStartQuat.copy(masterPivot.quaternion); rewindStartPos.copy(masterPivot.position); rewindStartExt = 0; }
 
     if (displayPass) {
+        let finalDual = computeDualSpeedMetrics(displayPass.passSpeed || 0, displayPass.dynRadius || window.lastEdgeData.dynRadius);
+        displayPass.dynSpeed = finalDual.dynSpeed;
+        displayPass.dynDist = finalDual.dynDist;
+        window.lastHudSpeedCast = displayPass;
+        renderDiagnosticHUD();
         drawStrikeLaser(displayPass);
     }
 
@@ -4140,8 +4164,9 @@ async function finalizeSwingData(nowTime) {
         ? fmtSignedDeg(displayPass.trueLaunchDeg)
         : (displayPass && displayPass.isWhiff ? `Mishit` : `N/A`);
     let impactTwistHtml = (displayPass && !displayPass.isWhiff) ? `${(approachDeg > 0 ? '+' : '')}${approachDeg.toFixed(1)}°` : `--`;
-    let twistDeflectionVal = displayPass ? calculateCollisionDeflection(maxTwist, currentSwingDwell, displayPass.rawDev) : 0;
-    let twistDeflection = (impactDetected && displayPass && displayPass.deflectionDeg !== undefined) ? fmtSignedDeg(displayPass.deflectionDeg) : `N/A`;
+    let twistDeflection = (displayPass && !displayPass.isWhiff && displayPass.deflectionDeg !== undefined && displayPass.deflectionDeg !== null)
+        ? `${displayPass.isStrike ? '' : '~'}${fmtSignedDeg(displayPass.deflectionDeg)}`
+        : `N/A`;
     
     let finalStars = displayPass ? displayPass.stars : ""; let finalStarColor = displayPass ? displayPass.starColor : "var(--text-muted)";
     let starHtml  = finalStars !== "" ? `<span style="color: ${finalStarColor};" class="font-bold">${finalStars}</span>` : `<span class="text-muted">-</span>`;
@@ -4441,14 +4466,14 @@ window.bleManager.onStateChange = async (isConnected, name, mac, flashProfile) =
 window.lveLastActiveTime = Date.now();
 window.lveLastMag = 1.0;
 
-window.bleManager.onBatteryUpdate = (voltage_mV, isCharging, availStrikes) => {
+window.bleManager.onBatteryUpdate = (voltage_mV, isCharging, availStrikes, isCharged = false) => {
     let adjusted_mV = voltage_mV;
     if (isCharging && voltage_mV < 4150) {
         adjusted_mV -= 150;
     }
 
     let calculatedPct = 0;
-    if (adjusted_mV >= 4050) {
+    if (isCharged || adjusted_mV >= 4050) {
         calculatedPct = 100;
     } else if (adjusted_mV >= 3950) {
         calculatedPct = 80 + ((adjusted_mV - 3950) / 100) * 20;
@@ -4464,7 +4489,7 @@ window.bleManager.onBatteryUpdate = (voltage_mV, isCharging, availStrikes) => {
 
     window.lveBatteryVolts = (voltage_mV / 1000).toFixed(2) + "V";
     window.lveBatteryPct = calculatedPct + "%";
-    window.lveIsCharging = isCharging ? "YES" : "NO";
+    window.lveIsCharging = isCharging ? "YES" : (isCharged ? "FULL" : "NO");
 
     const batteryDisplay = document.getElementById('battery-display');
     batteryDisplay.classList.remove('hidden');
@@ -4472,6 +4497,9 @@ window.bleManager.onBatteryUpdate = (voltage_mV, isCharging, availStrikes) => {
     if (isCharging) {
         batteryDisplay.innerHTML = `<span class="syncing">⚡</span> Charging`;
         batteryDisplay.style.color = "var(--warning)";
+    } else if (isCharged) {
+        batteryDisplay.innerText = `🔋 Charged`;
+        batteryDisplay.style.color = "var(--success)";
     } else {
         batteryDisplay.innerText = `🔋 ${calculatedPct}%`;
         batteryDisplay.style.color = calculatedPct <= 20 ? "var(--danger)" : "var(--text-main)";
@@ -4485,52 +4513,79 @@ window.bleManager.onFirmwareVersion = (ver) => {
     if (modalFw && ver) modalFw.innerText = ver;
 };
 
-window.bleManager.onTelemetryData = (t) => {
-    handleParsedTelemetry(t);
+function renderDiagnosticHUD(t = window.lastHudTelemetry) {
+    if (!devHudEnabled) return;
+    let debugDiv = document.getElementById('lve-diagnostic-hud-content');
+    if (!debugDiv) return;
 
-    if (devHudEnabled) {
-        let debugDiv = document.getElementById('lve-diagnostic-hud-content');
-        if (debugDiv) {
-            let cleanNumber = (num, dec = 2) => {
-                if (num === undefined || num === null || isNaN(num)) return "+" + (0).toFixed(dec);
-                let val = Number(num).toFixed(dec);
-                if (Number(val) === 0) return "+" + (0).toFixed(dec);
-                return Number(val) > 0 ? "+" + val : val;
-            };
+    let cleanNumber = (num, dec = 2) => {
+        if (num === undefined || num === null || isNaN(num)) return "+" + (0).toFixed(dec);
+        let val = Number(num).toFixed(dec);
+        if (Number(val) === 0) return "+" + (0).toFixed(dec);
+        return Number(val) > 0 ? "+" + val : val;
+    };
 
-            let mag = Math.sqrt(t.ax * t.ax + t.ay * t.ay + t.az * t.az);
+    const liveRCm = (t?.dynRadius && t.dynRadius > 0.1) ? Math.round(t.dynRadius * 100) : Math.round(loadedRadius);
+    const hudCast = window.currentlyViewedCast || window.lastHudSpeedCast;
+    let speedCompareHtml = `Awaiting swing... | Live R: ${liveRCm}cm (Cfg: ${Math.round(loadedRadius)}cm)`;
 
-            let calMat = typeof hardwareMountOffset !== 'undefined' ? hardwareMountOffset : { w: 1, x: 0, y: 0, z: 0 };
-
-            let taredQ = typeof targetQuaternion !== 'undefined' ? targetQuaternion : new THREE.Quaternion();
-            let euler = new THREE.Euler().setFromQuaternion(taredQ, 'YXZ');
-            let pitchDeg = THREE.MathUtils.radToDeg(euler.x);
-            let yawDeg = THREE.MathUtils.radToDeg(euler.y);
-            let rollDeg = THREE.MathUtils.radToDeg(euler.z);
-
-            debugDiv.innerHTML = `
-                <strong style="color:#ef4444;">POWER MANAGEMENT:</strong><br>
-                Voltage: ${window.lveBatteryVolts} (${window.lveBatteryPct}) | Charging: ${window.lveIsCharging}<br><br>
-
-                <strong style="color:#32cd32;">RAW ACCELEROMETER:</strong><br>
-                X: ${cleanNumber(t.ax)} | Y: ${cleanNumber(t.ay)} | Z: ${cleanNumber(t.az)}<br>
-                Mag: ${cleanNumber(mag)} G<br><br>
-                
-                <strong style="color:#32cd32;">QUATERNION:</strong><br>
-                W: ${cleanNumber(t.q0)} | X: ${cleanNumber(t.q1)}<br>
-                Y: ${cleanNumber(t.q2)} | Z: ${cleanNumber(t.q3)}<br><br>
-
-                <strong style="color:#f59e0b;">CALIBRATION MATRIX:</strong><br>
-                W: ${cleanNumber(calMat.w, 4)} | X: ${cleanNumber(calMat.x, 4)}<br>
-                Y: ${cleanNumber(calMat.y, 4)} | Z: ${cleanNumber(calMat.z, 4)}<br><br>
-                
-                <strong style="color:#a855f7;">TARED ORIENTATION (DEG):</strong><br>
-                Pitch (X): ${cleanNumber(pitchDeg)}°<br>
-                Yaw (Y): ${cleanNumber(yawDeg)}°<br>
-                Roll (Z): ${cleanNumber(rollDeg)}°
-            `;
-        }
+    if (hudCast) {
+        const m = computeDualSpeedMetrics(hudCast.passSpeed || 0, hudCast.dynRadius);
+        const fixedKph = m.fixedSpeed * 3.6;
+        const dynKph = m.dynSpeed * 3.6;
+        const deltaKph = dynKph - fixedKph;
+        const deltaDist = m.dynDist - m.fixedDist;
+        const modeTag = `${hudCast.isStrike ? 'STRIKE' : 'CAST'}${window.currentlyViewedCast ? ' · SELECTED' : ''}`;
+        speedCompareHtml = `
+            <span style="color:#94a3b8;">[${modeTag}]</span><br>
+            Fixed (${Math.round(m.cfgRadiusM * 100)}cm): <strong>${fixedKph.toFixed(1)} kph</strong> | <strong>${m.fixedDist.toFixed(1)}m</strong><br>
+            Dynamic (${Math.round(m.dynRadiusM * 100)}cm): <strong style="color:#38bdf8;">${dynKph.toFixed(1)} kph</strong> | <strong style="color:#38bdf8;">${m.dynDist.toFixed(1)}m</strong><br>
+            Delta: ${cleanNumber(deltaKph, 1)} kph (${cleanNumber(deltaDist, 1)}m) | Live R: ${liveRCm}cm
+        `;
     }
+
+    let calMat = typeof hardwareMountOffset !== 'undefined' ? hardwareMountOffset : { w: 1, x: 0, y: 0, z: 0 };
+    let taredQ = typeof targetQuaternion !== 'undefined' ? targetQuaternion : new THREE.Quaternion();
+    let euler = new THREE.Euler().setFromQuaternion(taredQ, 'YXZ');
+    let pitchDeg = THREE.MathUtils.radToDeg(euler.x);
+    let yawDeg = THREE.MathUtils.radToDeg(euler.y);
+    let rollDeg = THREE.MathUtils.radToDeg(euler.z);
+
+    let accelHtml = t
+        ? `X: ${cleanNumber(t.ax)} | Y: ${cleanNumber(t.ay)} | Z: ${cleanNumber(t.az)}<br>Mag: ${cleanNumber(Math.sqrt(t.ax * t.ax + t.ay * t.ay + t.az * t.az))} G`
+        : `Waiting for telemetry...`;
+    let quatHtml = t
+        ? `W: ${cleanNumber(t.q0)} | X: ${cleanNumber(t.q1)}<br>Y: ${cleanNumber(t.q2)} | Z: ${cleanNumber(t.q3)}`
+        : `Waiting for telemetry...`;
+
+    debugDiv.innerHTML = `
+        <strong style="color:#38bdf8;">SPEED COMPARISON (FIXED vs DYNAMIC):</strong><br>
+        ${speedCompareHtml}<br><br>
+
+        <strong style="color:#ef4444;">POWER MANAGEMENT:</strong><br>
+        Voltage: ${window.lveBatteryVolts} (${window.lveBatteryPct}) | Charging: ${window.lveIsCharging}<br><br>
+
+        <strong style="color:#32cd32;">RAW ACCELEROMETER:</strong><br>
+        ${accelHtml}<br><br>
+        
+        <strong style="color:#32cd32;">QUATERNION:</strong><br>
+        ${quatHtml}<br><br>
+
+        <strong style="color:#f59e0b;">CALIBRATION MATRIX:</strong><br>
+        W: ${cleanNumber(calMat.w, 4)} | X: ${cleanNumber(calMat.x, 4)}<br>
+        Y: ${cleanNumber(calMat.y, 4)} | Z: ${cleanNumber(calMat.z, 4)}<br><br>
+        
+        <strong style="color:#a855f7;">TARED ORIENTATION (DEG):</strong><br>
+        Pitch (X): ${cleanNumber(pitchDeg)}°<br>
+        Yaw (Y): ${cleanNumber(yawDeg)}°<br>
+        Roll (Z): ${cleanNumber(rollDeg)}°
+    `;
+}
+
+window.bleManager.onTelemetryData = (t) => {
+    window.lastHudTelemetry = t;
+    handleParsedTelemetry(t);
+    if (devHudEnabled) renderDiagnosticHUD(t);
 };
 window.bleManager.onHistoricalStrike = handleHistoricalStrike;
 window.bleManager.onLiveStrike = handleLiveStrike;
@@ -4593,15 +4648,6 @@ function toggleDeveloperHUD(forceState) {
             document.body.appendChild(debugDiv);
 
             let isDragging = false, dragOffsetX = 0, dragOffsetY = 0;
-            
-            const startDrag = (clientX, clientY, target) => {
-                if (target === closeBtn) return; 
-                isDragging = true;
-                debugDiv.style.cursor = 'grabbing';
-                const rect = debugDiv.getBoundingClientRect();
-                dragOffsetX = clientX - rect.left;
-                dragOffsetY = clientY - rect.top;
-            };
 
             const doDrag = (clientX, clientY) => {
                 if (!isDragging) return;
@@ -4611,26 +4657,49 @@ function toggleDeveloperHUD(forceState) {
                 debugDiv.style.bottom = 'auto';
             };
 
-            const stopDrag = () => {
-                isDragging = false;
-                debugDiv.style.cursor = 'grab';
+            const onMouseMove = (e) => doDrag(e.clientX, e.clientY);
+            const onTouchMove = (e) => {
+                if (isDragging) {
+                    e.preventDefault();
+                    doDrag(e.touches[0].clientX, e.touches[0].clientY);
+                }
             };
 
-            debugDiv.addEventListener('mousedown', (e) => startDrag(e.clientX, e.clientY, e.target));
-            document.addEventListener('mousemove', (e) => doDrag(e.clientX, e.clientY));
-            document.addEventListener('mouseup', stopDrag);
+            const stopDrag = () => {
+                if (!isDragging) return;
+                isDragging = false;
+                debugDiv.style.cursor = 'grab';
+                document.removeEventListener('mousemove', onMouseMove);
+                document.removeEventListener('mouseup', stopDrag);
+                document.removeEventListener('touchmove', onTouchMove, { passive: false });
+                document.removeEventListener('touchend', stopDrag);
+                document.removeEventListener('touchcancel', stopDrag);
+            };
 
-            debugDiv.addEventListener('touchstart', (e) => startDrag(e.touches[0].clientX, e.touches[0].clientY, e.target), {passive: true});
-            document.addEventListener('touchmove', (e) => { 
-                if(isDragging) {
-                    e.preventDefault(); 
-                    doDrag(e.touches[0].clientX, e.touches[0].clientY); 
+            const startDrag = (clientX, clientY, target, isTouch = false) => {
+                if (target === closeBtn) return; 
+                isDragging = true;
+                debugDiv.style.cursor = 'grabbing';
+                const rect = debugDiv.getBoundingClientRect();
+                dragOffsetX = clientX - rect.left;
+                dragOffsetY = clientY - rect.top;
+
+                if (isTouch) {
+                    document.addEventListener('touchmove', onTouchMove, { passive: false });
+                    document.addEventListener('touchend', stopDrag);
+                    document.addEventListener('touchcancel', stopDrag);
+                } else {
+                    document.addEventListener('mousemove', onMouseMove);
+                    document.addEventListener('mouseup', stopDrag);
                 }
-            }, {passive: false});
-            document.addEventListener('touchend', stopDrag);
+            };
+
+            debugDiv.addEventListener('mousedown', (e) => startDrag(e.clientX, e.clientY, e.target, false));
+            debugDiv.addEventListener('touchstart', (e) => startDrag(e.touches[0].clientX, e.touches[0].clientY, e.target, true), { passive: true });
         } else {
             existingDiv.style.display = 'block';
         }
+        renderDiagnosticHUD();
         if(typeof showToast === "function") showToast("DIAGNOSTIC HUD ENABLED");
     } else {
         if (existingDiv) existingDiv.style.display = 'none';

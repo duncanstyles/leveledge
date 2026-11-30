@@ -6,7 +6,7 @@
     <title>LevelEdge AI</title>
     <script>
         // UPDATE THE VERSION HERE
-        const APP_VERSION = "9.8.07"; // Change this single variable to update the version everywhere
+        const APP_VERSION = "9.10.02"; // Change this single variable to update the version everywhere
         
         document.addEventListener("DOMContentLoaded", () => {
             document.title = `LevelEdge v${APP_VERSION}`;
@@ -26,12 +26,14 @@
     <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600;800&family=JetBrains+Mono:wght@400;700&display=swap" rel="stylesheet">
     <link rel="stylesheet" href="style.css">
     <script src="bleManager.js"></script>
+    <script src="nrfSerialDfu.js"></script>
     <script type="module" src="main.js"></script>
     <script src="https://cdn.jsdelivr.net/npm/three@0.128.0/build/three.min.js"></script>
     <script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/loaders/STLLoader.js"></script>
     <script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/controls/OrbitControls.js"></script>
     <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
     <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/jszip@3.10.1/dist/jszip.min.js"></script>
 </head>
 <body>
 
@@ -129,6 +131,7 @@
         <div class="flex gap-2">
             <button id="pauseBtn" class="drawer-btn flex-1 justify-center p-3">⏸ PAUSE</button>
             <button id="slowMoBtn" class="drawer-btn flex-1 justify-center p-3">🐌 SLOW</button>
+            <button id="droneReplayBtn" class="drawer-btn flex-1 justify-center p-3">🛸 DRONE</button>
             <button id="exitReplayBtn" class="btn-primary btn-danger flex-1 p-3">🛑 STOP</button>
         </div>
     </div>
@@ -273,7 +276,7 @@
                 </div>
             </div>
             
-            <input type="hidden" id="trainerTwistSetup" value="0.53">
+            <input type="hidden" id="trainerTwistSetup" value="1.05">
             
             <button id="confirmStartTrainerBtn" class="btn-primary" style="border-radius: 50px; padding: 10px; font-size: 0.85rem;">START TRAINER</button>
         </div>
@@ -458,6 +461,10 @@
                     <span class="text-accent font-bold" style="font-size: 0.75rem;">Shared Mallet</span>
                     <button id="removeMalletFromBagBtn" class="btn-primary btn-danger btn-small" style="font-size: 0.72rem; padding: 4px 10px;">Remove From Bag</button>
                 </div>
+                <div id="ownerMalletActions" class="hidden mt-2 flex justify-between items-center">
+                    <span class="text-muted font-bold" style="font-size: 0.75rem;">You Own This Mallet</span>
+                    <button id="releaseMalletBtn" class="btn-primary btn-danger btn-small" style="font-size: 0.72rem; padding: 4px 10px;">Release Mallet</button>
+                </div>
             </div>
 
             <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 15px;">
@@ -545,6 +552,20 @@
                         <option value="expert">Expert (5m, 10m, 15m, 20m)</option>
                     </select>
                 </div>
+
+                <div class="setting-item span-2">
+                    <label for="faultSensitivityInput" class="flex justify-between">
+                        <span>Fault Detection (LED):</span>
+                        <span id="faultSensitivityLabel" class="text-accent">Conservative</span>
+                    </label>
+                    <input type="range" id="faultSensitivityInput" min="0" max="3" step="1" value="1" style="padding: 0; margin-top: 5px;">
+                    <div style="position: relative; height: 15px; font-size: 0.65rem; color: var(--text-muted); margin-top: 4px; font-weight: bold;">
+                        <span style="position: absolute; left: 0%;">Off</span>
+                        <span style="position: absolute; left: 33.3%; transform: translateX(-50%);">Conservative</span>
+                        <span style="position: absolute; left: 66.6%; transform: translateX(-50%);">Standard</span>
+                        <span style="position: absolute; right: 0%;">Sensitive</span>
+                    </div>
+                </div>
             </div>
             
             <input type="hidden" id="twistToleranceInput" value="1.0">
@@ -597,6 +618,10 @@
                     <input type="checkbox" id="darkThemeCheck">
                 </div>
                 <div class="setting-item setting-checkbox span-2">
+                    <label for="droneCamCheck">Drone Follow Ball Animation</label>
+                    <input type="checkbox" id="droneCamCheck" checked>
+                </div>
+                <div class="setting-item setting-checkbox span-2">
                     <label for="soundCheck">App Audio (Success Chime & Metronome)</label>
                     <input type="checkbox" id="soundCheck" checked>
                 </div>
@@ -634,7 +659,7 @@
             
             <div id="wizard-step-title" class="text-accent font-800 mb-2" style="font-size: 1.05rem;">Step 1: Bottom Face & Setup</div>
             <div id="wizard-instruction" class="text-muted mb-4" style="font-size: 0.85rem; line-height: 1.4;">Remove the mallet shaft and set a 'True North' heading line on a flat table. Place the BOTTOM face flat on the table with the Front striking face pointing at 'True North'.</div>
-            <div id="wizard-progress" class="font-mono font-bold mb-2" style="font-size: 0.8rem;">Step 1 of 6</div>
+            <div id="wizard-progress" class="font-mono font-bold mb-2" style="font-size: 0.8rem;">Step 1 of 8</div>
             <div class="text-muted mb-4" style="font-size: 0.72rem;">Drag 3D view to inspect required orientation</div>
             <button id="wizardCaptureBtn" class="btn-primary" style="padding: 10px 16px; font-size: 0.9rem;">CAPTURE BOTTOM</button>
         </div>
@@ -650,16 +675,75 @@
             <div class="font-mono mb-2" style="font-size: 0.9rem;">
                 HTML Version: <span id="version-text" style="cursor: pointer; user-select: none;">`Version ${APP_VERSION}`</span>
             </div>
-            <div class="font-mono mb-5" style="font-size: 0.9rem;">
+            <div class="font-mono mb-4" style="font-size: 0.9rem;">
                 Firmware: <span id="about-fw-display" class="text-accent">Not Connected</span><br>
                 Offline Strokes: <span id="about-storage-display" class="text-accent">--</span><br>
-                <span class="text-muted" style="font-size: 0.75rem;">Min Supported FW: 9.8.03</span>
+                <span class="text-muted" style="font-size: 0.75rem;">Min Supported FW: 9.10.02</span>
             </div>
+
+            <div class="mb-5 flex-col gap-2">
+                <button id="checkUpdatesBtn" class="btn-primary">CHECK FOR FIRMWARE UPDATES</button>
+                <div id="update-check-status" class="font-mono text-muted" style="font-size: 0.8rem;"></div>
+            </div>
+
             <div class="text-muted line-height-15" style="font-size: 0.8rem;">
                 &copy; Duncan Styles<br>
                 Leveledge AI Kinematics 2026<br>
                 <a href="https://www.leveledge.ai" target="_blank" class="text-accent" style="text-decoration: none;">www.leveledge.ai</a>
             </div>
+        </div>
+    </dialog>
+
+    <dialog id="firmware-modal" class="modal">
+        <div class="settings-container">
+            <div class="modal-header">
+                <h2>FIRMWARE UPDATE</h2>
+                <button id="closeFirmwareModalBtn" class="btn-primary btn-danger btn-small">CLOSE</button>
+            </div>
+
+            <div class="p-4 mb-4" style="background: var(--bg-base); border-radius: var(--radius-md); border: 1px solid var(--border-color);">
+                <div class="flex justify-between mb-2 font-mono" style="font-size: 0.85rem;">
+                    <span class="text-muted">Installed Firmware:</span>
+                    <strong id="fwModalCurrent" class="text-main">--</strong>
+                </div>
+                <div class="flex justify-between mb-2 font-mono" style="font-size: 0.85rem;">
+                    <span class="text-muted">Latest Release:</span>
+                    <strong id="fwModalLatest" class="text-accent">--</strong>
+                </div>
+                <div id="fwModalNotes" class="text-muted mt-3" style="font-size: 0.8rem; line-height: 1.4; white-space: pre-wrap;">
+                    Loading release notes...
+                </div>
+            </div>
+
+           <div class="p-4 mb-4" style="background: var(--bg-base); border-radius: var(--radius-md); border: 1px solid var(--border-color);">
+                <div class="flex justify-between items-center mb-2">
+                    <span class="font-bold" style="font-size: 0.88rem;">Install Firmware Over USB</span>
+                    <span id="fwBootloaderStatus" class="font-mono text-muted" style="font-size: 0.72rem;">● Checking USB...</span>
+                </div>
+                <p class="text-muted mb-3" style="font-size: 0.78rem; line-height: 1.4;">
+                    Plug the USB-C cable into your mallet and computer, then click below. The app will connect via Bluetooth to prepare the mallet automatically (or you can <strong>double-tap the Reset button</strong> on the mallet instead). Select <strong>XIAO nRF52840</strong> if prompted.
+                </p>
+                <div style="display: flex; flex-direction: column; gap: 8px;">
+                    <button id="btnModalStartFlash" type="button" class="btn-primary" style="cursor: pointer;">
+                        ⚡ UPDATE FIRMWARE
+                    </button>
+                    <button id="btnModalFactoryReset" type="button" class="drawer-btn justify-center w-full text-warning" style="border-color: var(--warning); font-size: 0.78rem; cursor: pointer; pointer-events: auto;">
+                        ↺ FACTORY RESET (v9.9.01)
+                    </button>
+                </div>
+
+                <div id="fwModalProgressWrap" class="hidden mt-4">
+                    <div class="flex justify-between font-mono mb-1" style="font-size: 0.75rem;">
+                        <span id="fwModalStage">Preparing...</span>
+                        <span id="fwModalPct">0%</span>
+                    </div>
+                    <div style="width: 100%; height: 10px; background: var(--canvas-bg); border-radius: 5px; overflow: hidden;">
+                        <div id="fwModalBar" style="width: 0%; height: 100%; background: var(--success); transition: width 0.15s;"></div>
+                    </div>
+                </div>
+            </div>
+
+            <pre id="fwModalLog" class="font-mono text-muted p-4" style="background: var(--bg-base); border-radius: var(--radius-md); border: 1px solid var(--border-color); font-size: 0.72rem; max-height: 130px; overflow-y: auto; white-space: pre-wrap;">Ready.</pre>
         </div>
     </dialog>
 

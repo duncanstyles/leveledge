@@ -6,7 +6,7 @@
     <title>LevelEdge AI</title>
     <script>
         // UPDATE THE VERSION HERE
-        const APP_VERSION = "9.10.02"; // Change this single variable to update the version everywhere
+        const APP_VERSION = "9.10.03"; // Change this single variable to update the version everywhere
         
         document.addEventListener("DOMContentLoaded", () => {
             document.title = `LevelEdge v${APP_VERSION}`;
@@ -203,18 +203,77 @@
 
         <div id="cloud-training-tab-content" class="hidden">
             <!-- NEW DASHBOARD BLOCK -->
-            <div id="performance-dashboard" class="history-card hidden" style="margin: 15px;">
-                <div class="card-header" style="border-bottom:none; padding-bottom: 0;">
+            <div id="performance-dashboard" class="history-card hidden" style="margin: 0 0 15px 0;">
+                <div class="card-header" style="border-bottom:none; padding-bottom: 0; margin-bottom: 8px;">
                     <span class="swing-title text-accent">PERFORMANCE TRENDS</span>
+                    <span id="dash-sample-count" class="swing-time">--</span>
                 </div>
-                <div class="live-stat-row" style="display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; margin-bottom: 15px;">
-                    <div class="stat-block"><span class="stat-lbl">Avg Tempo PΔ</span><span id="dash-avg-pdelta" class="stat-val text-main">--</span></div>
-                    <div class="stat-block"><span class="stat-lbl">Avg Dev</span><span id="dash-avg-dev" class="stat-val text-warning">--</span></div>
-                    <div class="stat-block"><span class="stat-lbl">Avg Twist</span><span id="dash-avg-face" class="stat-val text-main">--</span></div>
+
+                <!-- 3-Way Compact Filter Bar -->
+                <div class="dash-filter-grid">
+                    <select id="dashFilterMode" title="Filter by Pass Type">
+                        <option value="strikes" selected>Strikes</option>
+                        <option value="casts">Casts</option>
+                        <option value="all">All</option>
+                    </select>
+                    <select id="dashFilterWindow" title="Filter by Time / Swings">
+                        <option value="25">Last 25</option>
+                        <option value="100" selected>Last 100</option>
+                        <option value="7d">7 Days</option>
+                        <option value="30d">30 Days</option>
+                        <option value="all">All</option>
+                    </select>
+                    <select id="dashFilterMallet" title="Filter by Mallet">
+                        <option value="all" selected>All Mallets</option>
+                    </select>
                 </div>
-                <div style="position: relative; height: 200px; width: 100%;">
+
+                <!-- 4-Card Progress KPI Strip (2x2 on Mobile) -->
+                <div class="dash-kpi-grid">
+                    <div class="stat-block">
+                        <span class="stat-lbl tooltip-trigger" onclick="this.classList.toggle('active-tooltip')" data-tooltip="Max Reliable Distance (MRD): the farthest distance at which 80% (4 of 5) of your shots stay inside the 9.2cm roquet target.">Max Reliable Distance (MRD)</span>
+                        <span id="dash-kpi-mrd" class="stat-val text-accent">--</span>
+                        <span id="dash-kpi-mrd-delta" class="dash-kpi-sub text-muted">--</span>
+                    </div>
+                    <div class="stat-block">
+                        <span class="stat-lbl tooltip-trigger" onclick="this.classList.toggle('active-tooltip')" data-tooltip="Average ball launch direction (+ Left / - Right) plus Standard Deviation (SD), which measures how tightly your shots cluster.">Launch Bias ± SD</span>
+                        <span id="dash-kpi-bias" class="stat-val text-main">--</span>
+                        <span id="dash-kpi-sd" class="dash-kpi-sub text-muted">--</span>
+                    </div>
+                    <div class="stat-block">
+                        <span class="stat-lbl tooltip-trigger" onclick="this.classList.toggle('active-tooltip')" data-tooltip="Percentage of strikes inside your sweet spot, plus average Deflection per mm off-center (lower = firmer grip through impact).">Sweet Spot</span>
+                        <span id="dash-kpi-sweet" class="stat-val text-warning">--</span>
+                        <span id="dash-kpi-grip" class="dash-kpi-sub text-muted">--</span>
+                    </div>
+                    <div class="stat-block">
+                        <span class="stat-lbl tooltip-trigger" onclick="this.classList.toggle('active-tooltip')" data-tooltip="Median pre-impact acceleration (0% = pure gravity pendulum) and Pendulum Delta (PΔ), the difference from a natural pendulum of your handle length.">Pendulum Purity</span>
+                        <span id="dash-kpi-accel" class="stat-val text-main">--</span>
+                        <span id="dash-kpi-pdelta" class="dash-kpi-sub text-muted">--</span>
+                    </div>
+                </div>
+
+                <!-- Compact Chart Switcher -->
+                <div class="dash-tab-bar" role="tablist">
+                    <button type="button" class="dash-tab-btn active" data-chart="distance">Dist</button>
+                    <button type="button" class="dash-tab-btn" data-chart="speed">Speed</button>
+                    <button type="button" class="dash-tab-btn" data-chart="trend">Trend</button>
+                    <button type="button" class="dash-tab-btn" data-chart="misses">Misses</button>
+                    <button type="button" class="dash-tab-btn" data-chart="flinch">Flinch</button>
+                </div>
+
+                <!-- Sub-toggle shown only on Distance tab -->
+                <div id="dash-dist-metric-row" style="margin-bottom: 8px;">
+                    <select id="dashChartMetric" style="padding: 4px 6px; font-size: 0.72rem;" title="Chart Calculation Mode">
+                        <option value="prob" selected>Roquet Probability (Angle Corridor)</option>
+                        <option value="actual">Actual Hit % (Selected Target)</option>
+                    </select>
+                </div>
+
+                <div style="position: relative; height: 220px; width: 100%;">
                     <canvas id="performanceChart"></canvas>
                 </div>
+
+                <div id="dash-chart-insight" class="dash-insight">Loading analytics...</div>
             </div>
             <!-- END DASHBOARD BLOCK -->
             <div id="cloud-training-container" class="flex-col gap-2" style="padding-bottom: 80px;">
@@ -558,12 +617,11 @@
                         <span>Fault Detection (LED):</span>
                         <span id="faultSensitivityLabel" class="text-accent">Conservative</span>
                     </label>
-                    <input type="range" id="faultSensitivityInput" min="0" max="3" step="1" value="1" style="padding: 0; margin-top: 5px;">
+                    <input type="range" id="faultSensitivityInput" min="0" max="2" step="1" value="0" style="padding: 0; margin-top: 5px;">
                     <div style="position: relative; height: 15px; font-size: 0.65rem; color: var(--text-muted); margin-top: 4px; font-weight: bold;">
                         <span style="position: absolute; left: 0%;">Off</span>
-                        <span style="position: absolute; left: 33.3%; transform: translateX(-50%);">Conservative</span>
-                        <span style="position: absolute; left: 66.6%; transform: translateX(-50%);">Standard</span>
-                        <span style="position: absolute; right: 0%;">Sensitive</span>
+                        <span style="position: absolute; left: 50%; transform: translateX(-50%);">Conservative</span>
+                        <span style="position: absolute; right: 0%;">Standard</span>
                     </div>
                 </div>
             </div>
@@ -678,7 +736,7 @@
             <div class="font-mono mb-4" style="font-size: 0.9rem;">
                 Firmware: <span id="about-fw-display" class="text-accent">Not Connected</span><br>
                 Offline Strokes: <span id="about-storage-display" class="text-accent">--</span><br>
-                <span class="text-muted" style="font-size: 0.75rem;">Min Supported FW: 9.10.02</span>
+                <span class="text-muted" style="font-size: 0.75rem;">Min Supported FW: 9.10.04</span>
             </div>
 
             <div class="mb-5 flex-col gap-2">

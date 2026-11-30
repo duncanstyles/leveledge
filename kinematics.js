@@ -11,8 +11,7 @@ export function getStarRating(offsetCm, angleDeg, isStrike = true) {
     let activeTier = document.getElementById('difficultySelect').value || "intermediate"; 
     let profile = difficultyMatrix[activeTier];
     let faceWidthCM = parseFloat(document.getElementById('malletWidthInput').value) || 6.0;
-    let ss = parseFloat(document.getElementById('sweetSpotInput').value) || 1.5; 
-    let outOfBounds = isStrike ? (Math.abs(offsetCm) > ss) : (Math.abs(offsetCm) >= (faceWidthCM / 2.0));
+    let outOfBounds = !isStrike && (Math.abs(offsetCm) >= (faceWidthCM / 2.0));
     if (outOfBounds) return { string: "", color: "var(--text-muted)" }; 
     let angleRad = angleDeg * (Math.PI / 180.0); 
     let checkHit = (distM) => Math.abs((distM * 100.0) * Math.tan(angleRad)) <= 9.2; 
@@ -44,10 +43,7 @@ export function calcAccuracyData(strikeX, locTwist, pathAngleRads, maxTwistDegPe
         estLaunchThetaRads = (0.80 * faceAngleRads) + (0.20 * safePathRads);
         if (Math.abs(estLaunchThetaRads) < 0.0001) estAccRange = 35.0; else estAccRange = Math.min(35.0, 0.092 / Math.abs(Math.sin(estLaunchThetaRads)));
 
-        // strikeX > 0 means mallet is Left of ball (ball struck Right half of face) -> twists face Player Right (-)
-        let twistMagnitude = Math.abs(maxTwistDegPerSec);
-        collisionDeflection = twistMagnitude * (dwellMs / 1000.0);
-        if (strikeX > 0) collisionDeflection = -collisionDeflection;
+        collisionDeflection = calculateCollisionDeflection(maxTwistDegPerSec, dwellMs, strikeX);
 
         let dynamicFaceAngleRads = (locTwist + (collisionDeflection * 0.5)) * (Math.PI / 180.0);
         trueLaunchThetaRads = (0.80 * dynamicFaceAngleRads) + (0.20 * safePathRads);
@@ -90,8 +86,9 @@ export function calculatePendulumDelta(fullPeriodSeconds, handleLengthCm) {
 
 export function calculateCollisionDeflection(maxTwistDegPerSec, dwellMs, strikeX) {
     if (!dwellMs || dwellMs <= 0) return 0;
+    // strikeX > 0 means mallet is Left of ball (ball struck Right half of face) -> twists face Player Right (-)
     let twistDeflectionVal = Math.abs(maxTwistDegPerSec) * (dwellMs / 1000.0);
-    if (strikeX < 0) twistDeflectionVal = -twistDeflectionVal;
+    if (strikeX > 0) twistDeflectionVal = -twistDeflectionVal;
     return twistDeflectionVal;
 }
 
@@ -150,6 +147,49 @@ export function calculateOffCenterImpact(
     if (distanceMm < -maxDeviationMm) return -maxDeviationMm;
 
     return distanceMm;
+}
+
+export function estimateVirtualRecoil(
+    offsetCm,
+    speedMps,
+    massGOverride = null,
+    headLengthCmOverride = null,
+    faceWidthCmOverride = null
+) {
+    const distanceMm = Math.abs(offsetCm || 0) * 10.0;
+    if (!isFinite(speedMps) || speedMps <= 0.5 || distanceMm < 2.0) return 0;
+
+    // Optional: uncomment the next 2 lines if you want 0 estimated deflection inside the sweet spot
+    // const sweetSpotCm = parseFloat(document.getElementById('sweetSpotInput')?.value) || 1.5;
+    // if (Math.abs(offsetCm || 0) <= sweetSpotCm) return 0;
+
+    const REF_BALL_MASS_G = 454.0;
+    const REF_MALLET_MASS_G = 1350.0;
+    const REF_HEAD_LEN_CM = 25.0;
+    const REF_FACE_WID_CM = 6.0;
+    const REF_INERTIA_TERM = (REF_MALLET_MASS_G + REF_BALL_MASS_G) *
+                             (REF_HEAD_LEN_CM * REF_HEAD_LEN_CM + REF_FACE_WID_CM * REF_FACE_WID_CM);
+
+    let massEl = document.getElementById('massInput');
+    let lenEl  = document.getElementById('malletLengthInput');
+    let widEl  = document.getElementById('malletWidthInput');
+
+    let massG       = massGOverride        ?? (massEl ? parseFloat(massEl.value) : REF_MALLET_MASS_G);
+    let headLenCM   = headLengthCmOverride ?? (lenEl ? parseFloat(lenEl.value)   : REF_HEAD_LEN_CM);
+    let faceWidthCM = faceWidthCmOverride  ?? (widEl ? parseFloat(widEl.value)   : REF_FACE_WID_CM);
+
+    if (!isFinite(massG) || massG <= 200) massG = REF_MALLET_MASS_G;
+    if (!isFinite(headLenCM) || headLenCM <= 5) headLenCM = REF_HEAD_LEN_CM;
+    if (!isFinite(faceWidthCM) || faceWidthCM <= 2) faceWidthCM = REF_FACE_WID_CM;
+
+    const maxDeviationMm = (faceWidthCM * 10.0) / 2.0;
+    if (distanceMm >= maxDeviationMm) return 0; // Mishit / whiff
+
+    const inertiaTerm = (massG + REF_BALL_MASS_G) * (headLenCM * headLenCM + faceWidthCM * faceWidthCM);
+    const inertiaScale = inertiaTerm / REF_INERTIA_TERM;
+
+    // Exact inverse of calculateOffCenterImpact() -> estimated peak recoil twist in deg/s
+    return (distanceMm * speedMps) / (0.1125 * inertiaScale);
 }
 
 export function anchorSwingToImpact(swing) {

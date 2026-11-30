@@ -1,4 +1,4 @@
-import { initAudio, audioCtx, playBeep, playDoubleBeep, playTick, isAudioInitialized, isSoundEnabled, toggleSoundState, playSuccessSound } from './audio.js';
+import { initAudio, audioCtx, playBeep, playDoubleBeep, playTick, isAudioInitialized, isSoundEnabled, toggleSoundState, playSuccessSound, playBombSound } from './audio.js';
 import { difficultyMatrix, getStarRating, getShaftTwist, calcAccuracyData, calculateImpactForce, calculateMomentum, calculateEstimatedDistance, calculatePendulumDelta, calculateCollisionDeflection, calculateTrueDwell, calculateOffCenterImpact, anchorSwingToImpact } from './kinematics.js';
 import { showToast, formatOffset, buildCastRowHTML } from './utils.js';
 import {
@@ -7,8 +7,8 @@ import {
     loadPlayerProfile, savePlayerProfile, fetchPlayerMallets,
     loadOfflineMalletFallback, syncConnectedMallet,
     saveActiveMalletSpecs, saveActiveMalletCalibration,
-    selectMalletFromBag, removeMalletFromBag,
-    fetchCloudMatches, fetchCloudStrikes, savePracticeCastsToCloud,
+    selectMalletFromBag, removeMalletFromBag, releaseMalletOwnership,
+    fetchCloudMatches, fetchCloudStrikes, savePracticeCastsToCloud, updatePracticeStrikeInCloud,
     fetchCloudTraining, deleteCloudSession, getAiCoachFeedback
 } from './cloud.js';
 
@@ -23,7 +23,8 @@ import {
     MAX_TRAIL_POINTS, trailPositions, trailColors, rawTracePoints, trailGeometry, trailLine,
     initScene, drawStrikeLaser, updateSmoothTrail, rebuildArcPts, hemiLight,
     ribbonMesh, setMalletHalfWidth, twistRibbonMesh, setMalletDimensions, setTwistMagnifier,
-    setActiveOffsetZ
+    setActiveOffsetZ, startBallRollAnimation, resetBallRollAnimation, updateBallAndExplosionAnimation,
+    positionGhostReferenceBehindBall, resetGhostHeadToPivot, setDroneCamEnabled, releaseDroneCamera
 } from './scene.js';
 
 // --- CACHED APP CONFIG & DOM ELEMENTS FOR PERFORMANCE ---
@@ -43,7 +44,8 @@ const AppConfig = {
     singleSwing: false,
     radiusInput: 127,
     isSubscribed: true,
-    hideBackswing: true
+    hideBackswing: true,
+    faultSensitivity: 1
 };
 
 const DisplayElements = {
@@ -121,12 +123,27 @@ function syncAppConfig() {
 
     let backswingCheck = document.getElementById('hideBackswingCheck');
     AppConfig.hideBackswing = backswingCheck ? backswingCheck.checked : true;
+
+    let faultInp = document.getElementById('faultSensitivityInput');
+    let parsedFault = faultInp ? parseInt(faultInp.value, 10) : 1;
+    AppConfig.faultSensitivity = isNaN(parsedFault) ? 1 : parsedFault;
 }
 
 document.body.addEventListener('input', syncAppConfig);
 document.body.addEventListener('change', syncAppConfig);
 
-window.pristinePathAngleRads = 0
+window.pristinePathAngleRads = 0;
+
+// Exact right-handed basis mapping from calibrated sensor ENU frame to Three.js (+X Left, +Y Up, +Z Target)
+const Q_SENSOR_TO_THREE_OUT = new THREE.Quaternion(0.5, 0.5, 0.5, -0.5);
+const Q_SENSOR_TO_THREE_IN  = new THREE.Quaternion(0.5, 0.5, -0.5, -0.5);
+
+function mapFirmwareQuatToThree(q0, q1, q2, q3) {
+    return Q_SENSOR_TO_THREE_OUT.clone()
+        .multiply(new THREE.Quaternion(q1, q2, q3, q0).normalize())
+        .multiply(Q_SENSOR_TO_THREE_IN)
+        .normalize();
+}
 
 initScene();
 
@@ -185,7 +202,7 @@ async function syncConfigurationToMallet() {
     let sweetSpot = AppConfig.sweetSpot;
     let twist = parseFloat(document.getElementById('twistToleranceInput').value) || 1.0;
 
-    let payload = [ 67, radius, mass / 10, impact * 10, offsetY * 10, timeout, sweetSpot * 10, ledGuidance, Math.round(twist * 10) ];
+    let payload = [ 67, radius, mass / 10, impact * 10, offsetY * 10, timeout, sweetSpot * 10, ledGuidance, Math.round(twist * 10), AppConfig.faultSensitivity ];
     await sendBleCommand(payload, true);
 }
 
@@ -217,6 +234,7 @@ async function startTrainerSequence() {
     if (appState === 2 || appState === 3 || appState === 4 || appState === 4.5) return; 
     clearTimeout(window.finalizeTimerId);
     window.finalizeTimerId = null;
+    window.lastCompletedSwingIdx = null;
     window.peakFollowThroughTheta = -Infinity;
     window.peakFollowThroughIdx = -1;
     window.followThroughLastMoveTime = 0;
@@ -231,14 +249,19 @@ async function startTrainerSequence() {
         virtualBall.visible = true; 
     } else { virtualBall.visible = false; }
 
-    appState = 2; calibrationPhase = 'RED'; redStartTime = Date.now(); isReviewingLog = false;
+    appState = 2; calibrationPhase = 'RED'; redStartTime = Date.now(); lastJsTime = redStartTime;
+    isLive = true; isReviewingLog = false; playbackMode = false; isPaused = false;
+    impactDetected = false; hasLiftedOff = false; lockedFaceZ = null; addressPivotX = 0;
+    window.pendingStrikePacket = null;
+    window.pristineImpactQuat = null;
+    window.pristineImpactQuat_m8 = null;
+    window.pristineStep8ms = null;
+    window.strikeCastGenerated = false;
+    window.followThroughComplete = false;
     
     let camX = isViewFlipped ? -100 : 100; camera.position.set(camX, pivotBaseY - loadedRadius, 0); controls.target.set(0, pivotBaseY - loadedRadius, 0); controls.update();
     
-    let initialEuler = new THREE.Euler().setFromQuaternion(lastRawQuat, 'YXZ');
-    let initialHeading = new THREE.Quaternion().setFromEuler(new THREE.Euler(0, initialEuler.y, 0, 'YXZ'));
-    baseQuatInverse.copy(initialHeading).invert(); 
-    targetQuaternion.copy(baseQuatInverse).multiply(lastRawQuat); 
+    targetQuaternion.copy(lastRawQuat); 
     currentQuaternion.copy(targetQuaternion); 
     masterPivot.quaternion.copy(currentQuaternion);
 
@@ -247,6 +270,7 @@ async function startTrainerSequence() {
     DisplayElements.countdown.classList.add('hidden'); document.getElementById('calibration-container').classList.remove('hidden');
     let calibBar = document.getElementById('calibration-bar'); calibBar.style.width = "0%"; calibBar.style.background = "var(--danger)";
     preRollBuffer = []; castData = []; clearImpactLasers(); rawTracePoints.length = 0; updateSmoothTrail(0);
+    rebuildArcPts(loadedRadius, getOptimumArcHalfAngleDeg(loadedRadius));
     let arcToggle = document.getElementById('optimumArcToggle');
     ghostRail.visible = arcToggle ? arcToggle.checked : false;
     masterPivot.position.set(0, pivotBaseY, 0); masterBlock.position.set(0, -loadedRadius, 0); headJoint.quaternion.identity(); finalReviewExtension = 0;
@@ -259,7 +283,8 @@ async function startMatchSequence() {
     let success = await sendBleCommand(payload);
     if (success) {
         inGameMode = true; 
-        appState = 7; 
+        rebuildArcPts(loadedRadius, getOptimumArcHalfAngleDeg(loadedRadius));
+        appState = 7;
         gmStrokeCount = 0;
         window.matchAligned = false;
         window.matchSwinging = false;
@@ -359,14 +384,112 @@ function updateExperimentalFeatures() {
 // --- FIX: Dynamic trigger line with correct mallet length fallback ---
 
 let lockedFaceZ = null;
+let addressPivotX = 0;
 
 function getDynamicFaceZ() { 
-    // Uses exact posture if locked, otherwise defaults perfectly to the sensor offset
-    return lockedFaceZ !== null ? lockedFaceZ : AppConfig.offsetZCm; 
+    // Uses exact posture if locked, otherwise defaults to half the mallet head length (center shaft to front face)
+    return lockedFaceZ !== null ? lockedFaceZ : ((AppConfig.malletLengthCm || 27.6) / 2.0); 
 }
 // ---------------------------------------------------------------------
 
 function getDynamicBallZ() { return getDynamicFaceZ() + 4.6; }
+
+function getActiveTargetDistM(cast) {
+    if (cast && cast.targetDistM !== undefined && cast.targetDistM !== null && !isNaN(cast.targetDistM)) {
+        return cast.targetDistM;
+    }
+    return inGameMode
+        ? (parseFloat(document.getElementById('matchDistSetup')?.value) || 10.0)
+        : (parseFloat(document.getElementById('trainerDistSetup')?.value) || 5.0);
+}
+
+function getTargetDistanceLabel(cast) {
+    let distM = getActiveTargetDistM(cast);
+    let formatted = Number.isInteger(distM) ? `${distM}` : `${parseFloat(distM.toFixed(1))}`;
+    return `TARGET: ${formatted}m`;
+}
+
+function isTargetBallHit(cast) {
+    if (!cast || cast.isWhiff) return false;
+    let launchRads = cast.trueLaunchRads;
+    if (launchRads === undefined || launchRads === null || isNaN(launchRads)) {
+        if (cast.trueLaunchDeg !== undefined && cast.trueLaunchDeg !== null && !isNaN(cast.trueLaunchDeg)) {
+            launchRads = THREE.MathUtils.degToRad(cast.trueLaunchDeg);
+        } else {
+            return false;
+        }
+    }
+    let targetDistM = getActiveTargetDistM(cast);
+    let lateralCm = Math.abs((targetDistM * 100.0) * Math.sin(launchRads));
+    let estDistM = cast.estDist ?? 0;
+    return lateralCm <= 9.2 && estDistM >= targetDistM;
+}
+
+function formatTargetHitMissHTML(cast) {
+    if (!cast || cast.isWhiff) return `Mishit`;
+    let launchRads = cast.trueLaunchRads;
+    if (launchRads === undefined || launchRads === null || isNaN(launchRads)) {
+        if (cast.trueLaunchDeg !== undefined && cast.trueLaunchDeg !== null && !isNaN(cast.trueLaunchDeg)) {
+            launchRads = THREE.MathUtils.degToRad(cast.trueLaunchDeg);
+        } else {
+            return `N/A`;
+        }
+    }
+    let targetDistM = getActiveTargetDistM(cast);
+    let lateralCm = (targetDistM * 100.0) * Math.sin(launchRads);
+    let centerDistCm = Math.abs(lateralCm);
+    const BALL_DIAMETER_CM = 9.2; // 46mm + 46mm combined radii of both balls
+
+    if (centerDistCm <= BALL_DIAMETER_CM) {
+        let strikePointOffsetCm = centerDistCm * 0.5;
+        let side = strikePointOffsetCm < 0.25 ? '' : (lateralCm > 0 ? ' L' : ' R');
+        let distStr = strikePointOffsetCm < 0.25
+            ? '0cm'
+            : (strikePointOffsetCm < 1.0 ? `${strikePointOffsetCm.toFixed(1)}cm${side}` : `${Math.round(strikePointOffsetCm)}cm${side}`);
+        return `<span class="text-success">Hit ${distStr}</span>`;
+    } else {
+        let missEdgeCm = centerDistCm - BALL_DIAMETER_CM;
+        let side = lateralCm > 0 ? ' L' : ' R';
+        let distStr = missEdgeCm < 1.0 ? `${missEdgeCm.toFixed(1)}cm${side}` : `${Math.round(missEdgeCm)}cm${side}`;
+        return `<span class="text-danger">Miss ${distStr}</span>`;
+    }
+}
+
+function computeFallbackPreImpactAccelPct(trailIndex, traceArr = rawTracePoints) {
+    if (!traceArr || traceArr.length < 3) return null;
+    let endIdx = Math.min(Math.max(0, trailIndex ?? (traceArr.length - 1)), traceArr.length - 1);
+    let forwardPts = [];
+    for (let i = endIdx; i >= 0 && forwardPts.length < 6; i--) {
+        let pt = traceArr[i];
+        if (!pt) continue;
+        if (!pt.isForward && forwardPts.length > 0) break;
+        if (pt.isForward) forwardPts.unshift(pt);
+    }
+    if (forwardPts.length < 3) return null;
+
+    // Require at least 1 buffer sample after turnaround so zero-speed apex reversal is excluded
+    let usable = forwardPts.length >= 4 ? forwardPts.slice(-3) : null;
+    if (!usable) return null;
+
+    let p0 = usable[0], pM = usable[1], p1 = usable[2];
+    let dt1Sec = ((pM.time ?? 0) - (p0.time ?? 0)) / 1000.0;
+    let dt2Sec = ((p1.time ?? 0) - (pM.time ?? 0)) / 1000.0;
+    if (dt1Sec < 0.015 || dt1Sec > 0.15 || dt2Sec < 0.015 || dt2Sec > 0.15) return null;
+
+    let radiusM = (loadedRadius || 127) / 100.0;
+    let v1 = (p0.rot.angleTo(pM.rot) * radiusM) / dt1Sec;
+    let v2 = (pM.rot.angleTo(p1.rot) * radiusM) / dt2Sec;
+    let vRef = 0.5 * (v1 + v2);
+    if (v1 < 0.25 || vRef < 0.25) return null;
+
+    // In Three.js YXZ Euler, pitch (x) is positive before bottom of arc and negative on upswing
+    let midPitchX = new THREE.Euler().setFromQuaternion(pM.rot, 'YXZ').x;
+    let dtMidSec = 0.5 * (dt1Sec + dt2Sec);
+    let dvGravity = 9.81 * Math.sin(midPitchX) * dtMidSec;
+    let dvPlayer = (v2 - v1) - dvGravity;
+
+    return Math.round(Math.max(-50, Math.min(60, (dvPlayer / vRef) * 100.0)));
+}
 
 function getFrontFaceBackswingMetricsCm(trailIndex, minSearchIndex = 0) {
     if (!rawTracePoints || rawTracePoints.length === 0) return { arcLengthCm: 0, heightCm: 0 };
@@ -425,7 +548,7 @@ let globalHwTime = 0;
 let appState = 0; let armedUiStartTime = 0; let state4UiStartTime = 0; let state4StartTime = 0; let goTimeout; let ignoreSpeedUntilTime = 0; let isReviewingLog = false; 
 let recordTicks = 0; let postImpactTicks = 0;
 let calibrationPhase = 'NONE'; let redStartTime = 0; let calibrationHoldTimeMs = 0; let lastJsTime = 0; let orangeStartTime = 0; 
-let lastRawQuat = new THREE.Quaternion(); let baseQuatInverse = new THREE.Quaternion(); let lastStableQuat = new THREE.Quaternion();
+let lastRawQuat = new THREE.Quaternion(); let lastStableQuat = new THREE.Quaternion();
 let targetQuaternion = new THREE.Quaternion(); let prevTargetQuaternion = new THREE.Quaternion(); let currentQuaternion = new THREE.Quaternion();
 let finalReviewPivotQuat = new THREE.Quaternion(); let finalReviewPivotPos = new THREE.Vector3(); let finalReviewExtension = 0; 
 
@@ -439,7 +562,7 @@ let devHudEnabled = false;
 
 let hasLiftedOff = false; // <-- NEW: Tracks the start of the backswing
 
-let wizardBuffer = []; const WIZARD_BUFFER_SIZE = 15; const WIZARD_VARIANCE_THRESH = 0.02; let vectors = { top: null, bottom: null, front: null, back: null, left: null, right: null };
+let wizardBuffer = []; const WIZARD_BUFFER_SIZE = 15; const WIZARD_VARIANCE_THRESH = 0.02; let vectors = { bottomN: null, bottomS: null, topN: null, topS: null, front: null, back: null, left: null, right: null };
 
 let preRollBuffer = []; let prevMagnitude = 1.0; let posHistory = []; let currentAbsoluteSpeed = 0; 
 let prevFaceZ = 0; let prevZ = 0; 
@@ -454,7 +577,20 @@ window.lastEdgeData = { zVel: 0, pushForce: 0, appliedForce: 0, downwardSwingTim
 let castData = []; let idealPlane = null;
 let impactDetected = false; let impactThreshold = 1.5; let audioThreshold = 2.0; let nextMetronomeTime = 0;
 let isLive = true; let recordedFrames = []; let swingDatabase = []; let playbackMode = false; let playbackIndex = 0;
-let isPaused = false; let isSlowMo = false; let lastPlaybackTime = 0;
+let isPaused = false; let isSlowMo = false; let autoSlowMoActive = false; let lastPlaybackTime = 0;
+
+function setAutoSlowMo(active) {
+    if (active && !autoSlowMoActive) {
+        autoSlowMoActive = true;
+    } else if (!active && autoSlowMoActive) {
+        autoSlowMoActive = false;
+    }
+}
+
+function getEffectiveSlowMo() {
+    return !!(isSlowMo || autoSlowMoActive);
+}
+let playbackElapsedMs = 0; let lastAnimFrameTime = 0; let lastRenderedTrailIdx = -1;
 
 let inGameMode = false;
 let gmStrokeCount = 0;
@@ -467,7 +603,7 @@ let isBallEnabled = true;
 let isViewFlipped = false;
 
 const playerSettingsElements = [
-    'playerNameInput', 'playerCountryInput', 'radiusInput', 'difficultySelect', 'subscribedCheck',
+    'playerNameInput', 'playerCountryInput', 'radiusInput', 'difficultySelect', 'subscribedCheck', 'faultSensitivityInput',
     'lawnSpeedInput', 'impactInput', 'timeoutInput', 'durationInput', 'flatMagInput',
     'ledGuidanceCheck', 'showTraceCheck', 'twistToleranceInput',
     'darkThemeCheck', 'soundCheck', 'flipViewCheck', 'floorGridToggle', 'verticalGridToggle',
@@ -499,13 +635,20 @@ async function resetSystemState(silent = false, wipeHistory = false) {
     impactDetected = false; 
     isLive = true; 
     playbackMode = false; 
+    setAutoSlowMo(false);
     recordedFrames = [];
     isDynamicCalibrationActive = false;
 
     hasLiftedOff = false;
     lockedFaceZ = null;
+    addressPivotX = 0;
+    window._smoothedDynExtCm = 0;
     window.pendingStrikePacket = null;
+    window.pristineImpactQuat = null;
+    window.pristineImpactQuat_m8 = null;
+    window.pristineStep8ms = null;
     window.impactHwTime = 0;
+    window.lastCompletedSwingIdx = null;
     window.followThroughComplete = false;
     window.peakFollowThroughTheta = -Infinity;
     window.peakFollowThroughIdx = -1;
@@ -529,7 +672,9 @@ async function resetSystemState(silent = false, wipeHistory = false) {
         swingStateTxt.className = "text-accent text-center font-bold mb-4"; 
     }
     
+    resetBallRollAnimation();
     virtualBall.visible = false; 
+    rebuildArcPts(loadedRadius, getOptimumArcHalfAngleDeg(loadedRadius));
     let arcToggle = document.getElementById('optimumArcToggle');
     ghostRail.visible = arcToggle ? arcToggle.checked : false;
     preRollBuffer = []; 
@@ -539,6 +684,7 @@ async function resetSystemState(silent = false, wipeHistory = false) {
     updateSmoothTrail(0);
     
     masterPivot.quaternion.identity(); 
+    resetGhostHeadToPivot();
     if (typeof ghostPivot !== 'undefined' && ghostPivot) ghostPivot.quaternion.identity();
     updateSystemGeometry();
 
@@ -793,8 +939,488 @@ document.getElementById('devResetCalibrationBtn').onclick = async () => {
     }
 };
 
-document.getElementById('openAboutBtn').onclick = () => { document.getElementById('about-modal').showModal(); document.getElementById('menu-drawer').classList.remove('open'); };
-document.getElementById('closeAboutBtn').onclick = () => { document.getElementById('about-modal').close(); };
+let activeFirmwareRelease = null;
+
+function isNewerVersion(latest, current) {
+    if (!current || current === 'Not Connected') return true;
+    const a = latest.split('.').map(n => parseInt(n, 10) || 0);
+    const b = current.split('.').map(n => parseInt(n, 10) || 0);
+    for (let i = 0; i < Math.max(a.length, b.length); i++) {
+        if ((a[i] || 0) > (b[i] || 0)) return true;
+        if ((a[i] || 0) < (b[i] || 0)) return false;
+    }
+    return false;
+}
+
+function fwLog(msg) {
+    const el = document.getElementById('fwModalLog');
+    if (!el) return;
+    el.textContent += `\n[${new Date().toLocaleTimeString()}] ${msg}`;
+    el.scrollTop = el.scrollHeight;
+}
+
+function setFwProgress(pct, label) {
+    document.getElementById('fwModalProgressWrap')?.classList.remove('hidden');
+    const bar = document.getElementById('fwModalBar');
+    const pctEl = document.getElementById('fwModalPct');
+    const stageEl = document.getElementById('fwModalStage');
+    if (bar) bar.style.width = `${pct}%`;
+    if (pctEl) pctEl.innerText = `${Math.round(pct)}%`;
+    if (stageEl && label) stageEl.innerText = label;
+}
+
+async function computeSha256Hex(arrayBuffer) {
+    const hashBuf = await crypto.subtle.digest('SHA-256', arrayBuffer);
+    return Array.from(new Uint8Array(hashBuf))
+        .map(b => b.toString(16).padStart(2, '0'))
+        .join('');
+}
+
+document.getElementById('openAboutBtn').onclick = () => {
+    const statusEl = document.getElementById('update-check-status');
+    if (statusEl) statusEl.innerText = '';
+    const aboutFw = document.getElementById('about-fw-display');
+    if (aboutFw) {
+        aboutFw.innerText = window.bleManager?.firmwareVersion || (window.bleManager?.isConnected() ? 'Connected' : 'Not Connected');
+    }
+    document.getElementById('about-modal').showModal();
+    document.getElementById('menu-drawer').classList.remove('open');
+};
+
+document.getElementById('closeAboutBtn').onclick = () => {
+    document.getElementById('about-modal').close();
+};
+
+const XIAO_VID = 0x2886;
+const XIAO_DFU_PIDS = [0x0045, 0x0044];
+const XIAO_APP_PIDS = [0x8045, 0x8044];
+let pendingUpdateMalletId = null;
+
+async function findAuthorizedDfuPort() {
+    const ports = await navigator.serial.getPorts();
+    return ports.find(p => {
+        const info = p.getInfo();
+        return info.usbVendorId === XIAO_VID && XIAO_DFU_PIDS.includes(info.usbProductId);
+    }) || null;
+}
+
+async function waitForDfuPort(timeoutMs = 3500) {
+    const deadline = Date.now() + timeoutMs;
+    while (Date.now() < deadline) {
+        const port = await findAuthorizedDfuPort();
+        if (port) return port;
+        await new Promise(r => setTimeout(r, 250));
+    }
+    return null;
+}
+
+async function refreshBootloaderStatus() {
+    const statusEl = document.getElementById('fwBootloaderStatus');
+    const flashBtn = document.getElementById('btnModalStartFlash');
+    if (!statusEl || !flashBtn) return;
+
+    if (!('serial' in navigator)) {
+        statusEl.innerText = "● USB Unsupported";
+        statusEl.className = "font-mono text-danger";
+        flashBtn.disabled = true;
+        return;
+    }
+
+    const ports = await navigator.serial.getPorts();
+    const dfuPort = ports.find(p => {
+        const info = p.getInfo();
+        return info.usbVendorId === XIAO_VID && XIAO_DFU_PIDS.includes(info.usbProductId);
+    });
+    const appPort = ports.find(p => {
+        const info = p.getInfo();
+        return info.usbVendorId === XIAO_VID && XIAO_APP_PIDS.includes(info.usbProductId);
+    });
+
+    if (dfuPort) {
+        statusEl.innerText = "● Bootloader Ready";
+        statusEl.className = "font-mono text-success font-bold";
+        flashBtn.disabled = false;
+        flashBtn.innerText = "⚡ UPDATE FIRMWARE";
+    } else if (appPort && !window.bleManager?.isConnected()) {
+        statusEl.innerText = "● Not in Bootloader";
+        statusEl.className = "font-mono text-warning font-bold";
+        flashBtn.disabled = false;
+        flashBtn.innerText = "⚡ UPDATE FIRMWARE";
+    } else {
+        statusEl.innerText = "● Ready";
+        statusEl.className = "font-mono text-muted";
+        flashBtn.disabled = false;
+        flashBtn.innerText = "⚡ UPDATE FIRMWARE";
+    }
+}
+
+if ('serial' in navigator) {
+    navigator.serial.addEventListener('connect', () => {
+        if (document.getElementById('firmware-modal')?.open) refreshBootloaderStatus();
+    });
+    navigator.serial.addEventListener('disconnect', () => {
+        if (document.getElementById('firmware-modal')?.open) refreshBootloaderStatus();
+    });
+}
+
+const FACTORY_DEFAULT_FW_VERSION = '9.9.01';
+let pendingTargetRelease = null;
+let pendingIsFactoryReset = false;
+let factoryResetArmed = false;
+let factoryResetArmTimer = null;
+
+function resetFactoryResetConfirmState() {
+    clearTimeout(factoryResetArmTimer);
+    factoryResetArmed = false;
+    const resetBtn = document.getElementById('btnModalFactoryReset');
+    if (resetBtn) {
+        resetBtn.innerText = `↺ FACTORY RESET (v${FACTORY_DEFAULT_FW_VERSION})`;
+        resetBtn.disabled = false;
+    }
+}
+
+document.getElementById('closeFirmwareModalBtn').onclick = () => {
+    pendingTargetRelease = null;
+    pendingIsFactoryReset = false;
+    resetFactoryResetConfirmState();
+    document.getElementById('firmware-modal').close();
+};
+
+document.getElementById('checkUpdatesBtn').onclick = async () => {
+    const btn = document.getElementById('checkUpdatesBtn');
+    const statusEl = document.getElementById('update-check-status');
+
+    if (!currentUser) {
+        statusEl.innerText = "Please log in to your LevelEdge Cloud account first.";
+        statusEl.className = "font-mono text-warning";
+        showToast("Log in to check for firmware updates.");
+        return;
+    }
+
+    btn.disabled = true;
+    btn.innerText = "CHECKING...";
+    statusEl.innerText = "Verifying subscription & release server...";
+    statusEl.className = "font-mono text-muted";
+
+    try {
+        const { data: profile, error: profErr } = await supabaseClient
+            .from('player_profiles')
+            .select('is_subscribed')
+            .eq('user_id', currentUser.id)
+            .single();
+
+        if (profErr || !profile?.is_subscribed) {
+            statusEl.innerHTML = "Active <strong class='text-accent'>PRO Subscription</strong> required for firmware updates.";
+            statusEl.className = "font-mono text-danger";
+            return;
+        }
+
+        const { data: latestRel, error: relErr } = await supabaseClient
+            .from('firmware_releases')
+            .select('*')
+            .eq('is_latest', true)
+            .maybeSingle();
+
+        if (relErr || !latestRel) {
+            statusEl.innerText = "Unable to fetch release catalog.";
+            statusEl.className = "font-mono text-danger";
+            return;
+        }
+
+        activeFirmwareRelease = latestRel;
+        pendingUpdateMalletId = window.bleManager?.isConnected() ? (activeMallet?.id || null) : null;
+
+        const currentFw = window.bleManager?.firmwareVersion || 'Not Connected';
+        const isUpToDate = currentFw !== 'Not Connected' && !isNewerVersion(latestRel.version, currentFw);
+
+        document.getElementById('fwModalCurrent').innerText = currentFw;
+        document.getElementById('fwModalLatest').innerText = `v${latestRel.version}${isUpToDate ? ' (Up to date)' : ''}`;
+        document.getElementById('fwModalNotes').innerText = latestRel.release_notes;
+        document.getElementById('fwModalProgressWrap').classList.add('hidden');
+        document.getElementById('fwModalLog').textContent = `Ready to install v${latestRel.version}.`;
+
+        if (currentFw === '9.8.05') {
+            fwLog("v9.8.05 detected: plug in USB-C and double-tap Reset on the XIAO, then click Update Firmware.");
+        }
+
+        resetFactoryResetConfirmState();
+        document.getElementById('about-modal').close();
+        document.getElementById('firmware-modal').showModal();
+        refreshBootloaderStatus();
+    } finally {
+        btn.disabled = false;
+        btn.innerText = "CHECK FOR FIRMWARE UPDATES";
+    }
+};
+
+async function resolveConnectedMalletIdentity(timeoutMs = 3000) {
+    if (!window.bleManager?.isConnected()) return { malletId: null, version: null };
+
+    // Explicitly request config/version ('C') if firmwareVersion hasn't arrived yet
+    if (!window.bleManager.firmwareVersion && typeof syncConfigurationToMallet === 'function') {
+        syncConfigurationToMallet().catch(() => {});
+    }
+
+    const connectedMac = window.bleManager.deviceMac;
+    const deadline = Date.now() + timeoutMs;
+
+    while (Date.now() < deadline) {
+        const hasMatchingMallet = Boolean(
+            activeMallet?.id && (!connectedMac || activeMallet.ble_mac === connectedMac)
+        );
+        const hasVersion = Boolean(window.bleManager.firmwareVersion);
+
+        if (hasMatchingMallet && hasVersion) break;
+        await new Promise(r => setTimeout(r, 100));
+    }
+
+    const malletId = (activeMallet?.id && (!connectedMac || activeMallet.ble_mac === connectedMac))
+        ? activeMallet.id
+        : null;
+    const version = window.bleManager.firmwareVersion || activeMallet?.firmware_version || null;
+
+    if (version) {
+        const modalFw = document.getElementById('fwModalCurrent');
+        if (modalFw) modalFw.innerText = version;
+    }
+
+    return { malletId, version };
+}
+
+async function executeFirmwareInstall(targetRelease, isFactoryReset = false) {
+    if (!targetRelease) return;
+
+    const flashBtn = document.getElementById('btnModalStartFlash');
+    const resetBtn = document.getElementById('btnModalFactoryReset');
+    if (flashBtn) flashBtn.disabled = true;
+    if (resetBtn) resetBtn.disabled = true;
+
+    const prevVersionRaw = document.getElementById('fwModalCurrent')?.innerText || '';
+    let previousVersion = (prevVersionRaw && prevVersionRaw !== 'Not Connected' && prevVersionRaw !== '--')
+        ? prevVersionRaw
+        : null;
+
+    let updateSucceeded = false;
+    let awaitingUsbPairGesture = false;
+
+    try {
+        if (!('serial' in navigator)) {
+            showToast("Web Serial API requires desktop Chrome or Edge.");
+            throw new Error("navigator.serial is unavailable in this browser.");
+        }
+        if (!window.WebSerialDFU) {
+            throw new Error("nrfSerialDfu.js is not loaded.");
+        }
+
+        if (isFactoryReset) {
+            fwLog(`Starting factory reset to v${targetRelease.version}...`);
+        }
+
+        // 1. Check if already in bootloader mode; if not, try connecting over BLE first
+        let port = await findAuthorizedDfuPort();
+
+        if (!port && !window.bleManager?.isConnected() && navigator.bluetooth) {
+            setFwProgress(5, "Connecting via Bluetooth...");
+            fwLog("Bluetooth not connected — attempting to connect (or double-tap the Reset button on the mallet to enter bootloader mode manually)...");
+            try {
+                await window.bleManager.connect();
+            } catch (bleErr) {
+                fwLog("Bluetooth skipped or unavailable. Alternatively, double-tap the Reset button on the mallet.");
+            }
+        }
+
+        // 2. Wait for BLE mallet ID + firmware version to resolve BEFORE sending 'U'
+        if (window.bleManager?.isConnected()) {
+            const resolved = await resolveConnectedMalletIdentity(3000);
+            if (resolved.malletId) pendingUpdateMalletId = resolved.malletId;
+            if (resolved.version) previousVersion = resolved.version;
+        } else if (!pendingUpdateMalletId && Array.isArray(playerMallets) && playerMallets.length === 1) {
+            // Single-mallet account fallback when flashed via manual double-tap Reset without BLE
+            const soleMallet = playerMallets[0]?.mallet;
+            if (soleMallet?.id) {
+                pendingUpdateMalletId = soleMallet.id;
+                if (!previousVersion && soleMallet.firmware_version) {
+                    previousVersion = soleMallet.firmware_version;
+                }
+            }
+        }
+
+        // 3. If connected over BLE, send 'U' to reboot into bootloader mode
+        if (!port && window.bleManager?.isConnected()) {
+            if (previousVersion === '9.8.05') {
+                fwLog("v9.8.05 requires a manual reset: double-tap the Reset button on the XIAO now.");
+            } else {
+                setFwProgress(8, "Rebooting mallet into bootloader...");
+                fwLog(`Sending update command ('U') to ${window.bleManager.deviceName}...`);
+                const sent = await window.bleManager.sendCommand([0x55], true);
+                if (!sent) throw new Error("Failed to send DFU command over BLE.");
+
+                fwLog("Waiting for USB bootloader...");
+                port = await waitForDfuPort(3500);
+                refreshBootloaderStatus();
+            }
+        }
+
+        // 3. Prompt to select USB port if this is a new board or first-time browser
+        if (!port) {
+            setFwProgress(10, "Select XIAO nRF52840 in popup...");
+            try {
+                port = await navigator.serial.requestPort({
+                    filters: XIAO_DFU_PIDS.map(pid => ({ usbVendorId: XIAO_VID, usbProductId: pid }))
+                });
+                refreshBootloaderStatus();
+            } catch (portErr) {
+                if (portErr.name === 'SecurityError') {
+                    awaitingUsbPairGesture = true;
+                    pendingTargetRelease = targetRelease;
+                    pendingIsFactoryReset = isFactoryReset;
+                    fwLog("Click 'Select USB Port to Flash' above to choose XIAO nRF52840 (ensure the mallet rebooted via Bluetooth or double-tap Reset).");
+                    return;
+                }
+                if (portErr.name === 'NotFoundError') {
+                    throw new Error("No bootloader port selected. Connect via Bluetooth or double-tap the Reset button on the mallet, then try again.");
+                }
+                throw portErr;
+            }
+        }
+
+        // 4. Download & verify firmware package
+        setFwProgress(20, "Downloading firmware package...");
+        fwLog(`Downloading ${targetRelease.storage_path}...`);
+
+        const { data: fileBlob, error: dlErr } = await supabaseClient.storage
+            .from('firmware-binaries')
+            .download(targetRelease.storage_path);
+
+        if (dlErr || !fileBlob) {
+            throw new Error(`Storage error (${targetRelease.storage_path}): ${dlErr?.message || 'Download failed'}`);
+        }
+        const zipBuffer = await fileBlob.arrayBuffer();
+
+        setFwProgress(30, "Verifying SHA-256 checksum...");
+        const actualHash = await computeSha256Hex(zipBuffer);
+        if (actualHash !== targetRelease.sha256.toLowerCase()) {
+            throw new Error("SHA-256 mismatch! Aborting flash to protect hardware.");
+        }
+        fwLog("SHA-256 verified OK.");
+
+        // 5. Flash over Web Serial DFU
+        const dfu = new window.WebSerialDFU(port, {
+            baudRate: 115200,
+            onProgress: (sent, total) => {
+                const pct = 30 + (sent / total) * 70;
+                setFwProgress(pct, isFactoryReset ? `Restoring v${targetRelease.version}...` : "Flashing nRF52840...");
+            },
+            onLog: (line) => fwLog(line)
+        });
+
+        await dfu.flashZip(zipBuffer);
+
+        updateSucceeded = true;
+        setFwProgress(100, isFactoryReset ? "Factory Reset Complete!" : "Update Complete!");
+        if (isFactoryReset) {
+            fwLog(`Successfully restored factory firmware v${targetRelease.version}! Unplug USB-C now to exit charging mode and reconnect Bluetooth.`);
+            showToast(`Factory reset to v${targetRelease.version} complete!`);
+        } else {
+            fwLog(`Successfully flashed v${targetRelease.version}! Mallet is rebooting and will auto-reconnect.`);
+            showToast(`Firmware updated to v${targetRelease.version}!`);
+        }
+    } catch (err) {
+        fwLog(`${isFactoryReset ? 'FACTORY RESET' : 'UPDATE'} FAILED: ${err.message}`);
+        showToast(isFactoryReset ? "Factory reset failed. Check log." : "Firmware update failed. Check log.");
+    } finally {
+        if (!awaitingUsbPairGesture) {
+            pendingTargetRelease = null;
+            pendingIsFactoryReset = false;
+
+            if (currentUser) {
+                const fullLogText = document.getElementById('fwModalLog')?.textContent || '';
+
+                const { error: logErr } = await supabaseClient
+                    .from('mallet_update_logs')
+                    .insert([{
+                        mallet_id: pendingUpdateMalletId,
+                        user_id: currentUser.id,
+                        version: targetRelease.version,
+                        previous_version: previousVersion,
+                        status: updateSucceeded ? 'success' : 'failed',
+                        log_output: fullLogText
+                    }]);
+
+                if (logErr) {
+                    fwLog(`Cloud audit log warning: ${logErr.message}`);
+                }
+
+                if (updateSucceeded && pendingUpdateMalletId) {
+                    await supabaseClient
+                        .from('mallets')
+                        .update({ firmware_version: targetRelease.version })
+                        .eq('id', pendingUpdateMalletId);
+                }
+            }
+        }
+
+        if (flashBtn) {
+            flashBtn.disabled = false;
+            flashBtn.innerText = awaitingUsbPairGesture
+                ? "🔌 SELECT USB PORT TO FLASH"
+                : "⚡ UPDATE FIRMWARE";
+        }
+        if (resetBtn) {
+            resetBtn.disabled = awaitingUsbPairGesture;
+        }
+    }
+}
+
+const modalStartFlashBtn = document.getElementById('btnModalStartFlash');
+if (modalStartFlashBtn) {
+    modalStartFlashBtn.onclick = async () => {
+        resetFactoryResetConfirmState();
+        if (pendingTargetRelease) {
+            await executeFirmwareInstall(pendingTargetRelease, pendingIsFactoryReset);
+        } else {
+            await executeFirmwareInstall(activeFirmwareRelease, false);
+        }
+    };
+}
+
+const modalFactoryResetBtn = document.getElementById('btnModalFactoryReset');
+if (modalFactoryResetBtn) {
+    modalFactoryResetBtn.onclick = async () => {
+        if (!factoryResetArmed) {
+            factoryResetArmed = true;
+            modalFactoryResetBtn.innerText = `⚠️ CLICK AGAIN TO CONFIRM RESET (v${FACTORY_DEFAULT_FW_VERSION})`;
+            fwLog(`Click Factory Reset again within 5 seconds to restore v${FACTORY_DEFAULT_FW_VERSION}.`);
+            clearTimeout(factoryResetArmTimer);
+            factoryResetArmTimer = setTimeout(() => {
+                resetFactoryResetConfirmState();
+            }, 5000);
+            return;
+        }
+
+        resetFactoryResetConfirmState();
+        modalFactoryResetBtn.disabled = true;
+
+        try {
+            fwLog(`Fetching factory firmware release v${FACTORY_DEFAULT_FW_VERSION}...`);
+            const { data: factoryRel, error: relErr } = await supabaseClient
+                .from('firmware_releases')
+                .select('*')
+                .eq('version', FACTORY_DEFAULT_FW_VERSION)
+                .maybeSingle();
+
+            if (relErr || !factoryRel) {
+                fwLog(`Error: Factory firmware v${FACTORY_DEFAULT_FW_VERSION} not found in release catalog.`);
+                showToast(`Factory firmware v${FACTORY_DEFAULT_FW_VERSION} unavailable.`);
+                return;
+            }
+
+            await executeFirmwareInstall(factoryRel, true);
+        } finally {
+            if (!pendingTargetRelease) modalFactoryResetBtn.disabled = false;
+        }
+    };
+}
 
 document.getElementById('openMalletBtn').onclick = () => { document.getElementById('mallet-modal').showModal(); document.getElementById('menu-drawer').classList.remove('open'); };
 document.getElementById('closeMalletBtn').onclick = () => { document.getElementById('mallet-modal').close(); };
@@ -829,6 +1455,26 @@ function updateLawnSpeedLabel() {
         if (plummers < 8) txt += " (Very Slow)"; else if (plummers < 9.5) txt += " (Slow)"; else if (plummers <= 11.5) txt += " (Medium)"; else if (plummers <= 13) txt += " (Fast)"; else txt += " (Very Fast)";
         lbl.innerText = txt;
     }
+}
+
+function updateFaultSensitivityLabel() {
+    let el = document.getElementById('faultSensitivityInput');
+    let lbl = document.getElementById('faultSensitivityLabel');
+    if (!el || !lbl) return;
+    const labels = ["Off", "Conservative", "Standard", "Sensitive"];
+    const idx = Math.max(0, Math.min(3, parseInt(el.value, 10) || 0));
+    lbl.innerText = labels[idx];
+}
+
+let faultSensInput = document.getElementById('faultSensitivityInput');
+if (faultSensInput) {
+    faultSensInput.addEventListener('input', () => {
+        updateFaultSensitivityLabel();
+        syncAppConfig();
+    });
+    faultSensInput.addEventListener('change', () => {
+        if (window.bleManager?.isConnected()) syncConfigurationToMallet();
+    });
 }
 
 function getOptimumArcHalfAngleDeg(radiusCm) {
@@ -908,7 +1554,7 @@ function updateSystemGeometry() {
     if(typeof ghostBlock !== 'undefined' && ghostBlock) ghostBlock.position.set(0, -loadedRadius, 0);
     
     if(typeof targetEnvironmentGroup !== 'undefined' && targetEnvironmentGroup) {
-        targetEnvironmentGroup.position.set(0, pivotBaseY, 0);
+        targetEnvironmentGroup.position.set(addressPivotX || 0, pivotBaseY, 0);
         if (typeof ghostPivot !== 'undefined' && ghostPivot) {
             targetEnvironmentGroup.quaternion.copy(ghostPivot.quaternion);
         }
@@ -925,9 +1571,9 @@ function updateMalletScale() {
     if (!mainMalletMesh || !ghostMalletMesh) return;
     let len = AppConfig.malletLengthCm; 
     let wid = AppConfig.malletWidthCm;
-    let offsetZ = AppConfig.offsetZCm;
+    let halfLen = len / 2.0;
 
-    if (typeof setActiveOffsetZ === 'function') setActiveOffsetZ(offsetZ);
+    if (typeof setActiveOffsetZ === 'function') setActiveOffsetZ(halfLen);
     
     setMalletHalfWidth(wid / 2.0);
     if (typeof setMalletDimensions === 'function') setMalletDimensions(len, wid); 
@@ -939,16 +1585,15 @@ function updateMalletScale() {
     mainMalletMesh.scale.set(scaleX, scaleY, scaleZ); 
     ghostMalletMesh.scale.set(scaleX, scaleY, scaleZ);
     
-    // Shift the physical mallet mesh backward so the sensor sits at the true offset
-    let meshShift = offsetZ - (len / 2.0); 
-    mainMalletMesh.position.z = meshShift; 
-    ghostMalletMesh.position.z = meshShift; 
+    // Center shaft sits at the midpoint of the mallet head (Z = 0)
+    mainMalletMesh.position.z = 0; 
+    ghostMalletMesh.position.z = 0; 
 
-    if (handleMesh) handleMesh.position.z = meshShift;
-    if (ghostHandleMesh) ghostHandleMesh.position.z = meshShift;
+    if (handleMesh) handleMesh.position.z = 0;
+    if (ghostHandleMesh) ghostHandleMesh.position.z = 0;
     
-    // Pin the face tracker exactly at the physical front face
-    faceTrackerNode.position.set(0, 0, offsetZ);
+    // Pin the face tracker at the physical front striking face (Head Length / 2)
+    faceTrackerNode.position.set(0, 0, halfLen);
     
     updateSystemGeometry(); 
     rebuildArcPts(loadedRadius, getOptimumArcHalfAngleDeg(loadedRadius));
@@ -1003,6 +1648,12 @@ window.applyMalletToUI = function(mallet, isConnectedToThisMallet = false) {
         sharedBox.classList.toggle('hidden', !isShared);
     }
 
+    const ownerBox = document.getElementById('ownerMalletActions');
+    if (ownerBox) {
+        const isOwnerRecord = Boolean(currentUser && mallet.id && mallet.owner_id === currentUser.id);
+        ownerBox.classList.toggle('hidden', !isOwnerRecord);
+    }
+
     syncAppConfig();
     updateMalletScale();
     if (window.renderMalletSelector) window.renderMalletSelector();
@@ -1046,15 +1697,26 @@ window.onPlayerPreferencesApplied = function() {
     if (impactEl) impactThreshold = parseFloat(impactEl.value);
 
     updateLawnSpeedLabel();
+    updateFaultSensitivityLabel();
     if (typeof updateMatchLawnSpeedLabel === 'function') updateMatchLawnSpeedLabel();
 
     let matchDistEl = document.getElementById('matchDistSetup');
     let matchDistLbl = document.getElementById('matchDistLabel');
-    if (matchDistEl && matchDistLbl) matchDistLbl.innerText = parseFloat(matchDistEl.value).toFixed(1);
+    if (matchDistEl) {
+        let d = Math.max(0.1, parseFloat(matchDistEl.value) || 10.0);
+        if (matchDistLbl) matchDistLbl.innerText = d.toFixed(1);
+        let matchTwistEl = document.getElementById('matchTwistSetup');
+        if (matchTwistEl) matchTwistEl.value = (Math.atan(0.092 / d) * (180 / Math.PI)).toFixed(2);
+    }
 
     let trainerDistEl = document.getElementById('trainerDistSetup');
     let trainerDistLbl = document.getElementById('trainerDistLabel');
-    if (trainerDistEl && trainerDistLbl) trainerDistLbl.innerText = parseFloat(trainerDistEl.value).toFixed(1);
+    if (trainerDistEl) {
+        let d = Math.max(0.1, parseFloat(trainerDistEl.value) || 5.0);
+        if (trainerDistLbl) trainerDistLbl.innerText = d.toFixed(1);
+        let trainerTwistEl = document.getElementById('trainerTwistSetup');
+        if (trainerTwistEl) trainerTwistEl.value = (Math.atan(0.092 / d) * (180 / Math.PI)).toFixed(2);
+    }
 
     syncAppConfig();
     updateExperimentalFeatures();
@@ -1140,6 +1802,17 @@ document.getElementById('removeMalletFromBagBtn')?.addEventListener('click', asy
     }
 });
 
+document.getElementById('releaseMalletBtn')?.addEventListener('click', async () => {
+    if (!activeMallet?.id) return;
+    if (confirm(`Release ownership of "${activeMallet.name}"? It will be removed from your bag, and the next player who connects over Bluetooth will become its new owner. Your past swing history will remain intact.`)) {
+        const releasedMac = activeMallet.ble_mac;
+        const ok = await releaseMalletOwnership(activeMallet.id);
+        if (ok && window.bleManager?.isConnected() && window.bleManager.deviceMac === releasedMac) {
+            window.bleManager.disconnect();
+        }
+    }
+});
+
 let expCheck = document.getElementById('experimentalCheck');
 if (expCheck) {
     expCheck.addEventListener('change', updateExperimentalFeatures);
@@ -1189,7 +1862,7 @@ document.getElementById('importFileInput').addEventListener('change', (event) =>
             saveLocalPlayerPrefs();
             await saveActiveMalletSpecs();
             await saveActiveMalletCalibration(hardwareMountOffset, profile.hwMatrixW !== undefined);
-            updateMalletScale(); updateLawnSpeedLabel(); syncAppConfig(); showToast("Hardware Profile Loaded Successfully."); document.getElementById('importFileInput').value = ''; 
+            updateMalletScale(); updateLawnSpeedLabel(); updateFaultSensitivityLabel(); syncAppConfig(); showToast("Hardware Profile Loaded Successfully."); document.getElementById('importFileInput').value = '';
         } catch(err) { showToast("Error parsing .LVE file."); }
     }; reader.readAsText(file);
 });
@@ -1215,20 +1888,58 @@ document.getElementById('flipViewCheck').addEventListener('change', (e) => {
 
 document.getElementById('floorGridToggle').addEventListener('change', (e) => {
     if(typeof floorGrid !== 'undefined') floorGrid.visible = e.target.checked;
+    document.querySelectorAll('.toggleFloorGrid-clone').forEach(el => {
+        el.classList.toggle('active', e.target.checked);
+        el.style.color = e.target.checked ? 'var(--accent-primary)' : '';
+    });
 });
 
 document.getElementById('verticalGridToggle').addEventListener('change', (e) => {
     if(typeof verticalGrid !== 'undefined') verticalGrid.visible = e.target.checked;
+    document.querySelectorAll('.togglePlaneGrid-clone').forEach(el => {
+        el.classList.toggle('active', e.target.checked);
+        el.style.color = e.target.checked ? 'var(--accent-primary)' : '';
+    });
 });
 
 document.getElementById('optimumArcToggle').addEventListener('change', (e) => {
     if(typeof ghostRail !== 'undefined') ghostRail.visible = e.target.checked;
+    document.querySelectorAll('.toggleOptimumArc-clone').forEach(el => {
+        el.classList.toggle('active', e.target.checked);
+        el.style.color = e.target.checked ? 'var(--accent-primary)' : '';
+    });
 });
 
 document.getElementById('hideBackswingCheck').addEventListener('change', (e) => {
     syncAppConfig();
-    document.getElementById('toggleBackswing')?.classList.toggle('active', !e.target.checked);
+    let isShown = !e.target.checked;
+    document.getElementById('toggleBackswing')?.classList.toggle('active', isShown);
+    document.querySelectorAll('.toggleBackswing-clone').forEach(el => {
+        el.classList.toggle('active', isShown);
+        el.style.color = isShown ? 'var(--accent-primary)' : '';
+    });
     if (rawTracePoints.length > 0) updateSmoothTrail(); // Instantly redraws the line
+});
+
+function syncDroneCamUI(enabled) {
+    const chk = document.getElementById('droneCamCheck');
+    const btn = document.getElementById('droneReplayBtn');
+    if (chk) chk.checked = !!enabled;
+    if (btn) {
+        btn.classList.toggle('active', !!enabled);
+        btn.innerText = enabled ? "🛸 DRONE: ON" : "🛸 DRONE";
+    }
+    setDroneCamEnabled(!!enabled);
+}
+
+document.getElementById('droneCamCheck')?.addEventListener('change', (e) => {
+    syncDroneCamUI(e.target.checked);
+});
+
+document.getElementById('droneReplayBtn')?.addEventListener('click', () => {
+    const nextState = !document.getElementById('droneCamCheck')?.checked;
+    syncDroneCamUI(nextState);
+    showToast(nextState ? "Drone camera enabled for ball roll" : "Drone camera off");
 });
 
 function resetCameraToSwingView() {
@@ -1320,19 +2031,21 @@ document.getElementById('closeWizardBtn').onclick = () => {
 };
 
 const wizardInstructions = [
-    { title: "Step 1: Bottom Face & Setup", desc: "Remove the mallet shaft and set a 'True North' heading line on a flat table. Place the BOTTOM sole flat on the table with the Front striking face pointing at 'True North' and shaft hole pointing UP.", btn: "CAPTURE BOTTOM" },
-    { title: "Step 2: Top Face", desc: "Flip the head upside down onto its TOP face (rest on two equal books so the sensor clears the table). Keep the Front striking face pointing at 'True North'.", btn: "CAPTURE TOP" },
-    { title: "Step 3: Front Face", desc: "Stand the head vertically on its FRONT striking face. Point the Top face (shaft hole) directly at 'True North' along your Heading Line.", btn: "CAPTURE FRONT" },
-    { title: "Step 4: Back Face", desc: "Flip the head 180° to stand vertically on its BACK striking face. The Top face (shaft hole) STILL points directly at 'True North'.", btn: "CAPTURE BACK" },
-    { title: "Step 5: Left Side", desc: "Lay the head on its LEFT side: Front striking face pointing at 'True North', and shaft hole (Top face) pointing to your RIGHT (matching the 3D view).", btn: "CAPTURE LEFT" },
-    { title: "Step 6: Right Side", desc: "Roll it 180° onto its RIGHT side: Front striking face pointing at 'True North', and shaft hole (Top face) pointing to your LEFT (matching the 3D view).", btn: "CAPTURE RIGHT" }
+    { title: "Step 1: Bottom (Front North)", desc: "Remove the shaft and pick a 'True North' heading line on a flat table. Place the BOTTOM sole flat on the table with the Front striking face pointing NORTH.", btn: "CAPTURE BOTTOM N" },
+    { title: "Step 2: Bottom (Front South)", desc: "Spin the head 180° on the exact same spot so the BOTTOM sole stays flat and the Front striking face points SOUTH (cancels table slope).", btn: "CAPTURE BOTTOM S" },
+    { title: "Step 3: Top (Front North)", desc: "Flip the head upside down onto its TOP face (rest on two equal books so the sensor clears the table) with the Front striking face pointing NORTH.", btn: "CAPTURE TOP N" },
+    { title: "Step 4: Top (Front South)", desc: "Spin the upside-down head 180° on the books so the Front striking face points SOUTH.", btn: "CAPTURE TOP S" },
+    { title: "Step 5: Front Face", desc: "Stand the head vertically on its FRONT striking face with the Top face (shaft hole) pointing NORTH.", btn: "CAPTURE FRONT" },
+    { title: "Step 6: Back Face", desc: "Flip the head onto its BACK striking face with the Top face (shaft hole) pointing SOUTH (opposite 'True North').", btn: "CAPTURE BACK" },
+    { title: "Step 7: Left Side", desc: "Lay the head on its LEFT side: Front striking face pointing NORTH, and shaft hole (Top face) pointing to your LEFT (matching the 3D view).", btn: "CAPTURE LEFT" },
+    { title: "Step 8: Right Side", desc: "Roll it 180° onto its RIGHT side: Front striking face pointing NORTH, and shaft hole (Top face) pointing to your RIGHT (matching the 3D view).", btn: "CAPTURE RIGHT" }
 ];
 
 function updateWizardUI() {
     let config = wizardInstructions[wizardStep];
     document.getElementById('wizard-step-title').innerText = config.title;
     document.getElementById('wizard-instruction').innerText = config.desc;
-    document.getElementById('wizard-progress').innerText = `Step ${wizardStep + 1} of 6`;
+    document.getElementById('wizard-progress').innerText = `Step ${wizardStep + 1} of 8`;
     let btn = document.getElementById('wizardCaptureBtn');
     btn.innerText = config.btn;
     btn.disabled = false;
@@ -1347,26 +2060,34 @@ document.getElementById('wizardCaptureBtn').onclick = () => {
 };
 
 function calculateRotationMatrix() {
-    // Anchor vertical Z axis directly to the playing sole (Step 1: Bottom face flat on level table)
-    // so Pitch and Roll read exact 0.00° at address regardless of book height or curved sides.
-    let zAxis = vectors.bottom.clone().negate().normalize();
+    // 1. Average 0°/180° spins on Bottom and Top to cancel 100% of table pitch & roll slope,
+    //    then subtract opposite faces to cancel 100% of IMU accelerometer zero-G bias on Z.
+    let botAvg = new THREE.Vector3().addVectors(vectors.bottomN, vectors.bottomS).multiplyScalar(0.5);
+    let topAvg = new THREE.Vector3().addVectors(vectors.topN, vectors.topS).multiplyScalar(0.5);
+    let zAxis  = new THREE.Vector3().subVectors(topAvg, botAvg).normalize();
 
-    // Project Front/Back and Left/Right captures onto the horizontal plane perpendicular to zAxis
+    // 2. Opposite-face pairs for X (Front/Back) and Y (Right/Left).
+    //    Residual table slope lies strictly along zAxis and is eliminated by projecting perpendicular to zAxis.
     let xRaw = new THREE.Vector3().subVectors(vectors.front, vectors.back);
     xRaw.addScaledVector(zAxis, -xRaw.dot(zAxis)).normalize();
 
-    let yRaw = new THREE.Vector3().subVectors(vectors.left, vectors.right);
+    let yRaw = new THREE.Vector3().subVectors(vectors.right, vectors.left);
     yRaw.addScaledVector(zAxis, -yRaw.dot(zAxis)).normalize();
 
     let handedness = new THREE.Vector3().crossVectors(xRaw, yRaw).dot(zAxis);
-    if (isNaN(handedness) || handedness < 0.80 || vectors.top.dot(vectors.bottom) > -0.80) {
+    if (isNaN(handedness) || handedness < 0.80 ||
+        vectors.bottomN.dot(vectors.bottomS) < 0.80 ||
+        vectors.topN.dot(vectors.topS) < 0.80 ||
+        topAvg.clone().normalize().dot(botAvg.clone().normalize()) > -0.80 ||
+        vectors.front.dot(vectors.back) > -0.80 ||
+        vectors.left.dot(vectors.right) > -0.80) {
         console.error("Calibration vectors:", vectors, "handedness:", handedness);
         exitWizardUI();
         showToast("Calibration rejected: check face orientation and retry.");
         return;
     }
 
-    // Jointly average Front/Back and Left/Right headings in the horizontal plane
+    // 3. Jointly average X and Y headings in the exact horizontal plane perpendicular to zAxis
     let xAxis = xRaw.clone().add(new THREE.Vector3().crossVectors(yRaw, zAxis)).normalize();
     let yAxis = new THREE.Vector3().crossVectors(zAxis, xAxis).normalize();
 
@@ -1397,7 +2118,22 @@ if (scrubberInput) {
     scrubberInput.oninput = (e) => {
         if (!playbackMode || recordedFrames.length === 0) return;
         isPaused = true; document.getElementById('pauseBtn').innerText = "▶ PLAY"; playbackIndex = parseInt(e.target.value); let frame = recordedFrames[playbackIndex];
+        let t0 = recordedFrames[0].time ?? 0;
+        playbackElapsedMs = Math.max(0, (frame.time ?? (playbackIndex * 40)) - t0);
+        lastAnimFrameTime = performance.now();
+        lastRenderedTrailIdx = frame.rawPtIndex;
         masterPivot.quaternion.copy(frame.rotation); masterPivot.position.copy(frame.pivotPos); masterBlock.position.set(0, -(loadedRadius + frame.extension), 0); headJoint.quaternion.identity(); updateSmoothTrail(frame.rawPtIndex); document.getElementById('scrubberLabel').innerText = `Frame: ${playbackIndex + 1} / ${recordedFrames.length}`;
+        if (window._replayTargetCast) {
+            if (frame.rawPtIndex < (window._replayTargetCast.trailIndex || 0)) {
+                window._replayBallLaunched = false;
+                updateSystemGeometry();
+                resetBallRollAnimation(true);
+            } else if (!window._replayBallLaunched) {
+                window._replayBallLaunched = true;
+                updateSystemGeometry();
+                startBallRollAnimation(window._replayTargetCast, () => playBombSound(isSlowMo));
+            }
+        }
     };
 }
 
@@ -1463,14 +2199,26 @@ document.getElementById('endGameModeBtn').onclick = async () => {
 document.getElementById('pauseBtn').onclick = () => { 
     if (!playbackMode) return; 
     // Auto-rewind if they hit play while parked at the end of the swing
-    if (isPaused && playbackIndex >= recordedFrames.length - 1) playbackIndex = 0; 
+    if (isPaused && playbackIndex >= recordedFrames.length - 1) {
+        playbackIndex = 0;
+        playbackElapsedMs = 0;
+        lastRenderedTrailIdx = -1;
+        setAutoSlowMo(false);
+        window._replayBallLaunched = false;
+        updateSystemGeometry();
+        resetBallRollAnimation(!!window._replayTargetCast);
+    }
     isPaused = !isPaused; 
+    lastAnimFrameTime = performance.now();
     document.getElementById('pauseBtn').innerText = isPaused ? "▶ PLAY" : "⏸ PAUSE"; 
 };
 document.getElementById('slowMoBtn').onclick = () => { isSlowMo = !isSlowMo; document.getElementById('slowMoBtn').innerText = isSlowMo ? "🐌 SLOW: ON" : "🐌 SLOW: OFF"; };
 
 document.getElementById('exitReplayBtn').onclick = () => {
     playbackMode = false; isPaused = false; isReviewingLog = false; document.getElementById('playback-panel').classList.add('hidden');
+    setAutoSlowMo(false);
+    releaseDroneCamera(true);
+    resetBallRollAnimation();
     let swingStateTxt = document.getElementById('swing-state'); if(swingStateTxt) { swingStateTxt.innerText = "SWING REVIEW. DRAG CAMERA."; swingStateTxt.className = "text-warning text-center font-bold mb-4"; }
     if (recordedFrames.length > 0) updateSmoothTrail(recordedFrames[recordedFrames.length-1].rawPtIndex); 
     if (mainMalletMesh) { mainMalletMesh.visible = true; ghostMalletMesh.visible = isGhostEnabled; }
@@ -1558,8 +2306,18 @@ resetSystemState = async (silent = false, wipeHistory = false) => {
     await oldResetSystemState(silent, wipeHistory);
 };
 
+let _lastSceneAnimPerf = performance.now();
+
 function animate() {
     requestAnimationFrame(animate); controls.update();
+    let _nowScenePerf = performance.now();
+    let _rawSceneDt = Math.min(0.05, Math.max(0.001, (_nowScenePerf - _lastSceneAnimPerf) / 1000.0));
+    _lastSceneAnimPerf = _nowScenePerf;
+    let _ballCanTick = !playbackMode || !isPaused || (recordedFrames.length > 0 && playbackIndex >= recordedFrames.length - 1);
+    let _sceneSpeedMult = _ballCanTick ? ((playbackMode || autoSlowMoActive) && getEffectiveSlowMo() ? 0.25 : 1.0) : 0.0;
+    if (_sceneSpeedMult > 0) {
+        updateBallAndExplosionAnimation(_rawSceneDt * _sceneSpeedMult, () => setAutoSlowMo(false));
+    }
     
     let metronomeCheck = document.getElementById('metronomeCheck');
     if (isAudioInitialized && metronomeCheck && metronomeCheck.checked && (appState === 3 || appState === 4)) {
@@ -1610,12 +2368,14 @@ function animate() {
 
             let tx = 0, ty = 0, tz = 0;
             switch(wizardStep) {
-                case 0: tx = 0; ty = Math.PI; tz = 0; break;              // Step 1: Bottom Face (upright)
-                case 1: tx = Math.PI; ty = 0; tz = 0; break;              // Step 2: Top Face (upside down)
-                case 2: tx = Math.PI / 2; ty = Math.PI; tz = 0; break;    // Step 3: Front Face
-                case 3: tx = -Math.PI / 2; ty = 0; tz = 0; break;         // Step 4: Back Face
-                case 4: tx = 0; ty = Math.PI; tz = Math.PI / 2; break;    // Step 5: Left Side
-                case 5: tx = 0; ty = Math.PI; tz = -Math.PI / 2; break;   // Step 6: Right Side
+                case 0: tx = 0; ty = Math.PI; tz = 0; break;               // Step 1: Bottom (Front North)
+                case 1: tx = 0; ty = 0; tz = 0; break;                     // Step 2: Bottom (Front South)
+                case 2: tx = Math.PI; ty = 0; tz = 0; break;               // Step 3: Top (Front North)
+                case 3: tx = Math.PI; ty = Math.PI; tz = 0; break;         // Step 4: Top (Front South)
+                case 4: tx = Math.PI / 2; ty = Math.PI; tz = 0; break;     // Step 5: Front Face (Shaft North)
+                case 5: tx = -Math.PI / 2; ty = Math.PI; tz = 0; break;    // Step 6: Back Face (Shaft South)
+                case 6: tx = 0; ty = Math.PI; tz = -Math.PI / 2; break;    // Step 7: Left Side (Front North)
+                case 7: tx = 0; ty = Math.PI; tz = Math.PI / 2; break;     // Step 8: Right Side (Front North)
             }
 
             let qTarget = new THREE.Quaternion().setFromEuler(new THREE.Euler(tx, ty, tz, 'YXZ'));
@@ -1623,11 +2383,9 @@ function animate() {
 
             let len = AppConfig.malletLengthCm;
             let wid = AppConfig.malletWidthCm;
-            let offsetZ = AppConfig.offsetZCm;
 
             let yOffset = (wid / 2.0); // Default for bottom/top/left/right
-            if (wizardStep === 2) yOffset = offsetZ; // Front face (Step 3)
-            if (wizardStep === 3) yOffset = len - offsetZ; // Back face (Step 4)
+            if (wizardStep === 4 || wizardStep === 5) yOffset = len / 2.0; // Front/Back face
             let tableY = pivotBaseY - loadedRadius - 1.5; 
             
             masterPivot.position.set(0, tableY + yOffset, 0); 
@@ -1644,31 +2402,108 @@ function animate() {
             masterPivot.quaternion.copy(rewindStartQuat).slerp(finalReviewPivotQuat, t); masterPivot.position.lerpVectors(rewindStartPos, finalReviewPivotPos, t);
             let smoothExt = rewindStartExt + (finalReviewExtension - rewindStartExt) * t; masterBlock.position.set(0, -(loadedRadius + smoothExt), 0);
             headJoint.quaternion.identity(); mainMalletMesh.visible = true; ghostMalletMesh.visible = isGhostEnabled;
+            if (isGhostEnabled) positionGhostReferenceBehindBall(smoothExt, getDynamicFaceZ());
+            else resetGhostHeadToPivot();
         }
         else if (appState === 5 && !playbackMode) {
             masterPivot.quaternion.copy(finalReviewPivotQuat); masterPivot.position.copy(finalReviewPivotPos); masterBlock.position.set(0, -(loadedRadius + finalReviewExtension), 0);
             headJoint.quaternion.identity(); mainMalletMesh.visible = true; ghostMalletMesh.visible = isGhostEnabled;
-        } 
-        else if (playbackMode) { mainMalletMesh.visible = true; ghostMalletMesh.visible = isGhostEnabled; } 
-        else { mainMalletMesh.visible = (appState !== 0); ghostMalletMesh.visible = (isGhostEnabled && appState !== 0 && appState >= 3); }
+            if (isGhostEnabled) positionGhostReferenceBehindBall(finalReviewExtension, getDynamicFaceZ());
+            else resetGhostHeadToPivot();
+            if (typeof targetEnvironmentGroup !== 'undefined') {
+                targetEnvironmentGroup.position.set(0, pivotBaseY, 0);
+                targetEnvironmentGroup.quaternion.identity();
+            }
+        }
+        else if (playbackMode) {
+            if (isPaused && recordedFrames.length > 0 && playbackIndex >= recordedFrames.length - 1 && isGhostEnabled) {
+                positionGhostReferenceBehindBall(finalReviewExtension, getDynamicFaceZ());
+            } else {
+                resetGhostHeadToPivot();
+            }
+            mainMalletMesh.visible = true;
+            ghostMalletMesh.visible = isGhostEnabled;
+        }
+        else {
+            if (appState === 3 && !hasLiftedOff && isGhostEnabled) {
+                positionGhostReferenceBehindBall(0, getDynamicFaceZ());
+            } else {
+                resetGhostHeadToPivot();
+            }
+            mainMalletMesh.visible = (appState !== 0);
+            ghostMalletMesh.visible = (isGhostEnabled && appState !== 0 && appState >= 3);
+        }
     }
 
     if (playbackMode && !isPaused && recordedFrames.length > 0) {
-        let now = Date.now(); let frameDelay = isSlowMo ? 200 : 40; 
-        if (now - lastPlaybackTime >= frameDelay) {
-            lastPlaybackTime = now; let frame = recordedFrames[playbackIndex];
-            masterPivot.quaternion.copy(frame.rotation); masterPivot.position.copy(frame.pivotPos); masterBlock.position.set(0, -(loadedRadius + frame.extension), 0); headJoint.quaternion.identity(); 
-            updateSmoothTrail(frame.rawPtIndex);
-            if (scrubberInput) scrubberInput.value = playbackIndex; let sLabel = document.getElementById('scrubberLabel'); if (sLabel) sLabel.innerText = `Frame: ${playbackIndex + 1} / ${recordedFrames.length}`;
-            
+        let nowPerf = performance.now();
+        let dtMs = lastAnimFrameTime > 0 ? Math.min(nowPerf - lastAnimFrameTime, 100) : 16.67;
+        lastAnimFrameTime = nowPerf;
+
+        let tStart = recordedFrames[0].time ?? 0;
+        let tEnd = recordedFrames[recordedFrames.length - 1].time ?? ((recordedFrames.length - 1) * 40);
+        let totalDurationMs = Math.max(40, tEnd - tStart);
+        let speedMult = isSlowMo ? 0.25 : 1.0;
+
+        playbackElapsedMs = Math.min(totalDurationMs, playbackElapsedMs + (dtMs * speedMult));
+        let targetTime = tStart + playbackElapsedMs;
+
+        while (playbackIndex < recordedFrames.length - 2 && (recordedFrames[playbackIndex + 1].time ?? ((playbackIndex + 1) * 40)) <= targetTime) {
             playbackIndex++;
-            if (playbackIndex >= recordedFrames.length) {
-                // Pause at the end instead of closing the panel automatically
-                playbackIndex = recordedFrames.length - 1;
-                isPaused = true;
-                document.getElementById('pauseBtn').innerText = "▶ PLAY";
+        }
+
+        let f1 = recordedFrames[playbackIndex];
+        let f2 = recordedFrames[Math.min(recordedFrames.length - 1, playbackIndex + 1)];
+        let t1 = f1.time ?? (playbackIndex * 40);
+        let t2 = f2.time ?? ((playbackIndex + 1) * 40);
+        let alpha = (t2 > t1) ? Math.max(0, Math.min(1, (targetTime - t1) / (t2 - t1))) : 0;
+
+        masterPivot.quaternion.copy(f1.rotation).slerp(f2.rotation, alpha);
+        masterPivot.position.lerpVectors(f1.pivotPos, f2.pivotPos, alpha);
+        let interpExt = (f1.extension || 0) + ((f2.extension || 0) - (f1.extension || 0)) * alpha;
+        masterBlock.position.set(0, -(loadedRadius + interpExt), 0);
+        headJoint.quaternion.identity();
+
+        if (f1.rawPtIndex !== lastRenderedTrailIdx) {
+            lastRenderedTrailIdx = f1.rawPtIndex;
+            updateSmoothTrail(f1.rawPtIndex);
+        }
+        if (window._replayTargetCast && !autoSlowMoActive && rawTracePoints.length > 0) {
+            let strikeIdx = window._replayTargetCast.trailIndex || 0;
+            let curPt = rawTracePoints[Math.min(f1.rawPtIndex, rawTracePoints.length - 1)];
+            let strikePt = rawTracePoints[Math.min(strikeIdx, rawTracePoints.length - 1)];
+            if (curPt && strikePt && f1.rawPtIndex <= strikeIdx) {
+                let pathDistCm = curPt.pos.distanceTo(strikePt.pos);
+                if (pathDistCm <= 50.0) {
+                    setAutoSlowMo(true);
+                }
             }
         }
+        if (window._replayTargetCast && !window._replayBallLaunched && f1.rawPtIndex >= (window._replayTargetCast.trailIndex || 0)) {
+            setAutoSlowMo(true);
+            window._replayBallLaunched = true;
+            updateSystemGeometry();
+            startBallRollAnimation(window._replayTargetCast, () => playBombSound(getEffectiveSlowMo()));
+        }
+        if (scrubberInput) scrubberInput.value = playbackIndex;
+        if (scrubberLabelEl) scrubberLabelEl.innerText = `Frame: ${playbackIndex + 1} / ${recordedFrames.length}`;
+
+        if (playbackElapsedMs >= totalDurationMs) {
+            playbackIndex = recordedFrames.length - 1;
+            isPaused = true;
+            document.getElementById('pauseBtn').innerText = "▶ PLAY";
+            updateSmoothTrail();
+            masterPivot.quaternion.copy(finalReviewPivotQuat);
+            masterPivot.position.copy(finalReviewPivotPos);
+            masterBlock.position.set(0, -(loadedRadius + finalReviewExtension), 0);
+        }
+    }
+
+    if (!isWizardActive) {
+        let canShowGuides = inGameMode ? window.matchAligned : (appState >= 3 || isReviewingLog || playbackMode);
+        if (typeof ghostRail !== 'undefined') ghostRail.visible = canShowGuides && !!document.getElementById('optimumArcToggle')?.checked;
+        if (typeof floorGrid !== 'undefined') floorGrid.visible = canShowGuides && !!document.getElementById('floorGridToggle')?.checked;
+        if (typeof verticalGrid !== 'undefined') verticalGrid.visible = canShowGuides && !!document.getElementById('verticalGridToggle')?.checked;
     }
 
     // --- FORCE HANDLES TO SYNC WITH MALLET VISIBILITY (SHORT STUB IN WIZARD) ---
@@ -1710,8 +2545,7 @@ function triggerReplay(index) {
     rawTracePoints.length = 0; 
     rawTracePoints.push(...data.rawTracePoints); 
     updateSmoothTrail();
-    playbackMode = true; isPaused = false; playbackIndex = 0; isReviewingLog = true; ghostMalletMesh.visible = isGhostEnabled; lastPlaybackTime = Date.now(); 
-    
+    playbackMode = true; isPaused = false; setAutoSlowMo(false); playbackIndex = 0; playbackElapsedMs = 0; lastAnimFrameTime = performance.now(); lastRenderedTrailIdx = -1; isReviewingLog = true; ghostMalletMesh.visible = isGhostEnabled; lastPlaybackTime = Date.now();    
     if (isBallEnabled) { 
         ghostPivot.quaternion.copy(data.setupQuat || new THREE.Quaternion());
         updateSystemGeometry(); 
@@ -1725,7 +2559,14 @@ function triggerReplay(index) {
     }
     if (scrubberLabelEl) scrubberLabelEl.innerText = `Frame: ${playbackIndex + 1} / ${recordedFrames.length}`;
 
-    if(data.casts && data.casts.length > 0) drawStrikeLaser(data.casts[data.casts.length - 1]); else { clearImpactLasers(); }
+    window._replayTargetCast = null;
+    window._replayBallLaunched = false;
+    if (data.casts && data.casts.length > 0) {
+        let targetCast = data.casts.find(c => c.isStrike) || data.casts[data.casts.length - 1];
+        window._replayTargetCast = (targetCast && !targetCast.isWhiff) ? targetCast : null;
+        drawStrikeLaser(targetCast);
+        resetBallRollAnimation(!!window._replayTargetCast);
+    } else { clearImpactLasers(); }
     document.getElementById('pauseBtn').innerText = "⏸ PAUSE"; let swingStateTxt = document.getElementById('swing-state'); if(swingStateTxt) { swingStateTxt.innerText = `REPLAYING SWING #${index + 1}...`; swingStateTxt.className = "text-accent text-center font-bold mb-4"; }
     document.getElementById('playback-panel').classList.remove('hidden');
     
@@ -1776,52 +2617,88 @@ function highlightPass(swingIdx, castIdx) {
         // NEW: Update the header block dynamically for this specific cast
         let headerDiv = document.getElementById(`swing-header-${swingIdx}`);
         if (headerDiv) {
+            let fmtSignedDeg = (v) => {
+                if (v === undefined || v === null || isNaN(v)) return `N/A`;
+                let clean = Math.abs(v) < 0.05 ? 0 : v;
+                return `${clean > 0 ? '+' : ''}${clean.toFixed(1)}°`;
+            };
+            let fmtSignedPct = (v) => {
+                if (v === undefined || v === null || isNaN(v)) return `N/A`;
+                let rounded = Math.round(v);
+                return `${rounded > 0 ? '+' : ''}${rounded}%`;
+            };
+
             let leanStr = cast.lean !== undefined ? `${cast.lean.toFixed(1)}° ${cast.leanDir}`.trim() : `N/A`;
-            let twistStr = cast.planeTwist !== undefined ? `${(cast.planeTwist > 0 ? '+' : '')}${cast.planeTwist.toFixed(1)}°` : `N/A`;
+            let faceDeg = cast.planeTwist !== undefined ? cast.planeTwist : cast.faceAngle;
+            let faceAngleStr = fmtSignedDeg(faceDeg);
+            let pathDeg = (cast.pathAngleRads || 0) * (180.0 / Math.PI);
+            let hitMissStr = formatTargetHitMissHTML(cast);
+            let pathTwistStr = faceDeg !== undefined && faceDeg !== null ? fmtSignedDeg(faceDeg - pathDeg) : `N/A`;
+            let devSigmaStr = (!cast.isWhiff && cast.trueLaunchDeg !== undefined && cast.trueLaunchDeg !== null)
+                ? fmtSignedDeg(cast.trueLaunchDeg)
+                : (cast.isWhiff ? `Mishit` : `N/A`);
+
             let locStr = cast.isStrike ? 
                 (cast.dev < 0.2 ? `Center` : `${(cast.dev * 10).toFixed(0)}mm ${cast.dir}`) : 
-                `${cast.dev.toFixed(1)}cm ${cast.dir}`;
+                (cast.isWhiff ? `${cast.dev.toFixed(1)}cm M` : `${cast.dev.toFixed(1)}cm ${cast.dir}`);
             let velStr = cast.passSpeed ? `${(cast.passSpeed * 3.6).toFixed(1)} kph` : `--`;
+            let strikeForceStr = cast.isStrike ? `${(calculateImpactForce(cast.passSpeed || 0, AppConfig.massKg) / 1000).toFixed(2)} kN` : `N/A`;
+            let accelVal = cast.isStrike
+                ? ((cast.decelFactor !== undefined && cast.decelFactor !== null) ? cast.decelFactor : null)
+                : ((cast.decelFactor !== undefined && cast.decelFactor !== null)
+                    ? cast.decelFactor
+                    : computeFallbackPreImpactAccelPct(cast.trailIndex, swing.rawTracePoints));
+            let accelStr = fmtSignedPct(accelVal);
             
             let pDeltaStr = cast.pDelta !== null && cast.pDelta !== undefined ? formatOffset(cast.pDelta) : `N/A`;
             let tempoStr = cast.tempo > 0 ? `${Math.round(cast.tempo)} BPM` : `--`;
-            let deflStr = (cast.deflectionDeg !== undefined && cast.deflectionDeg !== null) ? `${cast.deflectionDeg.toFixed(2)}°` : `N/A`;
+            let deflStr = (cast.isStrike && cast.deflectionDeg !== undefined && cast.deflectionDeg !== null) ? fmtSignedDeg(cast.deflectionDeg) : `N/A`;
             let hasAoa = cast.aoaDeg !== undefined && cast.aoaDeg !== null;
             let cAoa = hasAoa ? cast.aoaDeg : 0;
             let cAoaDir = Math.abs(cAoa) < 0.2 ? 'Level' : (cAoa > 0 ? 'Up' : 'Dn');
             let aoaStr = hasAoa ? `${Math.abs(cAoa).toFixed(1)}° ${cAoaDir}` : `N/A`;
             let arcVal = cast.backArcLength ?? cast.backArc ?? cast.backLength;
-            let backHeightStr = (cast.backHeight !== undefined && cast.backHeight !== null)
-                ? (arcVal !== undefined && arcVal !== null
-                    ? `${Math.round(arcVal)} x ${Math.round(cast.backHeight)} cm`
-                    : `${Math.round(cast.backHeight)} cm`)
-                : `--`;
+            let backArcStr = (arcVal !== undefined && arcVal !== null) ? `${Math.round(arcVal)} cm` : `--`;
+            let backLiftStr = (cast.backHeight !== undefined && cast.backHeight !== null) ? `${Math.round(cast.backHeight)} cm` : `--`;
 
+            let targetLabelStr = getTargetDistanceLabel(cast);
             let proBadge = `<span class="text-accent">PRO</span>`;
-            let dispTwist = AppConfig.isSubscribed ? twistStr : proBadge;
-            let dispAoa   = AppConfig.isSubscribed ? aoaStr   : proBadge;
-            let dispLean  = AppConfig.isSubscribed ? leanStr  : proBadge;
-            let dispDefl  = AppConfig.isSubscribed ? deflStr  : proBadge;
-            let dispPDel  = AppConfig.isSubscribed ? pDeltaStr: proBadge;
-            let dispTempo = AppConfig.isSubscribed ? tempoStr : proBadge;
+            let dispFace     = AppConfig.isSubscribed ? faceAngleStr  : proBadge;
+            let dispDevSigma = AppConfig.isSubscribed ? devSigmaStr   : proBadge;
+            let dispTwist    = AppConfig.isSubscribed ? pathTwistStr  : proBadge;
+            let dispAoa      = AppConfig.isSubscribed ? aoaStr        : proBadge;
+            let dispLean     = AppConfig.isSubscribed ? leanStr       : proBadge;
+            let dispDefl     = AppConfig.isSubscribed ? deflStr       : proBadge;
+            let dispAccel    = AppConfig.isSubscribed ? accelStr      : proBadge;
+            let dispPDel     = AppConfig.isSubscribed ? pDeltaStr     : proBadge;
+            let dispTempo    = AppConfig.isSubscribed ? tempoStr      : proBadge;
 
             let wasOpen = headerDiv.querySelector('details.more-metrics')?.open ? 'open' : '';
+            let faultBanner = (cast.isStrike && cast.faultDetected)
+                ? `<div class="text-danger font-bold text-center mb-2" style="font-size: 0.78rem;">⚠️</div>`
+                : ``;
 
             headerDiv.innerHTML = `
+                ${faultBanner}
                 <div class="card-basic-stats" style="margin-bottom: 4px;">
-                    <div class="stat-block"><span class="stat-lbl tooltip-trigger" onclick="this.classList.toggle('active-tooltip')" data-tooltip="The speed of the mallet head at the bottom of the swing (kph).">Speed</span><span class="stat-val">${velStr}</span></div>
-                    <div class="stat-block"><span class="stat-lbl tooltip-trigger" onclick="this.classList.toggle('active-tooltip')" data-tooltip="The maximum backswing arc length and vertical lift above the lawn (arc length x height).">Backswing</span><span class="stat-val">${backHeightStr}</span></div>
-                    <div class="stat-block"><span class="stat-lbl tooltip-trigger" onclick="this.classList.toggle('active-tooltip')" data-tooltip="Exactly where on the mallet face the ball was struck.">Impact</span><span class="adv-val text-warning">${locStr}</span></div>
+                    <div class="stat-block"><span class="stat-lbl tooltip-trigger" onclick="this.classList.toggle('active-tooltip')" data-tooltip="Mallet head speed through the bottom of the swing (kph).">Speed</span><span class="stat-val">${velStr}</span></div>
+                    <div class="stat-block"><span class="stat-lbl tooltip-trigger" onclick="this.classList.toggle('active-tooltip')" data-tooltip="Projected lateral miss or hit at the target distance (cm Left/Right of target center).">${targetLabelStr}</span><span class="stat-val">${hitMissStr}</span></div>
+                    <div class="stat-block"><span class="stat-lbl tooltip-trigger" onclick="this.classList.toggle('active-tooltip')" data-tooltip="Strike location on the mallet face relative to center (mm Left/Right).">Impact</span><span class="adv-val text-warning">${locStr}</span></div>
                 </div>
                 <details class="more-metrics" ${wasOpen}>
                     <summary>More</summary>
                     <div class="card-basic-stats">
-                        <div class="stat-block"><span class="stat-lbl tooltip-trigger" onclick="this.classList.toggle('active-tooltip')" data-tooltip="The angle of the mallet face relative to the target line at impact.">Face Angle</span><span class="stat-val">${dispTwist}</span></div>
-                        <div class="stat-block"><span class="stat-lbl tooltip-trigger" onclick="this.classList.toggle('active-tooltip')" data-tooltip="The vertical approach angle of the mallet head into the ball (+ Up / - Down).">Strike Angle</span><span class="stat-val text-accent">${dispAoa}</span></div>
-                        <div class="stat-block"><span class="stat-lbl tooltip-trigger" onclick="this.classList.toggle('active-tooltip')" data-tooltip="The lateral tilt of the mallet shaft (Roll) at impact.">Lean Angle</span><span class="stat-val text-warning">${dispLean}</span></div>
-                        <div class="stat-block"><span class="stat-lbl tooltip-trigger" onclick="this.classList.toggle('active-tooltip')" data-tooltip="The amount the mallet face physically twisted open or closed during the collision.">Deflection</span><span class="stat-val text-warning">${dispDefl}</span></div>
-                        <div class="stat-block"><span class="stat-lbl tooltip-trigger" onclick="this.classList.toggle('active-tooltip')" data-tooltip="Compares your swing rhythm to a mathematically perfect, gravity-driven pendulum.">Swing PΔ</span><span class="stat-val">${dispPDel}</span></div>
-                        <div class="stat-block"><span class="stat-lbl tooltip-trigger" onclick="this.classList.toggle('active-tooltip')" data-tooltip="The overall rhythm and cadence of your full swing cycle (BPM).">Tempo</span><span class="stat-val">${dispTempo}</span></div>
+                        <div class="stat-block"><span class="stat-lbl tooltip-trigger" onclick="this.classList.toggle('active-tooltip')" data-tooltip="Angle of the mallet face relative to the target line at impact (+ Left / - Right).">Face Angle</span><span class="stat-val">${dispFace}</span></div>
+                        <div class="stat-block"><span class="stat-lbl tooltip-trigger" onclick="this.classList.toggle('active-tooltip')" data-tooltip="Total horizontal ball launch angle (σ) off the target line, combining face angle, swing path, and collision deflection.">Deviation (σ)</span><span class="stat-val">${dispDevSigma}</span></div>
+                        <div class="stat-block"><span class="stat-lbl tooltip-trigger" onclick="this.classList.toggle('active-tooltip')" data-tooltip="Angle of the mallet face relative to the swing path (+ Left / - Right).">Twist</span><span class="stat-val">${dispTwist}</span></div><div class="stat-block"><span class="stat-lbl tooltip-trigger" onclick="this.classList.toggle('active-tooltip')" data-tooltip="Vertical angle of attack of the mallet head into the ball (+ Up / - Down).">Strike Angle</span><span class="stat-val text-accent">${dispAoa}</span></div>
+                        <div class="stat-block"><span class="stat-lbl tooltip-trigger" onclick="this.classList.toggle('active-tooltip')" data-tooltip="Sideways tilt (roll) of the mallet head at impact (Left / Right).">Lean Angle</span><span class="stat-val text-warning">${dispLean}</span></div>
+                        <div class="stat-block"><span class="stat-lbl tooltip-trigger" onclick="this.classList.toggle('active-tooltip')" data-tooltip="Degrees the mallet face twisted left (+) or right (-) during ball contact.">Deflection</span><span class="stat-val text-warning">${dispDefl}</span></div>
+                        <div class="stat-block"><span class="stat-lbl tooltip-trigger" onclick="this.classList.toggle('active-tooltip')" data-tooltip="Average impact force transferred to the ball during collision (kilonewtons).">Strike Force</span><span class="stat-val">${strikeForceStr}</span></div>
+                        <div class="stat-block"><span class="stat-lbl tooltip-trigger" onclick="this.classList.toggle('active-tooltip')" data-tooltip="Change in mallet head speed entering impact (+ accelerating through the ball / - decelerating).">Accel</span><span class="stat-val">${dispAccel}</span></div>
+                        <div class="stat-block"><span class="stat-lbl tooltip-trigger" onclick="this.classList.toggle('active-tooltip')" data-tooltip="Overall cadence of the full swing cycle in beats per minute (BPM).">Tempo</span><span class="stat-val">${dispTempo}</span></div>
+                        <div class="stat-block"><span class="stat-lbl tooltip-trigger" onclick="this.classList.toggle('active-tooltip')" data-tooltip="Distance the mallet travels along the swing arc during the backswing (cm).">Backswing Arc</span><span class="stat-val">${backArcStr}</span></div>
+                        <div class="stat-block"><span class="stat-lbl tooltip-trigger" onclick="this.classList.toggle('active-tooltip')" data-tooltip="Maximum vertical height the mallet face lifts above the lawn in the backswing (cm).">Backswing Lift</span><span class="stat-val">${backLiftStr}</span></div>
+                        <div class="stat-block"><span class="stat-lbl tooltip-trigger" onclick="this.classList.toggle('active-tooltip')" data-tooltip="Difference between your swing period and an ideal gravity pendulum of your handle length (cm).">Swing PΔ</span><span class="stat-val">${dispPDel}</span></div>
                     </div>
                 </details>
             `;
@@ -1833,31 +2710,65 @@ function highlightPass(swingIdx, castIdx) {
 
     if (swing.rawTracePoints && swing.rawTracePoints.length > 0) {
         let centerFrame = Math.min(Math.max(0, cast.trailIndex || 0), swing.rawTracePoints.length - 1);
+        let ghostInvQuat = ghostPivot.quaternion.clone().invert();
+        const getSwingAngleDeg = (pt) => {
+            let localShaft = new THREE.Vector3(0, -1, 0)
+                .applyQuaternion(pt.rot)
+                .applyQuaternion(ghostInvQuat);
+            return THREE.MathUtils.radToDeg(Math.atan2(localShaft.z, -localShaft.y));
+        };
         
-        // 1. SMART SCAN BACKWARD: Find the start of THIS specific backswing
+        // 1. SMART SCAN BACKWARD: Require sustained (>3 deg) forward arc before cutting prior waggle
         let startFrame = centerFrame;
         let inBackswing = false;
+        let fwdRunCount = 0;
+        let fwdRunEndIdx = -1;
+        let fwdRunEndAngle = 0;
         for (let i = centerFrame; i >= 0; i--) {
-            if (!swing.rawTracePoints[i]) continue;
+            let pt = swing.rawTracePoints[i];
+            if (!pt) continue;
             startFrame = i;
-            if (!swing.rawTracePoints[i].isForward) {
-                inBackswing = true; // We are in the backswing
-            } else if (inBackswing && swing.rawTracePoints[i].isForward) {
-                // We bumped into the forward motion of the PREVIOUS waggle. Cut it here!
-                startFrame = i + 1;
-                break;
+            let angleDeg = getSwingAngleDeg(pt);
+            if (!pt.isForward) {
+                if (angleDeg < -2.0) inBackswing = true;
+                fwdRunCount = 0;
+            } else if (inBackswing) {
+                if (fwdRunCount === 0) {
+                    fwdRunEndIdx = i;
+                    fwdRunEndAngle = angleDeg;
+                }
+                fwdRunCount++;
+                let forwardArcSpan = fwdRunEndAngle - angleDeg;
+                if (fwdRunCount >= 3 && forwardArcSpan > 3.0) {
+                    startFrame = fwdRunEndIdx + 1;
+                    break;
+                }
             }
         }
         
-        // 2. SMART SCAN FORWARD: Find the end of THIS follow-through
+        // 2. SMART SCAN FORWARD: Require sustained (>3 deg) backward drop before cropping follow-through
         let endFrame = centerFrame;
+        let backRunCount = 0;
+        let backRunStartIdx = -1;
+        let backRunStartAngle = 0;
         for (let i = centerFrame; i < swing.rawTracePoints.length; i++) {
-            if (!swing.rawTracePoints[i]) continue;
+            let pt = swing.rawTracePoints[i];
+            if (!pt) continue;
             endFrame = i;
-            // If we are past impact, and the mallet starts rebounding backward
-            if (i > centerFrame + 4 && !swing.rawTracePoints[i].isForward) {
-                endFrame = Math.max(centerFrame, i - 1); // Crop right before the rebound
-                break; 
+            if (i > centerFrame + 4 && !pt.isForward) {
+                let angleDeg = getSwingAngleDeg(pt);
+                if (backRunCount === 0) {
+                    backRunStartIdx = i;
+                    backRunStartAngle = angleDeg;
+                }
+                backRunCount++;
+                let dropDeg = backRunStartAngle - angleDeg;
+                if (backRunCount >= 3 && dropDeg > 3.0) {
+                    endFrame = Math.max(centerFrame, backRunStartIdx - 1);
+                    break;
+                }
+            } else {
+                backRunCount = 0;
             }
         }
         
@@ -1868,6 +2779,8 @@ function highlightPass(swingIdx, castIdx) {
     
     masterPivot.quaternion.copy(cast.pivotQuat); masterPivot.position.copy(cast.pivotPos); masterBlock.position.set(0, -(loadedRadius + cast.extension), 0);
     headJoint.quaternion.identity(); ghostMalletMesh.visible = isGhostEnabled; if (mainMalletMesh) mainMalletMesh.visible = true; drawStrikeLaser(cast);
+    if (isGhostEnabled) positionGhostReferenceBehindBall(cast.extension || 0, getDynamicFaceZ());
+    else resetGhostHeadToPivot();
     
     let swingStateTxt = document.getElementById('swing-state'); 
     if (swingStateTxt) { 
@@ -1898,8 +2811,16 @@ document.getElementById('askAiCoachBtn').onclick = async () => {
         (parseFloat(document.getElementById('matchDistSetup').value) || 10.0) : 
         (parseFloat(document.getElementById('trainerDistSetup').value) || 10.0);
 
-    // 4. Send the recent cast array to the Gemini Edge Function
-    const advice = await getAiCoachFeedback(castData, targetDist);
+    // 4. Send the recent cast array & croquet context to the Gemini Edge Function
+    const coachContext = {
+        lawnSpeedPlummers: AppConfig.lawnSpeed,
+        malletMassG: Math.round(AppConfig.massKg * 1000),
+        handleLengthCm: AppConfig.handleLengthCm,
+        sweetSpotCm: AppConfig.sweetSpot,
+        twistToleranceDeg: parseFloat(document.getElementById('twistToleranceInput')?.value) || 1.0,
+        skillTier: document.getElementById('difficultySelect')?.value || 'intermediate'
+    };
+    const advice = await getAiCoachFeedback(castData, targetDist, coachContext);
 
     // 5. Display the result
     content.innerHTML = `<div class="p-2" style="line-height: 1.6; font-size: 0.95rem; white-space: pre-wrap;">${advice}</div>`;
@@ -1915,7 +2836,7 @@ function handleHistoricalStrike(s) {
         matchID: s.matchID, 
         secondsIntoMatch: s.secondsIntoMatch, 
         exactTime: new Date((s.matchID + s.secondsIntoMatch) * 1000).toLocaleString([], { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' }), 
-        peakG: s.peakG, peakTwist: s.peakTwist, dwell: s.dwell, zVel: s.zVel, appliedForce: s.appliedForce, 
+        peakG: s.peakG, peakTwist: s.peakTwist, dwell: s.dwell, zVel: s.zVel, dynRadius: s.dynRadius, 
         q0: s.q0, q1: s.q1, q2: s.q2, q3: s.q3, timestamp: s.timestamp,
         downwardSwingTime: s.downwardSwingTime, decelFactor: s.decelFactor
     }); 
@@ -1933,37 +2854,28 @@ function handleLiveStrike(s) {
     s.dwell = parseFloat(rawDwell.toFixed(2)); 
 
     currentSwingMaxG = s.peakG; maxTwist = s.peakTwist; currentSwingDwell = s.dwell;
-    let pristineVel = s.zVel; let appliedF = s.appliedForce;
+    let pristineVel = s.zVel; let dynRadiusM = s.dynRadius;
     let downTime = s.downwardSwingTime; let decelFact = s.decelFactor;
     
     if (inGameMode) {
         gmStrokeCount++; document.getElementById('gm-stroke-count').innerText = gmStrokeCount;
         let estDist = calculateEstimatedDistance(pristineVel, AppConfig.massKg, AppConfig.lawnSpeed);
         let twistStr = (s.faceAngle > 0 ? '+' : '') + (s.faceAngle || 0).toFixed(1) + '°';
-        document.getElementById('gm-latest-stats').innerHTML = `<div class="text-muted mb-2 uppercase" style="font-size:0.85rem;">LATEST STRIKE</div><div>Speed: <span class="text-main font-800">${(pristineVel * 3.6).toFixed(1)}</span> kph</div><div>Face: <span class="text-warning font-800">${twistStr}</span></div><div>Est Dist: <span class="text-accent font-800">${estDist.toFixed(0)}</span> m</div><div class="mt-2 text-muted" style="font-size:0.75rem;">Quickly twist clockwise to arm next shot.</div>`;        return; 
+        let faultBadge = s.faultDetected ? `<div class="text-danger font-800 mt-2">⚠️</div>` : ``;
+        document.getElementById('gm-latest-stats').innerHTML = `<div class="text-muted mb-2 uppercase" style="font-size:0.85rem;">LATEST STRIKE</div><div>Speed: <span class="text-main font-800">${(pristineVel * 3.6).toFixed(1)}</span> kph</div><div>Face: <span class="text-warning font-800">${twistStr}</span></div><div>Est Dist: <span class="text-accent font-800">${estDist.toFixed(0)}</span> m</div>${faultBadge}<div class="mt-2 text-muted" style="font-size:0.75rem;">Quickly twist clockwise to arm next shot.</div>`;
+        return; 
     }
 
-    let pureImpactSensor = new THREE.Quaternion(s.q1, s.q2, s.q3, s.q0);
+    let iQuat = mapFirmwareQuatToThree(s.q0, s.q1, s.q2, s.q3);
+    window.pristineImpactQuat_m8 = iQuat.clone();
 
-    let impactRawQuat = new THREE.Quaternion(pureImpactSensor.y, -pureImpactSensor.z, -pureImpactSensor.x, pureImpactSensor.w).normalize();
-    impactRawQuat.multiply(new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(1, 0, 0), Math.PI)); 
-
-    let impactEulerNode = new THREE.Euler().setFromQuaternion(impactRawQuat, 'YZX');
-    impactEulerNode.y = -impactEulerNode.y; 
-    impactRawQuat.setFromEuler(impactEulerNode, 'YZX');
-
-    let iQuat = baseQuatInverse.clone().multiply(impactRawQuat);
-
-    // THE FIX: Ignore the raw firmware faceAngle to prevent sign-mismatch explosions. 
-    // Always use the pristine, properly-inverted iQuat.
     let locTwist = getShaftTwist(iQuat);
-    window.lastEdgeData = { zVel: pristineVel, appliedForce: appliedF, downwardSwingTime: downTime, decelFactor: decelFact, impactTwist: locTwist, backArc: s.backArc, backswingTime: s.backswingTime };
-
-    // --- NEW: Save the pristine hardware quaternion to override the visual recoil ---
+    window.pristinePathAngleRads = THREE.MathUtils.degToRad(s.pathAngle || 0);
+    window.pristineAoARads = THREE.MathUtils.degToRad(s.aoaAngle || 0);
+    currentSwingAoA = s.aoaAngle || 0;
+    
+    window.lastEdgeData = { zVel: pristineVel, dynRadius: dynRadiusM, downwardSwingTime: downTime, decelFactor: decelFact, impactTwist: locTwist, backArc: s.backArc, backswingTime: s.backswingTime, hwPathDeg: s.pathAngle, hwAoaDeg: s.aoaAngle, faultDetected: !!s.faultDetected };
     window.pristineImpactQuat = iQuat;
-    if (window.pristineStep8ms) {
-        window.pristineImpactQuat = window.pristineImpactQuat.clone().multiply(window.pristineStep8ms).normalize();
-    }
 
     // If the face already crossed dynamicFaceZ just before impact, upgrade that cast in-place
     let recentCast = castData.length > 0 ? castData[castData.length - 1] : null;
@@ -1973,9 +2885,15 @@ function handleLiveStrike(s) {
         recentCast.planeTwist = locTwist;
         recentCast.impactTwist = locTwist;
         recentCast.passSpeed = pristineVel;
-        recentCast.appliedForce = appliedF;
+        recentCast.dynRadius = dynRadiusM;
+        if (dynRadiusM && dynRadiusM > 0.1) {
+            recentCast.extension = Math.max(-40.0, Math.min(40.0, (dynRadiusM * 100.0) - loadedRadius));
+        }
+        recentCast.decelFactor = decelFact;
+        recentCast.aoaDeg = s.aoaAngle || 0;
         recentCast.backArc = s.backArc;
         recentCast.backswingTime = s.backswingTime;
+        recentCast.faultDetected = !!s.faultDetected;
 
         let lawnMult = 0.50 + (AppConfig.lawnSpeed - 10) * 0.075;
         let ballSpeedMPS = pristineVel * (AppConfig.massKg * 1.8) / (AppConfig.massKg + 0.454);
@@ -1983,10 +2901,21 @@ function handleLiveStrike(s) {
         currentSwingDist = recentCast.estDist;
 
         let rawMm = calculateOffCenterImpact(Math.abs(maxTwist), pristineVel);
-        let liveTargetX_cm = maxTwist > 0 ? -(rawMm / 10.0) : (rawMm / 10.0);
-        let accData = calcAccuracyData(liveTargetX_cm, locTwist, 0, maxTwist, currentSwingDwell);
+        recentCast.offCenterMm = Math.abs(rawMm);
+        recentCast.offCenterLabel = "Center";
+        if (recentCast.offCenterMm >= 2.0) {
+            recentCast.offCenterLabel = maxTwist > 0 ? "R" : "L";
+        }
+        let liveTargetX_cm = recentCast.offCenterLabel === 'Center'
+            ? 0
+            : (recentCast.offCenterLabel === 'L' ? -(recentCast.offCenterMm / 10.0) : (recentCast.offCenterMm / 10.0));
+        recentCast.rawDev = liveTargetX_cm;
+        recentCast.dev = Math.abs(liveTargetX_cm);
+        recentCast.dir = liveTargetX_cm > 0.1 ? 'R' : (liveTargetX_cm < -0.1 ? 'L' : 'C');
+        recentCast.pathAngleRads = window.pristinePathAngleRads;
+        let accData = calcAccuracyData(liveTargetX_cm, locTwist, window.pristinePathAngleRads, maxTwist, currentSwingDwell);
         accData.isWhiff = false;
-        let passRating = getStarRating(liveTargetX_cm, accData.trueLaunchDeg);
+        let passRating = getStarRating(liveTargetX_cm, accData.trueLaunchDeg, true);
 
         recentCast.deflectionDeg = accData.collisionDeflection;
         recentCast.trueLaunchDeg = accData.trueLaunchDeg;
@@ -1998,17 +2927,67 @@ function handleLiveStrike(s) {
         recentCast.starColor = passRating.color;
 
         let currentTwistTol = parseFloat(document.getElementById('twistToleranceInput').value) || 1.0;
-        let targetDist = inGameMode ? (parseFloat(document.getElementById('matchDistSetup').value) || 10.0) : (parseFloat(document.getElementById('trainerDistSetup').value) || 10.0);
-        recentCast.isHit = (Math.abs(liveTargetX_cm) <= AppConfig.sweetSpot) && (Math.abs(accData.trueLaunchDeg) <= currentTwistTol) && (recentCast.estDist >= targetDist);
-        if (recentCast.isHit && !inGameMode && AppConfig.ledGuidance) playSuccessSound();
+        let targetDist = inGameMode ? (parseFloat(document.getElementById('matchDistSetup').value) || 10.0) : (parseFloat(document.getElementById('trainerDistSetup').value) || 5.0);
+        recentCast.targetDistM = targetDist;
+recentCast.isHit = (Math.abs(liveTargetX_cm) <= AppConfig.sweetSpot) && (Math.abs(accData.trueLaunchDeg) <= currentTwistTol) && (recentCast.estDist >= targetDist);
 
         window.strikeCastGenerated = true;
         window.pendingStrikePacket = null;
         if (!isDynamicCalibrationActive && !inGameMode) renderLiveCasts();
+
+        // If swing already finalized before this StrikePacket arrived, re-anchor trace & update cloud
+        if (appState === 4.5 || appState === 5) {
+            let t0Euler = new THREE.Euler().setFromQuaternion(iQuat, 'YXZ');
+            let strikePoseEuler = new THREE.Euler().setFromQuaternion(recentCast.pivotQuat, 'YXZ');
+            strikePoseEuler.y = t0Euler.y;
+            strikePoseEuler.z = t0Euler.z;
+            strikePoseEuler.x = -THREE.MathUtils.degToRad(recentCast.aoaDeg);
+            recentCast.pivotQuat.setFromEuler(strikePoseEuler, 'YXZ');
+
+            solveStrikeAnchoredPose(recentCast);
+            let doneIdx = window.lastCompletedSwingIdx;
+            let activeCasts = (doneIdx !== null && doneIdx !== undefined && swingDatabase[doneIdx])
+                ? swingDatabase[doneIdx].casts
+                : castData;
+            smoothImpactTraceJoin(recentCast.trailIndex, recentCast.pivotQuat, recentCast.extension, recentCast.pivotPos, activeCasts);
+            finalReviewPivotQuat.copy(recentCast.pivotQuat);
+            finalReviewPivotPos.copy(recentCast.pivotPos);
+            drawStrikeLaser(recentCast);
+            updateSmoothTrail();
+
+            if (doneIdx !== null && doneIdx !== undefined && swingDatabase[doneIdx]) {
+                swingDatabase[doneIdx].rawTracePoints = [...rawTracePoints];
+                swingDatabase[doneIdx].frames = [...recordedFrames];
+                swingDatabase[doneIdx].finalReviewPivotQuat.copy(recentCast.pivotQuat);
+                swingDatabase[doneIdx].finalReviewPivotPos.copy(recentCast.pivotPos);
+                let castIdx = swingDatabase[doneIdx].casts.indexOf(recentCast);
+                if (castIdx >= 0 && swingDatabase[doneIdx].cloudSwingId) {
+                    updatePracticeStrikeInCloud(swingDatabase[doneIdx].cloudSwingId, castIdx, recentCast, lastComputedTempo, {
+                        massKg: AppConfig.massKg,
+                        lawnSpeed: AppConfig.lawnSpeed,
+                        sweetSpotCm: AppConfig.sweetSpot,
+                        twistToleranceDeg: currentTwistTol,
+                        targetDistM: targetDist,
+                        peakG: currentSwingMaxG,
+                        peakTwistDps: maxTwist,
+                        dwellMs: currentSwingDwell,
+                        downwardSwingTimeMs: downTime || null,
+                        backswingTimeMs: s.backswingTime || null
+                    });
+                }
+                let castContainer = document.getElementById(`cast-container-${doneIdx}`);
+                if (castContainer && castIdx >= 0) {
+                    castContainer.innerHTML = swingDatabase[doneIdx].casts
+                        .map((c, idx) => buildCastRowHTML(c, idx, doneIdx, false))
+                        .join('');
+                    highlightPass(doneIdx, castIdx);
+                }
+            }
+        }
     } else {
         window.pendingStrikePacket = {
-            zVel: pristineVel, appliedForce: appliedF, locTwist: locTwist, backArc: s.backArc, backswingTime: s.backswingTime,
-            downTime: downTime
+            zVel: pristineVel, dynRadius: dynRadiusM, decelFactor: decelFact, locTwist: locTwist, backArc: s.backArc, backswingTime: s.backswingTime,
+            downTime: downTime, faultDetected: !!s.faultDetected
         };
     }
 
@@ -2038,16 +3017,7 @@ function handleParsedTelemetry(t) {
     
     prevRawBLEQuat.copy(currentRawBLEQuat);
     currentRawBLEQuat.set(t.q1, t.q2, t.q3, t.q0);
-
-    // 1. Restore the perfectly stable Back-to-Front axis mapping
-    lastRawQuat = new THREE.Quaternion(currentRawBLEQuat.y, -currentRawBLEQuat.z, -currentRawBLEQuat.x, currentRawBLEQuat.w).normalize();
-    lastRawQuat.multiply(new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(1, 0, 0), Math.PI));
-    
-    // 2. The Gimbal-Proof Twist Inversion (YZX Order)
-    let liveEuler = new THREE.Euler().setFromQuaternion(lastRawQuat, 'YZX');
-    liveEuler.y = -liveEuler.y; // Inverts the face angle
-    lastRawQuat.setFromEuler(liveEuler, 'YZX');
-    // ------------------------------------------------------------
+    lastRawQuat = mapFirmwareQuatToThree(t.q0, t.q1, t.q2, t.q3);
 
     prevTargetQuaternion.copy(targetQuaternion);
 
@@ -2069,14 +3039,16 @@ function handleParsedTelemetry(t) {
                 let avgX = 0, avgY = 0, avgZ = 0;
                 wizardBuffer.forEach(v => { avgX += v.x; avgY += v.y; avgZ += v.z; });
                 let avgVec = new THREE.Vector3(avgX / WIZARD_BUFFER_SIZE, avgY / WIZARD_BUFFER_SIZE, avgZ / WIZARD_BUFFER_SIZE).normalize();
-                if (wizardStep === 0) vectors.bottom = avgVec;
-                else if (wizardStep === 1) vectors.top = avgVec;
-                else if (wizardStep === 2) vectors.front = avgVec;
-                else if (wizardStep === 3) vectors.back = avgVec;
-                else if (wizardStep === 4) vectors.left = avgVec;
-                else if (wizardStep === 5) vectors.right = avgVec;
+                if (wizardStep === 0) vectors.bottomN = avgVec;
+                else if (wizardStep === 1) vectors.bottomS = avgVec;
+                else if (wizardStep === 2) vectors.topN = avgVec;
+                else if (wizardStep === 3) vectors.topS = avgVec;
+                else if (wizardStep === 4) vectors.front = avgVec;
+                else if (wizardStep === 5) vectors.back = avgVec;
+                else if (wizardStep === 6) vectors.left = avgVec;
+                else if (wizardStep === 7) vectors.right = avgVec;
                 wizardStep++;
-                if (wizardStep < 6) {
+                if (wizardStep < 8) {
                     showToast("Face captured! Position next face.");
                     updateWizardUI();
                 } else {
@@ -2086,10 +3058,18 @@ function handleParsedTelemetry(t) {
         }
     }
 
-    let flatMag = AppConfig.flatMag; let extension = 0;
-    if (appState >= 3 && t.appliedForce > 2.0) { let clampedForce = Math.min(t.appliedForce, 15.0); extension = clampedForce * (flatMag / 10.0); }
+    let extension = 0;
+    if (appState >= 3 && t.dynRadius && t.dynRadius > 0.1) {
+        let rawDynExtCm = (t.dynRadius * 100.0) - loadedRadius;
+        rawDynExtCm = Math.max(-40.0, Math.min(40.0, rawDynExtCm));
+        window._smoothedDynExtCm = (window._smoothedDynExtCm === undefined)
+            ? rawDynExtCm
+            : (0.75 * window._smoothedDynExtCm + 0.25 * rawDynExtCm);
+        extension = window._smoothedDynExtCm;
+    } else if (appState < 3) {
+        window._smoothedDynExtCm = 0;
+    }
     let currentDynamicRadius = loadedRadius + extension;
-   
     let currentPivotLift = extension;
 
     if (inGameMode) {
@@ -2125,10 +3105,12 @@ function handleParsedTelemetry(t) {
     if (appState === 2) {
         let dtMs = jsNow - lastJsTime; lastJsTime = jsNow; let calibBar = document.getElementById('calibration-bar'); let swingStateTxt = document.getElementById('swing-state');
         if (calibrationPhase === 'RED') {
-            let elapsed = jsNow - redStartTime; let pct = (elapsed / 3000.0) * 66.0; 
+            let elapsed = jsNow - redStartTime; let pct = (elapsed / 600.0) * 66.0; 
             if(calibBar) { calibBar.style.width = Math.min(pct, 66) + "%"; calibBar.style.background = "var(--danger)"; }
-            if (elapsed >= 3000 && t.appState === 6) {
-                calibrationPhase = 'ORANGE'; calibrationHoldTimeMs = 0; orangeStartTime = jsNow; lastStableQuat.copy(lastRawQuat); 
+            if (elapsed >= 250 && t.appState === 6) {
+                calibrationPhase = 'ORANGE'; calibrationHoldTimeMs = 0; orangeStartTime = jsNow; lastStableQuat.copy(lastRawQuat);
+                targetQuaternion.copy(lastRawQuat);
+                currentQuaternion.copy(targetQuaternion);
                 if(swingStateTxt) { swingStateTxt.innerText = "STEADYING..."; swingStateTxt.className = "text-warning text-center font-bold mb-4"; }
                 
                 // --- FIX: Respect the user's database setting! ---
@@ -2137,31 +3119,30 @@ function handleParsedTelemetry(t) {
             }
         } else if (calibrationPhase === 'ORANGE') {
             if (orangeStartTime === 0) orangeStartTime = jsNow;
+            targetQuaternion.copy(lastRawQuat);
             let angleDiff = lastRawQuat.angleTo(lastStableQuat); let gDiff = Math.abs(magnitude - 1.0);
-            if (angleDiff > 0.12 || gDiff > 0.25) { 
-                calibrationHoldTimeMs = 0; lastStableQuat.copy(lastRawQuat); 
+            if (angleDiff > 0.05 || gDiff > 0.10) { 
+                calibrationHoldTimeMs = 0; lastStableQuat.copy(lastRawQuat);
+                currentQuaternion.copy(targetQuaternion);
                 if(calibBar) { calibBar.style.width = "66%"; calibBar.style.background = "var(--warning)"; } 
             } else { 
-                calibrationHoldTimeMs += dtMs; let orangePct = (calibrationHoldTimeMs / 1000.0) * 34.0; let totalPct = 66.0 + orangePct; 
+                calibrationHoldTimeMs += dtMs; let orangePct = (calibrationHoldTimeMs / 400.0) * 34.0; let totalPct = 66.0 + orangePct; 
                 if(calibBar) { calibBar.style.width = Math.min(totalPct, 100) + "%"; calibBar.style.background = "var(--warning)"; }
             }
             if (jsNow - orangeStartTime > 20000) { resetSystemState(true, false).then(() => { let txt = document.getElementById('swing-state'); if(txt) { txt.innerHTML = "STEADYING FAILED - TOO MUCH MOVEMENT. TRY AGAIN."; txt.className = "text-danger text-center font-bold mb-4"; } }); return; }
             let visualDiff = currentQuaternion.angleTo(targetQuaternion);
-            if (calibrationHoldTimeMs >= 1000 && visualDiff < 0.02) { 
+            if (calibrationHoldTimeMs >= 400 && visualDiff < 0.02) { 
 
                 calibrationPhase = 'NONE'; 
-                
-                // Use the safe Gimbal-Proof YZX order
-                let finalEuler = new THREE.Euler().setFromQuaternion(lastRawQuat, 'YZX');
-                
-                // THE FIX: ONLY Tare the Yaw (Heading). 
-                // Let the accelerometer use true gravity for Pitch and Roll!
-                let finalHeading = new THREE.Quaternion().setFromEuler(new THREE.Euler(0, finalEuler.y, 0, 'YZX'));
-                baseQuatInverse.copy(finalHeading).invert();
                 document.getElementById('calibration-container').classList.add('hidden');
 
-                // The live mallet gets the fully twisted/tilted posture
-                targetQuaternion.copy(baseQuatInverse).multiply(lastRawQuat); 
+                // Send 'G' so firmware v0.9.10.01+ captures the single authoritative ENU yaw tare
+                sendBleCommand([71]); // 'G'
+
+                // Pre-align local visual quaternion to zero-yaw posture until the first tared packet arrives
+                let finalEuler = new THREE.Euler().setFromQuaternion(lastRawQuat, 'YXZ');
+                let preTareInv = new THREE.Quaternion().setFromEuler(new THREE.Euler(0, finalEuler.y, 0, 'YXZ')).invert();
+                targetQuaternion.copy(preTareInv).multiply(lastRawQuat); 
                 currentQuaternion.copy(targetQuaternion); 
                 masterPivot.quaternion.copy(currentQuaternion);
 
@@ -2172,15 +3153,20 @@ function handleParsedTelemetry(t) {
                 ghostPivot.quaternion.identity(); 
                 // -----------------------------------------
                 
-                // --- FIX: Capture the exact depth of the mallet face when addressing the ball ---
+                // Anchor head center at the exact address pose before measuring the front striking face
+                let lockHeadOffset = new THREE.Vector3(0, -loadedRadius, 0).applyQuaternion(masterPivot.quaternion);
+                let lockIdealHead = new THREE.Vector3(0, pivotBaseY - loadedRadius, 0);
+                masterPivot.position.copy(lockIdealHead).sub(lockHeadOffset);
+                masterBlock.position.set(0, -loadedRadius, 0);
                 masterPivot.updateMatrixWorld(true);
                 faceTrackerNode.updateMatrixWorld(true);
                 let lockPos = new THREE.Vector3();
                 faceTrackerNode.getWorldPosition(lockPos);
                 lockedFaceZ = lockPos.z;
-                // --------------------------------------------------------------------------------
 
                 updateSystemGeometry(); 
+                if (isGhostEnabled) positionGhostReferenceBehindBall(0, getDynamicFaceZ());
+                rebuildArcPts(loadedRadius, getOptimumArcHalfAngleDeg(loadedRadius), getDynamicFaceZ());
 
                 let plumbNormal = new THREE.Vector3(1, 0, 0);
                 let plumbCentroid = new THREE.Vector3(0, pivotBaseY - loadedRadius, 0);
@@ -2189,7 +3175,8 @@ function handleParsedTelemetry(t) {
                 ignoreSpeedUntilTime = Date.now() + 500; currentAbsoluteSpeed = 0; prevZ = 0; prevFaceZ = 0; isForwardSwing = true; lastForwardPassTime = 0; impactDetected = false; isLive = true; 
                 playbackMode = false; posHistory = []; currentSwingDeviation = 0; lastComputedTempo = 0; maxTwist = 0; currentSwingDwell = 0; currentSwingAoA = 0;
                 
-                window.pristineImpactQuat = null; // --- NEW: Clear it for the next swing!
+                window.pristineImpactQuat = null;
+                window.pristineImpactQuat_m8 = null;
                 window.pristineStep8ms = null;
                 window.strikeCastGenerated = false;
                 
@@ -2198,8 +3185,7 @@ function handleParsedTelemetry(t) {
 
                 window.lastEdgeData = { zVel: 0, appliedForce: 0, downwardSwingTime: 0, decelFactor: 0 }; preRollBuffer = []; recordedFrames = []; rawTracePoints.length = 0; castData = [];
                 
-                sendBleCommand([71]); // 'G'
-                appState = 3; 
+                appState = 3;
 
                 hasLiftedOff = false; // <-- NEW: Reset for the new swing
 
@@ -2212,14 +3198,16 @@ function handleParsedTelemetry(t) {
                 if (DisplayElements.liveDev) DisplayElements.liveDev.innerText = '-- cm'; 
                 if (DisplayElements.liveApplied) DisplayElements.liveApplied.innerText = '-- N';
                 
-                masterPivot.position.set(0, pivotBaseY, 0); masterBlock.position.set(0, -loadedRadius, 0); headJoint.quaternion.identity(); finalReviewExtension = 0; playBeep(1000, 0.3); 
+                addressPivotX = 0;
+
+                masterPivot.position.set(0, pivotBaseY, 0); masterBlock.position.set(0, -loadedRadius, 0); headJoint.quaternion.identity(); finalReviewExtension = 0; playBeep(1000, 0.3);
 
                 if(swingStateTxt && !isDynamicCalibrationActive) { swingStateTxt.innerHTML = "TARGET LOCKED. LIFT AND SWING.<br><span class='small-help text-muted' style='font-size: 0.75rem; font-weight: normal;'>Trace will activate on lift-off.</span>"; swingStateTxt.className = "text-accent text-center font-bold mb-4"; }
                 goTimeout = setTimeout(() => { if (appState === 3) { resetSystemState(true, false); showToast("Shot clock expired."); } }, 30000);
             }
         }
-        targetQuaternion.copy(baseQuatInverse).multiply(lastRawQuat);
-    } else if (appState >= 3) { targetQuaternion.copy(baseQuatInverse).multiply(lastRawQuat); }
+        if (appState === 2) targetQuaternion.copy(lastRawQuat);
+    } else if (appState >= 3) { targetQuaternion.copy(lastRawQuat); }
 
     if (isLive && !isReviewingLog && !isWizardActive) { 
         
@@ -2229,7 +3217,7 @@ function handleParsedTelemetry(t) {
         // Angle (rad) / 0.04s (Bluetooth tick) * Handle Radius = m/s
         let rotSpeed = (angleChange / 0.04) * (AppConfig.handleLengthCm / 100.0);
         
-        if (appState === 3 && !hasLiftedOff) {
+        if (appState === 3 && !hasLiftedOff && jsNow >= ignoreSpeedUntilTime) {
             if (rotSpeed > 0.15 || Math.abs(deltaG) > 0.10) {
                 hasLiftedOff = true;
             }
@@ -2253,27 +3241,8 @@ function handleParsedTelemetry(t) {
             
             masterPivot.position.copy(idealHeadPos).sub(rotatedOffset);
         } else {
-            // Top Pivot restores instantly upon takeaway, preserving your exact p delta height
-            masterPivot.position.set(0, pivotBaseY + currentPivotLift, 0); 
-            
-            // THE PURE PHYSICS FIX: Decouple the axes using the correct config variable + Grip Offset
-            let handleLen = AppConfig.handleLengthCm || 91.4; 
-            
-            //let trueWristPivot = handleLen * 0.60; 
-            
-            let trueWristPivot = currentDynamicRadius;
-
-            let excessRadius = currentDynamicRadius - trueWristPivot;
-            
-            if (excessRadius > 0) {
-                // Pure Vector Math: "Which way is the mallet pointing right now?"
-                // shaftDirection.x extracts the exact lateral lean perfectly, immune to Euler tangles.
-                let shaftDirection = new THREE.Vector3(0, -1, 0).applyQuaternion(masterPivot.quaternion);
-                
-                // Neutralize the excess shoulder swing by shifting the pivot opposite to the lean and pitch lift.
-                masterPivot.position.x = -excessRadius * shaftDirection.x;
-                masterPivot.position.y -= excessRadius * (1.0 + shaftDirection.y);
-            }
+            // Top Pivot preserves the tared address offset so lifting off does not jump laterally
+            masterPivot.position.set(addressPivotX, pivotBaseY + currentPivotLift, 0);
         }
         // ------------------------------------------------------
 
@@ -2283,9 +3252,8 @@ function handleParsedTelemetry(t) {
         physicsTrackingNode.updateMatrixWorld(true);
     }
     
-    // THE FIX: Make the trace line perfectly track the visual center of the physical mallet mesh
-    let meshShiftZ = AppConfig.offsetZCm - (AppConfig.malletLengthCm / 2.0);
-    let centerOffset = new THREE.Vector3(0, -currentDynamicRadius, meshShiftZ).applyQuaternion(targetQuaternion);
+    // Center of the physical mallet head sits on the shaft centerline (Z = 0)
+    let centerOffset = new THREE.Vector3(0, -currentDynamicRadius, 0).applyQuaternion(targetQuaternion);
     let centerPosition = masterPivot.position.clone().add(centerOffset);
     let facePosition = new THREE.Vector3(); faceTrackerNode.getWorldPosition(facePosition);
     let currentZ = centerPosition.z;
@@ -2313,7 +3281,6 @@ function handleParsedTelemetry(t) {
         let liveForceN = magnitude * massKg * 9.81;
         if (DisplayElements.liveSpeed) DisplayElements.liveSpeed.innerText = `${(currentAbsoluteSpeed * 3.6).toFixed(1)} kph`;
         if (DisplayElements.liveForce) DisplayElements.liveForce.innerText = `${liveForceN.toFixed(0)} N`; 
-        if (DisplayElements.liveApplied) DisplayElements.liveApplied.innerText = `${t.appliedForce.toFixed(0)} N`; 
     }
 
     if (isArmedForTracking && (appState !== 3 || hasLiftedOff) && jsNow >= ignoreSpeedUntilTime) {
@@ -2368,7 +3335,13 @@ function handleParsedTelemetry(t) {
         }
     }
 
-    let currentFaceZ = facePosition.z; 
+    let currentFaceZ = facePosition.z;
+    if (isTrackingSwing && !window.strikeCastGenerated) {
+        let distToStrikeCm = getDynamicFaceZ() - currentFaceZ;
+        if (isForwardSwing && distToStrikeCm >= 0 && distToStrikeCm <= 50.0) {
+            setAutoSlowMo(true);
+        }
+    }
 
     if (isTrackingSwing && jsNow >= ignoreSpeedUntilTime) {
         let dynamicFaceZ = getDynamicFaceZ();
@@ -2379,21 +3352,8 @@ function handleParsedTelemetry(t) {
             
             let iRawBLE = prevRawBLEQuat.clone().slerp(currentRawBLEQuat, tm);
             
-            // THE FIX: Calculate the dynamic inward shift for the interpolated impact frame
-            let handleLen = AppConfig.handleLengthCm || 91.4; 
-            // let trueWristPivot = handleLen - 6.0; 
-            
-            let trueWristPivot = currentDynamicRadius;
-            
-            let excessRadius = currentDynamicRadius - trueWristPivot;
-            let impactShiftX = 0;
-            if (excessRadius > 0) {
-                let shaftDirection = new THREE.Vector3(0, -1, 0).applyQuaternion(iQuat);
-                impactShiftX = -excessRadius * shaftDirection.x;
-            }
-            
             let tempPivot = new THREE.Group(); let tempBlock = new THREE.Group(); let tempFace = new THREE.Group();
-            tempPivot.position.set(impactShiftX, pivotBaseY + currentPivotLift, 0); tempBlock.position.set(0, -currentDynamicRadius, 0); tempFace.position.set(0, 0, dynamicFaceZ); 
+            tempPivot.position.set(addressPivotX, pivotBaseY + currentPivotLift, 0); tempBlock.position.set(0, -currentDynamicRadius, 0); tempFace.position.set(0, 0, dynamicFaceZ); 
             tempPivot.add(tempBlock); tempBlock.add(tempFace); tempPivot.quaternion.copy(iQuat); scene.add(tempPivot); tempPivot.updateMatrixWorld(true);
             let exactFacePos = new THREE.Vector3(); tempFace.getWorldPosition(exactFacePos); scene.remove(tempPivot);
 
@@ -2404,29 +3364,29 @@ function handleParsedTelemetry(t) {
             let strikeX = localFaceAtImpact.x; 
             let strikeY = localFaceAtImpact.y; 
 
-            // Reality check: Cap deviation to the physical width of the mallet
+            // Keep practice casts unclamped so true miss distance is reported; label >= half face as 'M' (Mishit)
             let halfWidth = AppConfig.malletWidthCm / 2.0;
-            if (Math.abs(strikeX) > halfWidth) {
-                strikeX = strikeX > 0 ? halfWidth : -halfWidth;
-            }
-
             let devCM = Math.abs(strikeX); if (devCM < (AppConfig.sweetSpot * 0.15)) devCM = 0.0;
-            let dir = strikeX > 0.1 ? 'R' : (strikeX < -0.1 ? 'L' : 'C'); 
+            let dir = (devCM >= halfWidth) ? 'M' : (strikeX > 0.1 ? 'R' : (strikeX < -0.1 ? 'L' : 'C'));
 
-            // Calculate horizontal path and vertical strike angle (AoA) from pre-impact positions
+            // Calculate horizontal Swing Path and AoA from the active downswing points in rawTracePoints
             let pathAngleRads = 0;
             let aoaAngleRads = 0;
-            if (preRollBuffer.length > 5) { 
-                let pastPos1 = preRollBuffer[preRollBuffer.length - 5].pos; 
-                let pastPos2 = preRollBuffer[preRollBuffer.length - 1].pos; 
-                let pastLocal1 = pastPos1.clone().applyMatrix4(ghostInvMat);
-                let pastLocal2 = pastPos2.clone().applyMatrix4(ghostInvMat);
-                let dx = pastLocal2.x - pastLocal1.x; 
-                let dy = pastLocal2.y - pastLocal1.y;
-                let dz = pastLocal2.z - pastLocal1.z; 
-                if (dz !== 0) {
-                    pathAngleRads = Math.atan2(dx, Math.abs(dz)); 
-                    aoaAngleRads = Math.atan2(dy, Math.abs(dz));
+            if (rawTracePoints.length >= 1) {
+                let startIdx = rawTracePoints.length - 1;
+                while (startIdx > 0 && (rawTracePoints.length - startIdx) < 3 && rawTracePoints[startIdx - 1]?.isForward) {
+                    startIdx--;
+                }
+                if (rawTracePoints[startIdx]?.isForward) {
+                    let pastLocal1 = rawTracePoints[startIdx].pos.clone().applyMatrix4(ghostInvMat);
+                    let pastLocal2 = centerPosition.clone().applyMatrix4(ghostInvMat);
+                    let dx = pastLocal2.x - pastLocal1.x;
+                    let dy = pastLocal2.y - pastLocal1.y;
+                    let dz = pastLocal2.z - pastLocal1.z;
+                    if (dz > 1.0) {
+                        pathAngleRads = Math.atan2(dx, dz);
+                        aoaAngleRads = Math.atan2(dy, dz);
+                    }
                 }
             }
 
@@ -2442,19 +3402,21 @@ function handleParsedTelemetry(t) {
             let rawLeanDeg = THREE.MathUtils.radToDeg(leanEulerNode.z);
             let leanDeg = Math.abs(rawLeanDeg);
             if (leanDeg < 0.1) leanDeg = 0.0;
-            let leanDir = rawLeanDeg > 0.1 ? 'R' : (rawLeanDeg < -0.1 ? 'L' : ''); 
+            let leanDir = rawLeanDeg > 0.1 ? 'L' : (rawLeanDeg < -0.1 ? 'R' : '');
 
             let locTwist = getShaftTwist(iQuat); 
             let passForce = calculateImpactForce(currentAbsoluteSpeed);
-            let snapshotPos = new THREE.Vector3(impactShiftX, pivotBaseY + currentPivotLift, 0);
+            let snapshotPos = new THREE.Vector3(addressPivotX, pivotBaseY + currentPivotLift, 0);
 
             let estDist = calculateEstimatedDistance(currentAbsoluteSpeed, AppConfig.massKg, AppConfig.lawnSpeed);
             
             let isTrueStrike = false;
-            let appliedF = t.appliedForce;
+            let dynRadiusM = t.dynRadius || (loadedRadius / 100.0);
+            let decelFact = computeFallbackPreImpactAccelPct(rawTracePoints.length - 1, rawTracePoints);
             let passSpeed = currentAbsoluteSpeed;
             let backArc = 0;
             let backswingTime = 0;
+            let faultDetected = false;
 
             // Calculate basic P-Delta and Tempo
             if (lastForwardPassTime > 0) { let fullCycleSeconds = (nowTime - lastForwardPassTime) / 1000.0; if (fullCycleSeconds > 0.4 && fullCycleSeconds < 5.0) lastComputedTempo = 60.0 / fullCycleSeconds; }
@@ -2467,14 +3429,17 @@ function handleParsedTelemetry(t) {
                 window.strikeCastGenerated = true; // <--- THIS LOCKS OUT GHOST SWINGS
                 locTwist = window.pendingStrikePacket.locTwist;
                 
-                appliedF = window.pendingStrikePacket.appliedForce;
+                dynRadiusM = window.pendingStrikePacket.dynRadius;
+                decelFact = window.pendingStrikePacket.decelFactor;
                 passSpeed = window.pendingStrikePacket.zVel;
                 backArc = window.pendingStrikePacket.backArc;
                 backswingTime = window.pendingStrikePacket.backswingTime;
+                faultDetected = !!window.pendingStrikePacket.faultDetected;
 
-                let clampedForce = Math.min(appliedF, 15.0);
-                extension = clampedForce * (AppConfig.flatMag / 10.0);
-                snapshotPos.y = pivotBaseY + extension; 
+                if (dynRadiusM && dynRadiusM > 0.1) {
+                    extension = Math.max(-40.0, Math.min(40.0, (dynRadiusM * 100.0) - loadedRadius));
+                    snapshotPos.y = pivotBaseY + extension;
+                }
 
                 let massKg = AppConfig.massKg; let lawnMult = 0.50 + (AppConfig.lawnSpeed - 10) * 0.075;
                 let ballSpeedMPS = passSpeed * (massKg * 1.8) / (massKg + 0.454); 
@@ -2492,48 +3457,45 @@ function handleParsedTelemetry(t) {
             // Calculate accuracy AFTER mapping the hardware twist!
             let liveTargetX_cm = 0;
             if (isTrueStrike) {
-                // Real strike uses physical recoil math
+                // Real strike uses physical recoil math (+ = Right, - = Left)
                 let rawMm = calculateOffCenterImpact(Math.abs(maxTwist), passSpeed);
-                liveTargetX_cm = maxTwist > 0 ? -(rawMm / 10.0) : (rawMm / 10.0);
+                liveTargetX_cm = maxTwist > 0 ? (rawMm / 10.0) : -(rawMm / 10.0);
+                devCM = Math.abs(liveTargetX_cm);
+                dir = liveTargetX_cm > 0.1 ? 'R' : (liveTargetX_cm < -0.1 ? 'L' : 'C');
             } else {
                 // Virtual cast uses visual 3D math
                 liveTargetX_cm = strikeX;
             }
 
-            // Calculate predicted collision recoil for virtual casts
-            let simulatedRecoil = isTrueStrike ? maxTwist : (passSpeed > 0.5 ? (Math.abs(liveTargetX_cm) * 10.0 * passSpeed) / 0.1125 : 0);
-            let accData = calcAccuracyData(liveTargetX_cm, locTwist, 0, simulatedRecoil, isTrueStrike ? currentSwingDwell : 2.0); 
+            // Only apply collision recoil when an actual ball strike occurred
+            let simulatedRecoil = isTrueStrike ? maxTwist : 0;
+            let accData = calcAccuracyData(liveTargetX_cm, locTwist, pathAngleRads, simulatedRecoil, isTrueStrike ? currentSwingDwell : 2.0);
             if (isTrueStrike) accData.isWhiff = false;
-            
-            // If they miss the sweet spot on a virtual cast, force a complete whiff!
-            if (!isTrueStrike && Math.abs(strikeX) > AppConfig.sweetSpot) {
-                accData.isWhiff = true;
-            }
 
-            let passRating = getStarRating(liveTargetX_cm, accData.trueLaunchDeg);
+            let passRating = getStarRating(liveTargetX_cm, accData.trueLaunchDeg, isTrueStrike);
 
             let isHit = false;
             let currentTwistTol = parseFloat(document.getElementById('twistToleranceInput').value) || 1.0;
             let targetDist = inGameMode ? (parseFloat(document.getElementById('matchDistSetup').value) || 10.0) : (parseFloat(document.getElementById('trainerDistSetup').value) || 10.0);
+            let inContactZone = isTrueStrike ? (Math.abs(liveTargetX_cm) <= AppConfig.sweetSpot) : !accData.isWhiff;
             
-            isHit = !accData.isWhiff && (Math.abs(liveTargetX_cm) <= AppConfig.sweetSpot) && (Math.abs(accData.trueLaunchDeg) <= currentTwistTol) && (estDist >= targetDist);
+            isHit = !accData.isWhiff && inContactZone && (Math.abs(accData.trueLaunchDeg) <= currentTwistTol) && (estDist >= targetDist);
 
-            // Instant audio gratification based purely on your mechanics, not the visual drift!
-            if (isHit && !inGameMode && AppConfig.ledGuidance) {
+            // Practice casts keep the original live hit tone; real strikes resolve in finalizeSwingData()
+            if (!isTrueStrike && isHit && !inGameMode && AppConfig.ledGuidance) {
                 playSuccessSound();
             }
 
             let strikeCast = {
-                rawDev: strikeX, dev: devCM, dir: dir, lean: leanDeg, leanDir: leanDir, deflectionDeg: accData.collisionDeflection,
+                rawDev: strikeX, unclampedRawDev: localFaceAtImpact.x, dev: devCM, dir: dir, lean: leanDeg, leanDir: leanDir, deflectionDeg: accData.collisionDeflection,
                 isStrike: isTrueStrike, pos: exactFacePos.clone(), rot: tempFace.getWorldQuaternion(new THREE.Quaternion()),
                 localX: strikeX, localY: strikeY, faceAngle: locTwist, planeTwist: locTwist, impactTwist: locTwist,
-                pathAngleRads: pathAngleRads, aoaDeg: isTrueStrike ? currentSwingAoA : null, passSpeed: passSpeed, passForce: passForce, appliedForce: appliedF,
+                pathAngleRads: pathAngleRads, aoaDeg: isTrueStrike ? currentSwingAoA : null, passSpeed: passSpeed, passForce: passForce, dynRadius: dynRadiusM,
                 stars: passRating.string, starColor: passRating.color, trailIndex: Math.max(0, rawTracePoints.length - 1), pivotQuat: iQuat.clone(), pivotPos: snapshotPos, extension: extension, time: nowTime,
                 isWhiff: accData.isWhiff, estAccRange: accData.estAccRange, trueAccRange: accData.trueAccRange, trueLaunchDeg: accData.trueLaunchDeg, 
                 estLaunchRads: accData.estLaunchRads, trueLaunchRads: accData.trueLaunchRads, maxAccRange: accData.trueAccRange, estDist: estDist, pDelta: p_delta,
-                rawBLE: iRawBLE, isHit: isHit, backArc: backArc, backswingTime: backswingTime, tempo: lastComputedTempo
+                rawBLE: iRawBLE, isHit: isHit, targetDistM: targetDist, decelFactor: decelFact, backArc: backArc, backswingTime: backswingTime, tempo: lastComputedTempo, faultDetected: faultDetected
             };
-
             castData.push(strikeCast);
             
             if(!isDynamicCalibrationActive && !inGameMode) {
@@ -2552,7 +3514,7 @@ function handleParsedTelemetry(t) {
         let canRecordFrame = !impactDetected;
         let frameIsForward = isForwardSwing;
 
-        if (impactDetected && !window.followThroughComplete && (window.strikeCastGenerated || (nowTime - (window.impactHwTime || nowTime)) > 350)) {
+        if (impactDetected && !window.followThroughComplete) {
             let strikeCast = castData.find(c => c.isStrike);
             let postFrames = strikeCast ? (rawTracePoints.length - 1 - strikeCast.trailIndex) : 0;
 
@@ -2571,9 +3533,8 @@ function handleParsedTelemetry(t) {
             let dropFromPeakDeg = THREE.MathUtils.radToDeg(window.peakFollowThroughTheta - thetaSwing);
             let idleAtApexMs = nowTime - (window.followThroughLastMoveTime || nowTime);
 
-        
-            // Stop once the mallet passes its apex and starts falling backwards (>= 1.5° drop) or pauses at the top (> 350ms)
-            if (postFrames >= 2 && (dropFromPeakDeg >= 1.5 || idleAtApexMs > 350)) {
+            // Continue recording until the mallet reaches the end of the forward follow-through (>= 2.0° drop or > 400ms pause at apex)
+            if (postFrames >= 3 && (dropFromPeakDeg >= 2.0 || idleAtApexMs > 400)) {
                 window.followThroughComplete = true;
                 if (window.peakFollowThroughIdx >= 0 && window.peakFollowThroughIdx < rawTracePoints.length - 1) {
                     rawTracePoints.length = window.peakFollowThroughIdx + 1;
@@ -2581,9 +3542,9 @@ function handleParsedTelemetry(t) {
                 }
                 clearTimeout(window.finalizeTimerId);
                 setTimeout(() => { finalizeSwingData(nowTime); }, 0);
-            } else if (dropFromPeakDeg < 1.5) {
+            } else if (dropFromPeakDeg < 2.0) {
                 canRecordFrame = true;
-                frameIsForward = true; // Only mark upward/forward follow-through as forward
+                frameIsForward = true; // Keep the entire follow-through arc marked as forward so it renders continuously
             }
         }
 
@@ -2596,7 +3557,6 @@ function handleParsedTelemetry(t) {
 
                 if (gapAngleDeg > 6.0) {
                     let bridgeSteps = Math.min(10, Math.floor(gapAngleDeg / 4.0));
-                    let meshShiftZ = AppConfig.offsetZCm - (AppConfig.malletLengthCm / 2.0);
 
                     for (let s = 1; s < bridgeSteps; s++) {
                         if (rawTracePoints.length >= MAX_TRAIL_POINTS - 1) break;
@@ -2604,7 +3564,7 @@ function handleParsedTelemetry(t) {
                         let qStep = prevPt.rot.clone().slerp(targetQuaternion, alpha);
                         let pStep = prevFrame.pivotPos.clone().lerp(masterPivot.position, alpha);
                         let extStep = prevFrame.extension + (extension - prevFrame.extension) * alpha;
-                        let headOffset = new THREE.Vector3(0, -(loadedRadius + extStep), meshShiftZ).applyQuaternion(qStep);
+                        let headOffset = new THREE.Vector3(0, -(loadedRadius + extStep), 0).applyQuaternion(qStep);
                         let posStep = pStep.clone().add(headOffset);
                         let tStep = (prevPt.time || nowTime) + ((nowTime - (prevPt.time || nowTime)) * alpha);
 
@@ -2637,6 +3597,7 @@ function handleParsedTelemetry(t) {
                     window.peakFollowThroughIdx = rawTracePoints.length - 1;
                     window.followThroughLastMoveTime = nowTime;
                 }
+                updateSmoothTrail();
             }
         }
 
@@ -2645,6 +3606,224 @@ function handleParsedTelemetry(t) {
     }
 
     prevFaceZ = currentFaceZ; prevZ = currentZ; prevMagnitude = magnitude;
+}
+
+function solveStrikeAnchoredPose(cast) {
+    if (!cast || !cast.pivotQuat) return;
+
+    let safeExt = Number.isFinite(cast.extension) ? cast.extension : 0;
+    let halfHeadLen = (AppConfig.malletLengthCm || 27.6) / 2.0;
+    // rawDev: - = Left ('L'), + = Right ('R'). In Three.js mallet local coords, +X is Left, -X is Right.
+    let impactLocalX_cm = -(cast.rawDev || 0);
+    cast.localX = cast.rawDev || 0;
+
+    let localFaceOffset = new THREE.Vector3(0, -(loadedRadius + safeExt), halfHeadLen).applyQuaternion(cast.pivotQuat);
+    let localImpactOffset = new THREE.Vector3(impactLocalX_cm, -(loadedRadius + safeExt), halfHeadLen).applyQuaternion(cast.pivotQuat);
+
+    // Undisputed reference: stationary croquet ball centered at X = 0, front face plane at getDynamicFaceZ()
+    let contactPlaneZ = getDynamicFaceZ();
+    let contactPivotX = Math.max(-25, Math.min(25, -localImpactOffset.x));
+    let contactPivotZ = Math.max(-25, Math.min(25, contactPlaneZ - localImpactOffset.z));
+
+    cast.pivotPos.set(contactPivotX, pivotBaseY + safeExt, contactPivotZ);
+    cast.pos.copy(cast.pivotPos).add(localFaceOffset);
+    if (cast.rot) cast.rot.copy(cast.pivotQuat);
+}
+
+function smoothImpactTraceJoin(impactIdx, anchorQuat, anchorExt, anchorPivotPos = null, castsList = castData) {
+    if (!anchorQuat || !rawTracePoints || impactIdx < 0 || impactIdx >= rawTracePoints.length) return;
+
+    // Snapshot unmodified sample poses once so re-running after late packets never double-shifts
+    for (let i = 0; i < rawTracePoints.length; i++) {
+        let pt = rawTracePoints[i];
+        if (!pt) continue;
+        if (!pt._baseRot) pt._baseRot = pt.rot.clone();
+        if (!pt._basePivotPos) {
+            pt._basePivotPos = (recordedFrames[i]?.pivotPos)
+                ? recordedFrames[i].pivotPos.clone()
+                : new THREE.Vector3(addressPivotX, pivotBaseY, 0);
+        }
+        if (pt._baseExt === undefined) {
+            pt._baseExt = (recordedFrames[i] && Number.isFinite(recordedFrames[i].extension))
+                ? recordedFrames[i].extension
+                : 0;
+        }
+    }
+
+    let safeExt = Number.isFinite(anchorExt) ? anchorExt : 0;
+    let targetPivotX = anchorPivotPos ? anchorPivotPos.x : 0;
+    let targetPivotY = anchorPivotPos ? anchorPivotPos.y : (pivotBaseY + safeExt);
+    let targetPivotZ = anchorPivotPos ? anchorPivotPos.z : 0;
+    let anchoredEuler = new THREE.Euler().setFromQuaternion(anchorQuat, 'YXZ');
+
+    // Time bounds from start of recording (address) to ball impact
+    let tStart = rawTracePoints[0]?.time;
+    let tImpact = rawTracePoints[impactIdx]?.time;
+    let hasValidTimeSpan = (tStart !== undefined && tImpact !== undefined && tImpact > tStart);
+
+    const getTimeAlpha = (idx) => {
+        if (idx <= 0) return 0;
+        if (idx >= impactIdx) return 1;
+        if (hasValidTimeSpan && rawTracePoints[idx]?.time !== undefined) {
+            return Math.max(0, Math.min(1, (rawTracePoints[idx].time - tStart) / (tImpact - tStart)));
+        }
+        return impactIdx > 0 ? (idx / impactIdx) : 1;
+    };
+
+    // Angular drift/offset between raw live telemetry at impact and the undisputed hardware impact orientation
+    let rawImpactEuler = new THREE.Euler().setFromQuaternion(rawTracePoints[impactIdx]._baseRot, 'YXZ');
+    let deltaYaw = anchoredEuler.y - rawImpactEuler.y;
+    let deltaRoll = anchoredEuler.z - rawImpactEuler.z;
+
+    // Only blend dynamic shaft extension over the final strike downswing so earlier casts are not stretched
+    let downswingStartIdx = impactIdx;
+    for (let i = impactIdx - 1; i >= 0; i--) {
+        if (!rawTracePoints[i] || !rawTracePoints[i].isForward) break;
+        downswingStartIdx = i;
+    }
+    let downswingSpan = Math.max(1, impactIdx - downswingStartIdx);
+
+    // 1. Distribute pivot shift, yaw, and roll linearly over elapsed time across ALL swings up to impact
+    for (let i = 0; i < impactIdx; i++) {
+        let pt = rawTracePoints[i];
+        if (!pt) continue;
+        let alpha = getTimeAlpha(i);
+
+        let e = new THREE.Euler().setFromQuaternion(pt._baseRot, 'YXZ');
+        e.y += deltaYaw * alpha;
+        e.z += deltaRoll * alpha;
+        let qStep = new THREE.Quaternion().setFromEuler(e, 'YXZ');
+
+        let stepExt = pt._baseExt;
+        if (i >= downswingStartIdx) {
+            let extAlpha = (i - downswingStartIdx) / downswingSpan;
+            stepExt = pt._baseExt + (safeExt - pt._baseExt) * extAlpha;
+        }
+
+        let basePivotX = pt._basePivotPos.x;
+        let basePivotZ = pt._basePivotPos.z;
+        let stepPivotX = basePivotX + (targetPivotX - basePivotX) * alpha;
+        let stepPivotY = pivotBaseY + stepExt;
+        let stepPivotZ = basePivotZ + (targetPivotZ - basePivotZ) * alpha;
+        let headOffset = new THREE.Vector3(0, -(loadedRadius + stepExt), 0).applyQuaternion(qStep);
+
+        pt.rot.copy(qStep);
+        pt.pos.set(stepPivotX, stepPivotY, stepPivotZ).add(headOffset);
+        if (recordedFrames[i]) {
+            recordedFrames[i].rotation.copy(qStep);
+            recordedFrames[i].pivotPos.set(stepPivotX, stepPivotY, stepPivotZ);
+            recordedFrames[i].extension = stepExt;
+        }
+    }
+
+    // 2. Lock the impact sample itself to the single undisputed ball-contact pose
+    let eImpact = anchoredEuler.clone();
+    if (impactIdx > downswingStartIdx && rawTracePoints[impactIdx - 1]) {
+        let prevE = new THREE.Euler().setFromQuaternion(rawTracePoints[impactIdx - 1].rot, 'YXZ');
+        if (eImpact.x > prevE.x) eImpact.x = prevE.x;
+    }
+    let impactLockedQuat = new THREE.Quaternion().setFromEuler(eImpact, 'YXZ');
+    let impactHeadOffset = new THREE.Vector3(0, -(loadedRadius + safeExt), 0).applyQuaternion(impactLockedQuat);
+
+    rawTracePoints[impactIdx].rot.copy(impactLockedQuat);
+    rawTracePoints[impactIdx].pos.set(targetPivotX, targetPivotY, targetPivotZ).add(impactHeadOffset);
+    if (recordedFrames[impactIdx]) {
+        recordedFrames[impactIdx].rotation.copy(impactLockedQuat);
+        recordedFrames[impactIdx].pivotPos.set(targetPivotX, targetPivotY, targetPivotZ);
+        recordedFrames[impactIdx].extension = safeExt;
+    }
+
+    // 3. Project follow-through cleanly from the contact pivot with monotonic forward pitch
+    let prevPitchX = eImpact.x;
+    for (let i = impactIdx + 1; i < rawTracePoints.length; i++) {
+        let pt = rawTracePoints[i];
+        if (!pt) continue;
+        let ePost = new THREE.Euler().setFromQuaternion(pt._baseRot, 'YXZ');
+        ePost.y += deltaYaw;
+        ePost.z += deltaRoll;
+        if (ePost.x > prevPitchX) ePost.x = prevPitchX;
+        prevPitchX = ePost.x;
+
+        let qPost = new THREE.Quaternion().setFromEuler(ePost, 'YXZ');
+        let postOffset = new THREE.Vector3(0, -(loadedRadius + safeExt), 0).applyQuaternion(qPost);
+
+        pt.rot.copy(qPost);
+        pt.pos.set(targetPivotX, targetPivotY, targetPivotZ).add(postOffset);
+        if (recordedFrames[i]) {
+            recordedFrames[i].rotation.copy(qPost);
+            recordedFrames[i].pivotPos.set(targetPivotX, targetPivotY, targetPivotZ);
+            recordedFrames[i].extension = safeExt;
+        }
+    }
+
+    // 4. Update all earlier practice casting swings (3D pose, Face/Lean angles, Impact, Deviation σ & Target Hit/Miss)
+    if (Array.isArray(castsList)) {
+        let halfHeadLen = (AppConfig.malletLengthCm || 27.6) / 2.0;
+        let halfWidth = (AppConfig.malletWidthCm || 6.0) / 2.0;
+        let currentTwistTol = parseFloat(document.getElementById('twistToleranceInput')?.value) || 1.0;
+
+        castsList.forEach(c => {
+            if (!c || c.isStrike) return;
+            if (!c._basePivotPos) c._basePivotPos = c.pivotPos.clone();
+            if (!c._basePivotQuat) c._basePivotQuat = c.pivotQuat.clone();
+            if (c._baseRawDev === undefined) {
+                c._baseRawDev = (c.unclampedRawDev !== undefined && c.unclampedRawDev !== null) ? c.unclampedRawDev : (c.rawDev || 0);
+            }
+
+            let cIdx = Math.min(Math.max(0, c.trailIndex || 0), rawTracePoints.length - 1);
+            let castAlpha = getTimeAlpha(cIdx);
+
+            // Apply time-proportional yaw & roll adjustment to the practice cast orientation
+            let ce = new THREE.Euler().setFromQuaternion(c._basePivotQuat, 'YXZ');
+            ce.y += deltaYaw * castAlpha;
+            ce.z += deltaRoll * castAlpha;
+            c.pivotQuat.setFromEuler(ce, 'YXZ');
+            if (c.rot) c.rot.copy(c.pivotQuat);
+
+            let updatedTwist = getShaftTwist(c.pivotQuat);
+            c.faceAngle = updatedTwist;
+            c.planeTwist = updatedTwist;
+            c.impactTwist = updatedTwist;
+
+            let rawLeanDeg = THREE.MathUtils.radToDeg(ce.z);
+            let leanDeg = Math.abs(rawLeanDeg);
+            if (leanDeg < 0.1) leanDeg = 0.0;
+            c.lean = leanDeg;
+            c.leanDir = rawLeanDeg > 0.1 ? 'L' : (rawLeanDeg < -0.1 ? 'R' : '');
+
+            let deltaX = (targetPivotX - c._basePivotPos.x) * castAlpha;
+            let deltaZ = (targetPivotZ - c._basePivotPos.z) * castAlpha;
+
+            c.pivotPos.set(c._basePivotPos.x + deltaX, c._basePivotPos.y, c._basePivotPos.z + deltaZ);
+            let faceOffset = new THREE.Vector3(0, -(loadedRadius + (c.extension || 0)), halfHeadLen).applyQuaternion(c.pivotQuat);
+            c.pos.copy(c.pivotPos).add(faceOffset);
+
+            let shiftedRawDev = c._baseRawDev - deltaX;
+            c.rawDev = shiftedRawDev;
+            c.localX = shiftedRawDev;
+
+            let devCM = Math.abs(shiftedRawDev);
+            if (devCM < (AppConfig.sweetSpot * 0.15)) devCM = 0.0;
+            c.dev = devCM;
+            c.dir = (devCM >= halfWidth) ? 'M' : (shiftedRawDev > 0.1 ? 'R' : (shiftedRawDev < -0.1 ? 'L' : 'C'));
+
+            let accData = calcAccuracyData(shiftedRawDev, updatedTwist, c.pathAngleRads || 0, 0, 2.0);
+            let passRating = getStarRating(shiftedRawDev, accData.trueLaunchDeg, false);
+            let targetDist = getActiveTargetDistM(c);
+            let castDist = c.estDist ?? 0;
+
+            c.deflectionDeg = accData.collisionDeflection;
+            c.trueLaunchDeg = accData.trueLaunchDeg;
+            c.trueLaunchRads = accData.trueLaunchRads;
+            c.estAccRange = accData.estAccRange;
+            c.trueAccRange = accData.trueAccRange;
+            c.maxAccRange = accData.trueAccRange;
+            c.isWhiff = accData.isWhiff;
+            c.stars = passRating.string;
+            c.starColor = passRating.color;
+            c.isHit = !accData.isWhiff && (Math.abs(accData.trueLaunchDeg) <= currentTwistTol) && (castDist >= targetDist);
+        });
+    }
 }
 
 async function finalizeSwingData(nowTime) {
@@ -2667,13 +3846,14 @@ async function finalizeSwingData(nowTime) {
         return; 
     }
 
-    // --- FIX: Do NOT change appState to 4.5 yet! This prevents the async race condition ---
-    isLive = false; 
-    playDoubleBeep();
-    await sendBleCommand([79]); // 'O'
+    isLive = false;
+    setAutoSlowMo(false);
+    const sendIdlePromise = sendBleCommand([79]); // 'O' — don't block audio/pose on BLE ACK
 
     // Ignore wiggles or false triggers that never crossed the ball plane or struck the ball
     if (!impactDetected && castData.length === 0) {
+        playDoubleBeep();
+        await sendIdlePromise;
         await resetSystemState(true, false);
         showToast("No swing detected.");
         return;
@@ -2688,7 +3868,45 @@ async function finalizeSwingData(nowTime) {
         }
     }
 
-    // 1. Identify the target cast data to anchor the edits
+    // 1. Identify the target cast data (synthesize from pendingStrikePacket if a crush/stall never crossed dynamicFaceZ)
+    if (impactDetected && window.pendingStrikePacket && !castData.some(c => c.isStrike)) {
+        const pkt = window.pendingStrikePacket;
+        const synthQuat = (window.pristineImpactQuat || targetQuaternion).clone();
+        const synthExt = (pkt.dynRadius && pkt.dynRadius > 0.1)
+            ? Math.max(-40.0, Math.min(40.0, (pkt.dynRadius * 100.0) - loadedRadius))
+            : 0;
+        const leanEuler = new THREE.Euler().setFromQuaternion(synthQuat, 'YXZ');
+        const rawLeanDeg = THREE.MathUtils.radToDeg(leanEuler.z);
+        const leanDeg = Math.abs(rawLeanDeg) < 0.1 ? 0.0 : Math.abs(rawLeanDeg);
+        const leanDir = rawLeanDeg > 0.1 ? 'L' : (rawLeanDeg < -0.1 ? 'R' : '');
+        const synthTrailIdx = (window.peakFollowThroughIdx >= 0 && window.peakFollowThroughIdx < rawTracePoints.length)
+            ? window.peakFollowThroughIdx
+            : Math.max(0, rawTracePoints.length - 1);
+        const targetDist = inGameMode
+            ? (parseFloat(document.getElementById('matchDistSetup')?.value) || 10.0)
+            : (parseFloat(document.getElementById('trainerDistSetup')?.value) || 5.0);
+
+        castData.push({
+            rawDev: 0, unclampedRawDev: 0, dev: 0, dir: 'C', lean: leanDeg, leanDir: leanDir, deflectionDeg: 0,
+            isStrike: true, pos: new THREE.Vector3(0, pivotBaseY - loadedRadius, getDynamicFaceZ()), rot: synthQuat.clone(),
+            localX: 0, localY: 0, faceAngle: pkt.locTwist, planeTwist: pkt.locTwist, impactTwist: pkt.locTwist,
+            pathAngleRads: window.pristinePathAngleRads || 0, aoaDeg: currentSwingAoA,
+            passSpeed: pkt.zVel, passForce: calculateImpactForce(pkt.zVel, AppConfig.massKg), dynRadius: pkt.dynRadius,
+            stars: "", starColor: "var(--text-muted)", trailIndex: synthTrailIdx,
+            pivotQuat: synthQuat, pivotPos: new THREE.Vector3(addressPivotX, pivotBaseY + synthExt, 0),
+            extension: synthExt, time: window.impactHwTime || nowTime || globalHwTime,
+            isWhiff: false, estAccRange: 0, trueAccRange: 0, trueLaunchDeg: pkt.locTwist,
+            estLaunchRads: 0, trueLaunchRads: 0, maxAccRange: 0,
+            estDist: calculateEstimatedDistance(pkt.zVel, AppConfig.massKg, AppConfig.lawnSpeed),
+            pDelta: lastComputedTempo > 0 ? calculatePendulumDelta(60.0 / lastComputedTempo, AppConfig.handleLengthCm) : null,
+            rawBLE: currentRawBLEQuat.clone(), isHit: false, targetDistM: targetDist,
+            decelFactor: pkt.decelFactor, backArc: pkt.backArc, backswingTime: pkt.backswingTime,
+            tempo: lastComputedTempo, faultDetected: !!pkt.faultDetected
+        });
+        window.pendingStrikePacket = null;
+        window.strikeCastGenerated = true;
+    }
+
     let displayPass = null;
     let appliedDriftY = 0;
     if (impactDetected) { displayPass = castData.find(c => c.isStrike) || castData[castData.length - 1]; } 
@@ -2704,113 +3922,44 @@ async function finalizeSwingData(nowTime) {
             cleanImpactEuler.z = pristineEuler.z;
             displayPass.pivotQuat.setFromEuler(cleanImpactEuler, 'YXZ');
 
-            let cleanFaceOffset = new THREE.Vector3(0, -loadedRadius - displayPass.extension, getDynamicFaceZ()).applyQuaternion(displayPass.pivotQuat);
+            let halfHeadLen = (AppConfig.malletLengthCm || 27.6) / 2.0;
+            let cleanFaceOffset = new THREE.Vector3(0, -loadedRadius - displayPass.extension, halfHeadLen).applyQuaternion(displayPass.pivotQuat);
             displayPass.pos.copy(displayPass.pivotPos).add(cleanFaceOffset);
         }
 
-        let hardwareTwist = window.lastEdgeData.impactTwist || maxTwist || 0;
+        let hardwareTwist = getShaftTwist(displayPass.pivotQuat);
         let hardwareSpeed = window.lastEdgeData.zVel || displayPass.passSpeed || 0;
 
-        // A. FIX #3: FRACTIONAL YAW DRIFT CORRECTION
-        let driftedTwist = getShaftTwist(displayPass.pivotQuat);
-        let totalYawDriftDeg = driftedTwist - hardwareTwist; 
-        let totalYawDriftRads = THREE.MathUtils.degToRad(totalYawDriftDeg);
-        let pivotCenter = new THREE.Vector3(0, pivotBaseY, 0);
-
-        let totalPts = rawTracePoints.length;
-        let impactIdx = displayPass.trailIndex; 
-
-        // Smoothly unwind the accumulated drift over the duration of the trace
-        for (let i = 0; i < totalPts; i++) {
-            let timeFraction = Math.min(i / (impactIdx || 1), 1.0);
-            let correctiveYawRads = -totalYawDriftRads * timeFraction;
-            let correctiveQuat = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), correctiveYawRads);
-            
-            rawTracePoints[i].rot.premultiply(correctiveQuat);
-            if (recordedFrames[i]) recordedFrames[i].rotation.premultiply(correctiveQuat);
-            
-            // Orbit the mallet position around the top pivot
-            let offsetPos = rawTracePoints[i].pos.clone().sub(pivotCenter);
-            offsetPos.applyQuaternion(correctiveQuat);
-            rawTracePoints[i].pos.copy(pivotCenter).add(offsetPos);
-            
-            if (recordedFrames[i]) {
-                let pOffset = recordedFrames[i].pivotPos.clone().sub(pivotCenter);
-                pOffset.applyQuaternion(correctiveQuat);
-                recordedFrames[i].pivotPos.copy(pivotCenter).add(pOffset);
-            }
-        }
-        
-        castData.forEach(c => {
-            let timeFraction = Math.min(c.trailIndex / (impactIdx || 1), 1.0);
-            let correctiveYawRads = -totalYawDriftRads * timeFraction;
-            let correctiveQuat = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), correctiveYawRads);
-            
-            c.pivotQuat.premultiply(correctiveQuat);
-            
-            let offsetPos = c.pos.clone().sub(pivotCenter);
-            offsetPos.applyQuaternion(correctiveQuat);
-            c.pos.copy(pivotCenter).add(offsetPos);
-            
-            let pOffset = c.pivotPos.clone().sub(pivotCenter);
-            pOffset.applyQuaternion(correctiveQuat);
-            c.pivotPos.copy(pivotCenter).add(pOffset);
-        });
-
-        // B. OFF-CENTER TRANSLATION
-        // THE FIX: Use maxTwist (recoil torque) for deviation, NOT hardwareTwist (face angle)!
+        // Calculate off-center impact location from recoil torque without warping the 3D trace path
         let rawMm = calculateOffCenterImpact(Math.abs(maxTwist), hardwareSpeed);
         displayPass.offCenterMm = Math.abs(rawMm);
 
         displayPass.offCenterLabel = "Center";
         if (displayPass.offCenterMm >= 2.0) {
-            // THE FIX: Evaluate maxTwist for direction, because rawMm is forced absolute!
             displayPass.offCenterLabel = maxTwist > 0 ? "R" : "L";
         }
         
         let hwTargetX_cm = displayPass.offCenterMm / 10.0;
-        // THE FIX: If the ball hit the Right side (Toe), shift the Mallet to the LEFT (-X)
-        if (displayPass.offCenterLabel === 'R') hwTargetX_cm = -hwTargetX_cm;
+        if (displayPass.offCenterLabel === 'L') hwTargetX_cm = -hwTargetX_cm;
         else if (displayPass.offCenterLabel === 'Center') hwTargetX_cm = 0;
 
-        // Measure how far off the Face is from the calculated physical impact
-        ghostBlock.updateMatrixWorld(true);
-        let ghostInvMat = new THREE.Matrix4().copy(ghostBlock.matrixWorld).invert();
-        
-        let correctedImpactPos = displayPass.pos.clone().applyMatrix4(ghostInvMat);
-        let newlyCorrectedDev = correctedImpactPos.x;
-
-        let totalDriftCm = hwTargetX_cm - newlyCorrectedDev;
-        let totalDriftVec = new THREE.Vector3(totalDriftCm, 0, 0).applyQuaternion(ghostPivot.quaternion);
-        appliedDriftY = totalDriftVec.y;
-
-        // Gently slide the trace to touch the ball, fading in the shift so it doesn't jerk
-        for (let i = 0; i < totalPts; i++) {
-            let timeFraction = Math.min(i / (impactIdx || 1), 1.0); 
-            let proportionalShift = totalDriftVec.clone().multiplyScalar(timeFraction);
-            
-            rawTracePoints[i].pos.add(proportionalShift);
-            rawTracePoints[i].driftShiftY = (rawTracePoints[i].driftShiftY || 0) + proportionalShift.y;
-            if (recordedFrames[i]) recordedFrames[i].pivotPos.add(proportionalShift);
-        }
-        
-        castData.forEach(c => {
-            let timeFraction = Math.min(c.trailIndex / (impactIdx || 1), 1.0);
-            let proportionalShift = totalDriftVec.clone().multiplyScalar(timeFraction);
-            c.pos.add(proportionalShift);
-            c.pivotPos.add(proportionalShift);
-        });
+        appliedDriftY = 0;
 
         // C. METRICS RECALCULATION
         displayPass.rawDev = hwTargetX_cm;
         displayPass.dev = Math.abs(hwTargetX_cm);
         displayPass.dir = hwTargetX_cm > 0.1 ? 'R' : (hwTargetX_cm < -0.1 ? 'L' : 'C');
         displayPass.estDist = calculateEstimatedDistance(hardwareSpeed, AppConfig.massKg, AppConfig.lawnSpeed);
+        if ((!displayPass.decelFactor) && window.lastEdgeData.decelFactor) {
+            displayPass.decelFactor = window.lastEdgeData.decelFactor;
+        }
+        if (window.pristinePathAngleRads !== undefined && window.pristinePathAngleRads !== null) {
+            displayPass.pathAngleRads = window.pristinePathAngleRads;
+        }
 
-        // Calculate final accuracy (Hardcoding Approach to 0)
-        // THE FIX: The 4th parameter must be maxTwist (Recoil Torque), not hardwareTwist (Face Angle)!
-        let accData = calcAccuracyData(hwTargetX_cm, hardwareTwist, 0, maxTwist, currentSwingDwell);
-        let passRating = getStarRating(hwTargetX_cm, accData.trueLaunchDeg);
+        // Calculate total ball launch deviation angle (σ) from Face Angle, Collision Deflection, and Swing Path
+        let accData = calcAccuracyData(hwTargetX_cm, hardwareTwist, displayPass.pathAngleRads || 0, maxTwist, currentSwingDwell);
+        let passRating = getStarRating(hwTargetX_cm, accData.trueLaunchDeg, true);
         
         displayPass.deflectionDeg = accData.collisionDeflection;
         displayPass.trueLaunchDeg = accData.trueLaunchDeg;
@@ -2827,64 +3976,32 @@ async function finalizeSwingData(nowTime) {
         displayPass.isHit = !accData.isWhiff && (Math.abs(hwTargetX_cm) <= AppConfig.sweetSpot) && (Math.abs(accData.trueLaunchDeg) <= currentTwistTol) && (displayPass.estDist >= targetDist);
     }    
 
-    // 3. --- PRISTINE PATH LOCK (WIGGLE CURE) ---
-    // Freeze the follow-through yaw/roll to ignore the physical shockwave without shifting Z/Y.
-    if (displayPass && window.pristineImpactQuat) {
-        let impactIdx = displayPass.trailIndex;
-        let anchoredEuler = new THREE.Euler().setFromQuaternion(displayPass.pivotQuat, 'YXZ');
-
-        for (let i = impactIdx; i < rawTracePoints.length; i++) {
-            if (!recordedFrames[i]) continue;
-            let corruptedEuler = new THREE.Euler().setFromQuaternion(recordedFrames[i].rotation, 'YXZ');
-            
-            corruptedEuler.y = anchoredEuler.y;
-            corruptedEuler.z = anchoredEuler.z;
-            
-            let lockedQuat = new THREE.Quaternion().setFromEuler(corruptedEuler, 'YXZ');
-            
-            rawTracePoints[i].rot.copy(lockedQuat);
-            recordedFrames[i].rotation.copy(lockedQuat);
-            
-            let meshShiftZ = AppConfig.offsetZCm - (AppConfig.malletLengthCm / 2.0);
-            let headOffset = new THREE.Vector3(0, -loadedRadius - recordedFrames[i].extension, meshShiftZ).applyQuaternion(lockedQuat);
-            rawTracePoints[i].pos.copy(recordedFrames[i].pivotPos).add(headOffset);
-            
-            if (i === impactIdx) {
-                let perfectEuler = new THREE.Euler().setFromQuaternion(displayPass.pivotQuat, 'YXZ');
-                perfectEuler.y = anchoredEuler.y;
-                perfectEuler.z = anchoredEuler.z;
-                displayPass.pivotQuat.setFromEuler(perfectEuler, 'YXZ');
-                
-                let faceOffset = new THREE.Vector3(0, -loadedRadius - displayPass.extension, getDynamicFaceZ()).applyQuaternion(lockedQuat);
-                displayPass.pos.copy(displayPass.pivotPos).add(faceOffset);
-            }
-        }
-    }
-
+    // 3. --- RESOLVE STRIKE ANGLE & STATIC 3D MALLET IMPACT POSE ---
     if (impactDetected && displayPass) {
         if (window.pristineAoARads !== undefined && window.pristineAoARads !== null) {
             displayPass.aoaDeg = THREE.MathUtils.radToDeg(window.pristineAoARads);
+        } else if (displayPass.pivotQuat) {
+            let crossingEuler = new THREE.Euler().setFromQuaternion(displayPass.pivotQuat, 'YXZ');
+            displayPass.aoaDeg = -THREE.MathUtils.radToDeg(crossingEuler.x);
         } else if (window.pristineImpactQuat) {
             let impEuler = new THREE.Euler().setFromQuaternion(window.pristineImpactQuat, 'YXZ');
             displayPass.aoaDeg = -THREE.MathUtils.radToDeg(impEuler.x);
-        } else if (displayPass.pivotQuat) {
-            let lockedEuler = new THREE.Euler().setFromQuaternion(displayPass.pivotQuat, 'YXZ');
-            displayPass.aoaDeg = -THREE.MathUtils.radToDeg(lockedEuler.x);
         }
         currentSwingAoA = displayPass.aoaDeg;
 
-        if (displayPass.aoaDeg !== null && displayPass.aoaDeg !== undefined && !isNaN(displayPass.aoaDeg)) {
-            let localFaceOffset = new THREE.Vector3(0, -loadedRadius - displayPass.extension, getDynamicFaceZ());
-            let anchoredFacePos = displayPass.pivotPos.clone().add(localFaceOffset.clone().applyQuaternion(displayPass.pivotQuat));
-
-            let strikeEuler = new THREE.Euler().setFromQuaternion(displayPass.pivotQuat, 'YXZ');
-            strikeEuler.x = -THREE.MathUtils.degToRad(displayPass.aoaDeg);
-            displayPass.pivotQuat.setFromEuler(strikeEuler, 'YXZ');
-
-            let tiltedFaceOffset = localFaceOffset.clone().applyQuaternion(displayPass.pivotQuat);
-            displayPass.pivotPos.copy(anchoredFacePos).sub(tiltedFaceOffset);
-            displayPass.pos.copy(anchoredFacePos);
+        let poseEuler = new THREE.Euler().setFromQuaternion(displayPass.pivotQuat, 'YXZ');
+        if (window.pristineImpactQuat) {
+            let pristineEuler = new THREE.Euler().setFromQuaternion(window.pristineImpactQuat, 'YXZ');
+            poseEuler.y = pristineEuler.y;
+            poseEuler.z = pristineEuler.z;
         }
+        if (displayPass.aoaDeg !== undefined && displayPass.aoaDeg !== null && !isNaN(displayPass.aoaDeg)) {
+            poseEuler.x = -THREE.MathUtils.degToRad(displayPass.aoaDeg);
+        }
+        displayPass.pivotQuat.setFromEuler(poseEuler, 'YXZ');
+
+        solveStrikeAnchoredPose(displayPass);
+        smoothImpactTraceJoin(displayPass.trailIndex, displayPass.pivotQuat, displayPass.extension, displayPass.pivotPos, castData);
     }
 
     castData.forEach((c, idx) => {
@@ -2911,12 +4028,26 @@ async function finalizeSwingData(nowTime) {
     let lastFrame = recordedFrames.length > 0 ? recordedFrames[recordedFrames.length - 1] : null;
     if (lastFrame) { rewindStartQuat.copy(lastFrame.rotation); rewindStartPos.copy(lastFrame.pivotPos); rewindStartExt = lastFrame.extension; } else { rewindStartQuat.copy(masterPivot.quaternion); rewindStartPos.copy(masterPivot.position); rewindStartExt = 0; }
 
-    if (displayPass) drawStrikeLaser(displayPass);
+    if (displayPass) {
+        drawStrikeLaser(displayPass);
+    }
+
+    if (impactDetected && displayPass && isTargetBallHit(displayPass)) {
+        playBombSound();
+    } else {
+        playDoubleBeep();
+    }
+
     if (displayPass) { finalReviewPivotQuat.copy(displayPass.pivotQuat); finalReviewPivotPos.copy(displayPass.pivotPos); finalReviewExtension = displayPass.extension; currentSwingDeviation = displayPass.dev; } 
     else if (lastFrame) { finalReviewPivotQuat.copy(lastFrame.rotation); finalReviewPivotPos.copy(lastFrame.pivotPos); finalReviewExtension = lastFrame.extension; }
 
-    rewindStartTime = Date.now();
-    appState = 4.5;
+    // Snap directly to final resting position (no 500ms rewind or auto ball-roll)
+    masterPivot.quaternion.copy(finalReviewPivotQuat);
+    masterPivot.position.copy(finalReviewPivotPos);
+    masterBlock.position.set(0, -(loadedRadius + finalReviewExtension), 0);
+    headJoint.quaternion.identity();
+    appState = 5;
+    await sendIdlePromise;
 
     let effectiveMalletMass = AppConfig.massKg;
 
@@ -2932,10 +4063,28 @@ async function finalizeSwingData(nowTime) {
 
     
     let swingIndex = swingCount; swingCount++;
+    window.lastCompletedSwingIdx = swingIndex;
     
     // --- NEW: Upload practice casts to the cloud! ---
+    // --- Upload complete practice casts & strike metrics to the cloud ---
     if (castData.length > 0) {
-        savePracticeCastsToCloud(castData, lastComputedTempo);
+        const swingCloudCtx = {
+            massKg: AppConfig.massKg,
+            lawnSpeed: AppConfig.lawnSpeed,
+            sweetSpotCm: AppConfig.sweetSpot,
+            twistToleranceDeg: parseFloat(document.getElementById('twistToleranceInput')?.value) || 1.0,
+            targetDistM: getActiveTargetDistM(displayPass),
+            peakG: impactDetected ? currentSwingMaxG : null,
+            peakTwistDps: impactDetected ? maxTwist : null,
+            dwellMs: impactDetected ? currentSwingDwell : null,
+            downwardSwingTimeMs: impactDetected ? (window.lastEdgeData.downwardSwingTime || null) : null,
+            backswingTimeMs: impactDetected ? (window.lastEdgeData.backswingTime || null) : null
+        };
+        savePracticeCastsToCloud(castData, lastComputedTempo, swingCloudCtx).then((cloudSwingId) => {
+            if (cloudSwingId && swingDatabase[swingIndex]) {
+                swingDatabase[swingIndex].cloudSwingId = cloudSwingId;
+            }
+        });
     }
     
     let ssRad = AppConfig.sweetSpot; let devColor = 'var(--danger)';
@@ -2955,11 +4104,13 @@ async function finalizeSwingData(nowTime) {
     let strikeMomentum = displayPass ? (effectiveMalletMass * displayPass.passSpeed) : 0;
     let momentumHtml = impactDetected ? `${strikeMomentum.toFixed(1)} kg·m/s` : `N/A`;
 
-    // 2. FIXED IMPACT FORCE: Uses unclipped velocity and an average 1.5ms collision
-    let forceN = displayPass ? ((effectiveMalletMass * displayPass.passSpeed) / 0.0015) : 0;
-    let forceHtml = impactDetected ? `${forceN.toFixed(0)} N` : `N/A`;
+    // 2. TRANSFERRED IMPACT FORCE: Impulse transferred to the 0.454kg ball over Hertzian dwell time
+    let forceN = displayPass ? calculateImpactForce(displayPass.passSpeed, effectiveMalletMass) : 0;
+    let forceHtml = impactDetected ? `${(forceN / 1000).toFixed(2)} kN` : `N/A`;
 
-    let devHtml   = (impactDetected || castData.length > 0) && displayPass ? `${currentSwingDeviation.toFixed(1)}cm ${displayPass.dir}` : `N/A`;
+    let devHtml   = (impactDetected || castData.length > 0) && displayPass
+        ? (displayPass.isWhiff ? `${currentSwingDeviation.toFixed(1)}cm M` : `${currentSwingDeviation.toFixed(1)}cm ${displayPass.dir}`)
+        : `N/A`;
     
     // THE FIX: Dynamically interchange the Impact Location display!
     let impactLocationHtml = impactDetected ? offCenterHtml : devHtml;
@@ -2974,26 +4125,46 @@ async function finalizeSwingData(nowTime) {
     let aoaDir = (finalAoa !== null) ? (Math.abs(finalAoa) < 0.2 ? 'Level' : (finalAoa > 0 ? 'Up' : 'Dn')) : '';
     let aoaHtml = (impactDetected && finalAoa !== null) ? `${Math.abs(finalAoa).toFixed(1)}° ${aoaDir}` : `N/A`;
 
+    let fmtSignedDeg = (v) => {
+        if (v === undefined || v === null || isNaN(v)) return `N/A`;
+        let clean = Math.abs(v) < 0.05 ? 0 : v;
+        return `${clean > 0 ? '+' : ''}${clean.toFixed(1)}°`;
+    };
     let distHtml = (impactDetected && displayPass && displayPass.estDist !== undefined) ? `${displayPass.estDist.toFixed(0)}m` : `-`;
-    let planeTwistHtml = (displayPass && displayPass.planeTwist !== undefined) ? `${(displayPass.planeTwist > 0 ? '+' : '')}${displayPass.planeTwist.toFixed(1)}°` : `N/A`;
-    // Convert the calculated horizontal path radians to degrees for the Approach Angle display
-    let approachDeg = displayPass ? (displayPass.pathAngleRads * (180.0 / Math.PI)) : 0;
+    let planeTwistHtml = (displayPass && displayPass.planeTwist !== undefined) ? fmtSignedDeg(displayPass.planeTwist) : `N/A`;
+    // Twist = Face-to-Path (Face Angle relative to Swing Path)
+    let approachDeg = displayPass ? ((displayPass.pathAngleRads || 0) * (180.0 / Math.PI)) : 0;
+    let hitMissHtml = displayPass ? formatTargetHitMissHTML(displayPass) : `N/A`;
+    let pathTwistHtml = (displayPass && displayPass.planeTwist !== undefined) ? fmtSignedDeg(displayPass.planeTwist - approachDeg) : `N/A`;
+    let devSigmaHtml = (displayPass && !displayPass.isWhiff && displayPass.trueLaunchDeg !== undefined && displayPass.trueLaunchDeg !== null)
+        ? fmtSignedDeg(displayPass.trueLaunchDeg)
+        : (displayPass && displayPass.isWhiff ? `Mishit` : `N/A`);
     let impactTwistHtml = (displayPass && !displayPass.isWhiff) ? `${(approachDeg > 0 ? '+' : '')}${approachDeg.toFixed(1)}°` : `--`;
     let twistDeflectionVal = displayPass ? calculateCollisionDeflection(maxTwist, currentSwingDwell, displayPass.rawDev) : 0;
-    let twistDeflection = (displayPass && displayPass.deflectionDeg !== undefined) ? displayPass.deflectionDeg.toFixed(2) + '°' : `N/A`;
+    let twistDeflection = (impactDetected && displayPass && displayPass.deflectionDeg !== undefined) ? fmtSignedDeg(displayPass.deflectionDeg) : `N/A`;
     
     let finalStars = displayPass ? displayPass.stars : ""; let finalStarColor = displayPass ? displayPass.starColor : "var(--text-muted)";
     let starHtml  = finalStars !== "" ? `<span style="color: ${finalStarColor};" class="font-bold">${finalStars}</span>` : `<span class="text-muted">-</span>`;
-    let trueDir = displayPass && displayPass.trueLaunchRads > 0 ? 'R' : (displayPass && displayPass.trueLaunchRads < 0 ? 'L' : '');
+    let trueDir = displayPass && displayPass.trueLaunchRads > 0 ? 'L' : (displayPass && displayPass.trueLaunchRads < 0 ? 'R' : '');
     let estAccHtml = displayPass ? (displayPass.isWhiff ? `-` : `${(displayPass.estAccRange >= 35 ? 'Max' : displayPass.estAccRange.toFixed(0) + 'm')}`) : `N/A`;
     let trueAccHtml = (impactDetected && displayPass) ? (displayPass.isWhiff ? `-` : `${(displayPass.trueAccRange >= 35 ? 'Max' : displayPass.trueAccRange.toFixed(0) + 'm ' + trueDir)}`) : `<span class="text-muted">-</span>`;
     
     let pDeltaHtml = displayPass ? `${formatOffset(displayPass.pDelta)}` : `N/A`;
 
     let downTime = window.lastEdgeData.downwardSwingTime || 0;
-    let decel = window.lastEdgeData.decelFactor || 0;
-    let decelColor = decel > 0 ? 'var(--success)' : (decel < 0 ? 'var(--danger)' : 'var(--text-main)');
-    let decelHtml = impactDetected ? `<span style="color:${decelColor};">${decel > 0 ? '+' : ''}${decel}%</span>` : `N/A`;
+    let rawDecel = impactDetected
+        ? ((displayPass && displayPass.decelFactor !== undefined && displayPass.decelFactor !== null)
+            ? displayPass.decelFactor
+            : window.lastEdgeData.decelFactor)
+        : ((displayPass && displayPass.decelFactor !== undefined && displayPass.decelFactor !== null && displayPass.decelFactor !== 0)
+            ? displayPass.decelFactor
+            : computeFallbackPreImpactAccelPct(displayPass?.trailIndex));
+    if (displayPass && rawDecel !== null && rawDecel !== undefined) {
+        displayPass.decelFactor = rawDecel;
+    }
+    let accelHtml = (rawDecel !== null && rawDecel !== undefined && !isNaN(rawDecel))
+        ? `${Math.round(rawDecel) > 0 ? '+' : ''}${Math.round(rawDecel)}%`
+        : `N/A`;
     let downTimeHtml = impactDetected ? `${downTime} ms` : `N/A`;
 
     let dsPDelta = downTime > 0 ? calculatePendulumDelta(4.0 * (downTime / 1000.0), AppConfig.handleLengthCm) : null;
@@ -3004,13 +4175,18 @@ async function finalizeSwingData(nowTime) {
     let extHtml = `<span>${hwAppliedForce > 0 ? '+' : ''}${hwAppliedForce.toFixed(0)} N</span>`;
     let advMsgHtml = "";
 
+    let targetLabelHtml = getTargetDistanceLabel(displayPass);
+
     // MASK THE DATA IF NOT SUBSCRIBED
     if (!AppConfig.isSubscribed) {
         let proBadge = `<span class="text-accent">PRO</span>`;
         planeTwistHtml = proBadge;
+        devSigmaHtml = proBadge;
+        pathTwistHtml = proBadge;
         aoaHtml = proBadge;
         leanHtml = proBadge;
         twistDeflection = proBadge;
+        accelHtml = proBadge;
         pDeltaHtml = proBadge;
         tempoHtml = proBadge; 
         advMsgHtml = `<div class="mt-3 text-center" style="color: var(--danger); font-size: 0.85rem; font-weight: bold;">Please subscribe to see Advanced Metrics</div>`;
@@ -3033,25 +4209,24 @@ async function finalizeSwingData(nowTime) {
     
     // 3. Assemble the perfectly clean History Card with the new permanent toolbar
     let defaultVel = displayPass ? `${(displayPass.passSpeed * 3.6).toFixed(1)} kph` : `--`;
-    let backHeightHtml = (displayPass && displayPass.backHeight !== undefined)
-        ? (displayPass.backLength !== undefined
-            ? `${displayPass.backLength.toFixed(1)} x ${displayPass.backHeight.toFixed(1)} cm`
-            : `${displayPass.backHeight.toFixed(1)} cm`)
-        : `--`;   
+    let arcVal = displayPass ? (displayPass.backArcLength ?? displayPass.backArc) : undefined;
+    let backArcMetricHtml = (arcVal !== undefined && arcVal !== null) ? `${Math.round(arcVal)} cm` : `--`;
+    let backHeightMetricHtml = (displayPass && displayPass.backHeight !== undefined && displayPass.backHeight !== null) ? `${Math.round(displayPass.backHeight)} cm` : `--`; 
     
-    // HELPER: Safely trigger the hidden master toggles from the generated HTML
+ // HELPER: Safely trigger the hidden master toggles from the generated HTML
     if (!window.clickMasterToggle) {
         window.clickMasterToggle = function(type) {
-            if (type === 'toggleBackswing') {
-                let chk = document.getElementById('hideBackswingCheck');
+            const checkboxMap = {
+                toggleBackswing: 'hideBackswingCheck',
+                toggleOptimumArc: 'optimumArcToggle',
+                togglePlaneGrid: 'verticalGridToggle',
+                toggleFloorGrid: 'floorGridToggle'
+            };
+            if (checkboxMap[type]) {
+                let chk = document.getElementById(checkboxMap[type]);
                 if (chk) {
                     chk.checked = !chk.checked;
                     chk.dispatchEvent(new Event('change'));
-                    let isShown = !chk.checked;
-                    document.querySelectorAll('.toggleBackswing-clone').forEach(el => {
-                        el.classList.toggle('active', isShown);
-                        el.style.color = isShown ? 'var(--accent-primary)' : '';
-                    });
                 }
                 return;
             }
@@ -3072,38 +4247,53 @@ async function finalizeSwingData(nowTime) {
     let wobbleActive = document.getElementById('toggleWobble')?.classList.contains('active') ? 'active' : '';
     let twistActive = document.getElementById('toggleTwist')?.classList.contains('active') ? 'active' : '';
     let backswingActive = !document.getElementById('hideBackswingCheck')?.checked ? 'active' : '';
+    let optimumArcActive = document.getElementById('optimumArcToggle')?.checked ? 'active' : '';
+    let planeGridActive = document.getElementById('verticalGridToggle')?.checked ? 'active' : '';
+    let floorGridActive = document.getElementById('floorGridToggle')?.checked ? 'active' : '';
 
     let logHtml = `
         <div class="history-card">
-            <div class="card-header" style="display: flex; justify-content: space-between; align-items: center; gap: 8px;">
-                <div class="flex items-center gap-3">
+            <div class="card-header" style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 6px;">
+                <div class="flex items-center gap-2">
                     <!-- Clickable Title to Show All Casts -->
-                    <span class="swing-title" style="cursor: pointer; text-decoration: underline; text-underline-offset: 4px;" onclick="window.stopSwingReview()" title="Click to view all casts">SWING ${swingCount}</span>
+                    <span class="swing-title" style="cursor: pointer; text-decoration: underline; text-underline-offset: 4px; white-space: nowrap;" onclick="window.stopSwingReview()" title="Click to view all casts">SWING ${swingCount}</span>
                     
                     <!-- Permanent Icon Toolbar beside the Swing Number -->
-                    <div class="trace-toolbar flex items-center gap-1" style="background: var(--bg-secondary); padding: 2px 4px; border-radius: 6px; border: 1px solid var(--border-color);">
+                    <div class="trace-toolbar flex items-center" style="gap: 2px; background: var(--bg-secondary); padding: 2px 3px; border-radius: 6px; border: 1px solid var(--border-color);">
                         <!-- Base Trace Icon -->
-                        <button class="trace-toggle toggleBase-clone icon-btn ${baseActive}" onclick="window.clickMasterToggle('toggleBase')" title="Toggle Base Trace" style="padding: 4px; border: none; background: transparent; cursor: pointer;">
-                            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="4" y1="12" x2="20" y2="12"></line></svg>
+                        <button class="trace-toggle toggleBase-clone icon-btn ${baseActive}" onclick="window.clickMasterToggle('toggleBase')" title="Toggle Base Trace" style="padding: 3px; border: none; background: transparent; cursor: pointer;">
+                            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="4" y1="12" x2="20" y2="12"></line></svg>
                         </button>
                         <!-- Wobble Ribbon Icon -->
-                        <button class="trace-toggle toggleWobble-clone icon-btn ${wobbleActive}" onclick="window.clickMasterToggle('toggleWobble')" title="Toggle Wobble Ribbon" style="padding: 4px; border: none; background: transparent; cursor: pointer;">
-                            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="22 12 18 12 15 21 9 3 6 12 2 12"></polyline></svg>
+                        <button class="trace-toggle toggleWobble-clone icon-btn ${wobbleActive}" onclick="window.clickMasterToggle('toggleWobble')" title="Toggle Wobble Ribbon" style="padding: 3px; border: none; background: transparent; cursor: pointer;">
+                            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="22 12 18 12 15 21 9 3 6 12 2 12"></polyline></svg>
                         </button>
                         <!-- Twist Ribbon Icon -->
-                        <button class="trace-toggle toggleTwist-clone icon-btn ${twistActive}" onclick="window.clickMasterToggle('toggleTwist')" title="Toggle Twist Ribbon" style="padding: 4px; border: none; background: transparent; cursor: pointer;">
-                            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"></path><polyline points="3 3 3 8 8 8"></polyline></svg>
+                        <button class="trace-toggle toggleTwist-clone icon-btn ${twistActive}" onclick="window.clickMasterToggle('toggleTwist')" title="Toggle Twist Ribbon" style="padding: 3px; border: none; background: transparent; cursor: pointer;">
+                            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"></path><polyline points="3 3 3 8 8 8"></polyline></svg>
                         </button>
-                        <!-- Backswing Arc Icon -->
-                        <button class="trace-toggle toggleBackswing-clone icon-btn ${backswingActive}" onclick="window.clickMasterToggle('toggleBackswing')" title="Toggle Backswing Trace" style="color: ${backswingActive ? 'var(--accent-primary)' : 'inherit'}; padding: 4px; border: none; background: transparent; cursor: pointer;">
-                            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 9a10 10 0 0 0 16 0"></path></svg>
+                        <!-- Backswing Arc Icon (Ball + Backward Pull-Up Arrow) -->
+                        <button class="trace-toggle toggleBackswing-clone icon-btn ${backswingActive}" onclick="window.clickMasterToggle('toggleBackswing')" title="Toggle Backswing Trace" style="color: ${backswingActive ? 'var(--accent-primary)' : 'inherit'}; padding: 3px; border: none; background: transparent; cursor: pointer;">
+                            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><circle cx="18.5" cy="18.5" r="2.5" fill="currentColor" stroke="none"></circle><path d="M14.5 18.5Q6.5 18 6 7"></path><polyline points="2.5 11 6 6.5 10 10.5"></polyline></svg>
+                        </button>
+                        <!-- Optimum Swing Arc Icon -->
+                        <button class="trace-toggle toggleOptimumArc-clone icon-btn ${optimumArcActive}" onclick="window.clickMasterToggle('toggleOptimumArc')" title="Toggle Optimum Swing Arc" style="color: ${optimumArcActive ? 'var(--accent-primary)' : 'inherit'}; padding: 3px; border: none; background: transparent; cursor: pointer;">
+                            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 9a10 10 0 0 0 16 0"></path></svg>
+                        </button>
+                        <!-- Swing Plane Grid Icon (Upright Grid) -->
+                        <button class="trace-toggle togglePlaneGrid-clone icon-btn ${planeGridActive}" onclick="window.clickMasterToggle('togglePlaneGrid')" title="Toggle Swing Plane Grid" style="color: ${planeGridActive ? 'var(--accent-primary)' : 'inherit'}; padding: 3px; border: none; background: transparent; cursor: pointer;">
+                            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="2"></rect><line x1="3" y1="9" x2="21" y2="9"></line><line x1="3" y1="15" x2="21" y2="15"></line><line x1="9" y1="3" x2="9" y2="21"></line><line x1="15" y1="3" x2="15" y2="21"></line></svg>
+                        </button>
+                        <!-- Floor Grid Icon (Flat Perspective Grid) -->
+                        <button class="trace-toggle toggleFloorGrid-clone icon-btn ${floorGridActive}" onclick="window.clickMasterToggle('toggleFloorGrid')" title="Toggle Floor Grid" style="color: ${floorGridActive ? 'var(--accent-primary)' : 'inherit'}; padding: 3px; border: none; background: transparent; cursor: pointer;">
+                            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="5 12 19 12 22 20 2 20"></polygon><line x1="3.5" y1="16" x2="20.5" y2="16"></line><line x1="9.5" y1="12" x2="8.5" y2="20"></line><line x1="14.5" y1="12" x2="15.5" y2="20"></line></svg>
                         </button>
                         
-                        <div style="width: 1px; height: 16px; background: var(--border-color); margin: 0 4px;"></div>
+                        <div style="width: 1px; height: 15px; background: var(--border-color); margin: 0 3px;"></div>
                         
                         <!-- Play Button -->
-                        <button class="icon-btn replay-btn" data-swing-index="${swingIndex}" title="Replay Trace" style="color: var(--text-main); padding: 4px; border: none; background: transparent; cursor: pointer;">
-                            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="5 3 19 12 5 21 5 3"></polygon></svg>
+                        <button class="icon-btn replay-btn" data-swing-index="${swingIndex}" title="Replay Trace" style="color: var(--text-main); padding: 3px; border: none; background: transparent; cursor: pointer;">
+                            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="5 3 19 12 5 21 5 3"></polygon></svg>
                         </button>
                     </div>
                 </div>
@@ -3117,20 +4307,28 @@ async function finalizeSwingData(nowTime) {
             ${castsHtml}
 
             <div id="swing-header-${swingIndex}" class="mt-3">
+                ${(impactDetected && displayPass && (displayPass.faultDetected || window.lastEdgeData.faultDetected))
+                    ? `<div class="text-danger font-bold text-center mb-2" style="font-size: 0.78rem;">⚠️</div>`
+                    : ``}
                 <div class="card-basic-stats" style="margin-bottom: 4px;">
-                    <div class="stat-block"><span class="stat-lbl tooltip-trigger" onclick="this.classList.toggle('active-tooltip')" data-tooltip="The speed of the mallet head at the bottom of the swing (kph).">Speed</span><span class="stat-val">${defaultVel}</span></div>
-                    <div class="stat-block"><span class="stat-lbl tooltip-trigger" onclick="this.classList.toggle('active-tooltip')" data-tooltip="The maximum backswing arc length and vertical lift above the lawn (arc length x height).">Backswing</span><span class="stat-val">${backHeightHtml}</span></div>
-                    <div class="stat-block"><span class="stat-lbl tooltip-trigger" onclick="this.classList.toggle('active-tooltip')" data-tooltip="Exactly where on the mallet face the ball was struck.">Impact</span><span class="adv-val text-warning">${impactLocationHtml}</span></div>
+                    <div class="stat-block"><span class="stat-lbl tooltip-trigger" onclick="this.classList.toggle('active-tooltip')" data-tooltip="Mallet head speed through the bottom of the swing (kph).">Speed</span><span class="stat-val">${defaultVel}</span></div>
+                    <div class="stat-block"><span class="stat-lbl tooltip-trigger" onclick="this.classList.toggle('active-tooltip')" data-tooltip="Projected lateral miss or hit at the target distance (cm Left/Right of target center).">${targetLabelHtml}</span><span class="stat-val">${hitMissHtml}</span></div>
+                    <div class="stat-block"><span class="stat-lbl tooltip-trigger" onclick="this.classList.toggle('active-tooltip')" data-tooltip="Strike location on the mallet face relative to center (mm Left/Right).">Impact</span><span class="adv-val text-warning">${impactLocationHtml}</span></div>
                 </div>
                 <details class="more-metrics">
                     <summary>More</summary>
                     <div class="card-basic-stats">
-                        <div class="stat-block"><span class="stat-lbl tooltip-trigger" onclick="this.classList.toggle('active-tooltip')" data-tooltip="The angle of the mallet face relative to the target line at impact.">Face Angle</span><span class="stat-val">${planeTwistHtml}</span></div>
-                        <div class="stat-block"><span class="stat-lbl tooltip-trigger" onclick="this.classList.toggle('active-tooltip')" data-tooltip="The vertical approach angle of the mallet head into the ball (+ Up / - Down).">Strike Angle</span><span class="stat-val text-accent">${aoaHtml}</span></div>
-                        <div class="stat-block"><span class="stat-lbl tooltip-trigger" onclick="this.classList.toggle('active-tooltip')" data-tooltip="The lateral tilt of the mallet shaft (Roll) at impact.">Lean Angle</span><span class="stat-val text-warning">${leanHtml}</span></div>
-                        <div class="stat-block"><span class="stat-lbl tooltip-trigger" onclick="this.classList.toggle('active-tooltip')" data-tooltip="The amount the mallet face physically twisted open or closed during the collision.">Deflection</span><span class="stat-val text-warning">${twistDeflection}</span></div>
-                        <div class="stat-block"><span class="stat-lbl tooltip-trigger" onclick="this.classList.toggle('active-tooltip')" data-tooltip="Compares your swing rhythm to a mathematically perfect, gravity-driven pendulum from the top of the handle.">Swing PΔ</span><span class="stat-val">${pDeltaHtml}</span></div>
-                        <div class="stat-block"><span class="stat-lbl tooltip-trigger" onclick="this.classList.toggle('active-tooltip')" data-tooltip="The overall rhythm and cadence of your full swing cycle (BPM).">Tempo</span><span class="stat-val">${tempoHtml}</span></div>
+                        <div class="stat-block"><span class="stat-lbl tooltip-trigger" onclick="this.classList.toggle('active-tooltip')" data-tooltip="Angle of the mallet face relative to the target line at impact (+ Left / - Right).">Face Angle</span><span class="stat-val">${planeTwistHtml}</span></div>
+                        <div class="stat-block"><span class="stat-lbl tooltip-trigger" onclick="this.classList.toggle('active-tooltip')" data-tooltip="Total horizontal ball launch angle (σ) off the target line, combining face angle, swing path, and collision deflection.">Deviation (σ)</span><span class="stat-val">${devSigmaHtml}</span></div>
+                        <div class="stat-block"><span class="stat-lbl tooltip-trigger" onclick="this.classList.toggle('active-tooltip')" data-tooltip="Angle of the mallet face relative to the swing path (+ Left / - Right).">Twist</span><span class="stat-val">${pathTwistHtml}</span></div><div class="stat-block"><span class="stat-lbl tooltip-trigger" onclick="this.classList.toggle('active-tooltip')" data-tooltip="Vertical angle of attack of the mallet head into the ball (+ Up / - Down).">Strike Angle</span><span class="stat-val text-accent">${aoaHtml}</span></div>
+                        <div class="stat-block"><span class="stat-lbl tooltip-trigger" onclick="this.classList.toggle('active-tooltip')" data-tooltip="Sideways tilt (roll) of the mallet head at impact (Left / Right).">Lean Angle</span><span class="stat-val text-warning">${leanHtml}</span></div>
+                        <div class="stat-block"><span class="stat-lbl tooltip-trigger" onclick="this.classList.toggle('active-tooltip')" data-tooltip="Degrees the mallet face twisted left (+) or right (-) during ball contact.">Deflection</span><span class="stat-val text-warning">${twistDeflection}</span></div>
+                        <div class="stat-block"><span class="stat-lbl tooltip-trigger" onclick="this.classList.toggle('active-tooltip')" data-tooltip="Average impact force transferred to the ball during collision (kilonewtons).">Strike Force</span><span class="stat-val">${forceHtml}</span></div>
+                        <div class="stat-block"><span class="stat-lbl tooltip-trigger" onclick="this.classList.toggle('active-tooltip')" data-tooltip="Change in mallet head speed entering impact (+ accelerating through the ball / - decelerating).">Accel</span><span class="stat-val">${accelHtml}</span></div>
+                        <div class="stat-block"><span class="stat-lbl tooltip-trigger" onclick="this.classList.toggle('active-tooltip')" data-tooltip="Overall cadence of the full swing cycle in beats per minute (BPM).">Tempo</span><span class="stat-val">${tempoHtml}</span></div>
+                        <div class="stat-block"><span class="stat-lbl tooltip-trigger" onclick="this.classList.toggle('active-tooltip')" data-tooltip="Distance the mallet travels along the swing arc during the backswing (cm).">Backswing Arc</span><span class="stat-val">${backArcMetricHtml}</span></div>
+                        <div class="stat-block"><span class="stat-lbl tooltip-trigger" onclick="this.classList.toggle('active-tooltip')" data-tooltip="Maximum vertical height the mallet face lifts above the lawn in the backswing (cm).">Backswing Lift</span><span class="stat-val">${backHeightMetricHtml}</span></div>
+                        <div class="stat-block"><span class="stat-lbl tooltip-trigger" onclick="this.classList.toggle('active-tooltip')" data-tooltip="Difference between your swing period and an ideal gravity pendulum of your handle length (cm).">Swing PΔ</span><span class="stat-val">${pDeltaHtml}</span></div>
                     </div>
                 </details>
             </div>
@@ -3281,7 +4479,10 @@ window.bleManager.onBatteryUpdate = (voltage_mV, isCharging, availStrikes) => {
 };
 
 window.bleManager.onFirmwareVersion = (ver) => {
-    let aboutFw = document.getElementById('about-fw-display'); if (aboutFw) aboutFw.innerText = ver;
+    let aboutFw = document.getElementById('about-fw-display');
+    if (aboutFw) aboutFw.innerText = ver;
+    let modalFw = document.getElementById('fwModalCurrent');
+    if (modalFw && ver) modalFw.innerText = ver;
 };
 
 window.bleManager.onTelemetryData = (t) => {
@@ -3290,35 +4491,16 @@ window.bleManager.onTelemetryData = (t) => {
     if (devHudEnabled) {
         let debugDiv = document.getElementById('lve-diagnostic-hud-content');
         if (debugDiv) {
-            let cleanNumber = (num) => {
-                if (num === undefined || num === null || isNaN(num)) return "+0.00";
-                let val = Number(num).toFixed(2);
-                if (val === "0.00" || val === "-0.00") return "+0.00";
+            let cleanNumber = (num, dec = 2) => {
+                if (num === undefined || num === null || isNaN(num)) return "+" + (0).toFixed(dec);
+                let val = Number(num).toFixed(dec);
+                if (Number(val) === 0) return "+" + (0).toFixed(dec);
                 return Number(val) > 0 ? "+" + val : val;
             };
 
             let mag = Math.sqrt(t.ax * t.ax + t.ay * t.ay + t.az * t.az);
 
-            if (Math.abs(mag - window.lveLastMag) > 0.05) {
-                window.lveLastActiveTime = Date.now();
-            }
-            window.lveLastMag = mag;
-
-            let timeoutMins = parseInt(document.getElementById('timeoutInput').value) || 5;
-            let secondsIdle = (Date.now() - window.lveLastActiveTime) / 1000;
-            let sleepRemaining = Math.max(0, (timeoutMins * 60) - secondsIdle);
-
-            if (sleepRemaining <= 0 && window.bleManager?.device?.gatt?.connected) {
-                sendBleCommand([88], true);
-                window.lveLastActiveTime = Date.now();
-            }
-
-            let sleepMin = Math.floor(sleepRemaining / 60);
-            let sleepSec = Math.floor(sleepRemaining % 60).toString().padStart(2, '0');
-            let sleepStr = `${sleepMin}m ${sleepSec}s`;
-
             let calMat = typeof hardwareMountOffset !== 'undefined' ? hardwareMountOffset : { w: 1, x: 0, y: 0, z: 0 };
-            let calQ = typeof lastRawQuat !== 'undefined' ? lastRawQuat : { w: 1, x: 0, y: 0, z: 0 };
 
             let taredQ = typeof targetQuaternion !== 'undefined' ? targetQuaternion : new THREE.Quaternion();
             let euler = new THREE.Euler().setFromQuaternion(taredQ, 'YXZ');
@@ -3327,32 +4509,25 @@ window.bleManager.onTelemetryData = (t) => {
             let rollDeg = THREE.MathUtils.radToDeg(euler.z);
 
             debugDiv.innerHTML = `
-                <strong style="color:#fff;">--- LVE DIAGNOSTICS ---</strong><br><br>
-                
                 <strong style="color:#ef4444;">POWER MANAGEMENT:</strong><br>
-                Voltage: ${window.lveBatteryVolts} (${window.lveBatteryPct}) | Charging: ${window.lveIsCharging}<br>
-                Time to Sleep: ${sleepStr}<br><br>
+                Voltage: ${window.lveBatteryVolts} (${window.lveBatteryPct}) | Charging: ${window.lveIsCharging}<br><br>
 
                 <strong style="color:#32cd32;">RAW ACCELEROMETER:</strong><br>
                 X: ${cleanNumber(t.ax)} | Y: ${cleanNumber(t.ay)} | Z: ${cleanNumber(t.az)}<br>
                 Mag: ${cleanNumber(mag)} G<br><br>
                 
-                <strong style="color:#32cd32;">RAW SILICON QUATERNION:</strong><br>
+                <strong style="color:#32cd32;">QUATERNION:</strong><br>
                 W: ${cleanNumber(t.q0)} | X: ${cleanNumber(t.q1)}<br>
                 Y: ${cleanNumber(t.q2)} | Z: ${cleanNumber(t.q3)}<br><br>
 
-                <strong style="color:#f59e0b;">HARDWARE MATRIX (BASE):</strong><br>
-                W: ${cleanNumber(calMat.w)} | X: ${cleanNumber(calMat.x)}<br>
-                Y: ${cleanNumber(calMat.y)} | Z: ${cleanNumber(calMat.z)}<br><br>
+                <strong style="color:#f59e0b;">CALIBRATION MATRIX:</strong><br>
+                W: ${cleanNumber(calMat.w, 4)} | X: ${cleanNumber(calMat.x, 4)}<br>
+                Y: ${cleanNumber(calMat.y, 4)} | Z: ${cleanNumber(calMat.z, 4)}<br><br>
                 
                 <strong style="color:#a855f7;">TARED ORIENTATION (DEG):</strong><br>
                 Pitch (X): ${cleanNumber(pitchDeg)}°<br>
                 Yaw (Y): ${cleanNumber(yawDeg)}°<br>
-                Roll (Z): ${cleanNumber(rollDeg)}°<br><br>
-
-                <strong style="color:#38bdf8;">FINAL UI QUATERNION:</strong><br>
-                W: ${cleanNumber(calQ.w)} | X: ${cleanNumber(calQ.x)}<br>
-                Y: ${cleanNumber(calQ.y)} | Z: ${cleanNumber(calQ.z)}
+                Roll (Z): ${cleanNumber(rollDeg)}°
             `;
         }
     }
@@ -3462,164 +4637,6 @@ function toggleDeveloperHUD(forceState) {
         if(typeof showToast === "function") showToast("DIAGNOSTIC HUD DISABLED");
     }
 }
-
-window.bleManager.onTraceData = (traceArray) => {
-    console.log("Received pristine 160ms pre-impact hardware trace!");
-
-    let impactTime = window.impactHwTime || (rawTracePoints.length > 0 ? rawTracePoints[rawTracePoints.length - 1].time : globalHwTime);
-
-    // Separate pre-impact points from any post-impact follow-through points that arrived early
-    // Drop the last 2 samples (0-4ms before trigger) which already contain initial collision impulse
-    let cleanTrace = traceArray.slice(0, Math.max(1, traceArray.length - 2));
-    let burstPoints = [];
-    let burstFrames = [];
-    let ghostInvQuat = ghostPivot.quaternion.clone().invert();
-    let minBurstAngle = Infinity;
-    let apexBurstIdx = 0;
-
-    cleanTrace.forEach((q, idx) => {
-        if (!q) return;
-
-        let pureQ = new THREE.Quaternion(q.q1, q.q2, q.q3, q.q0);
-        let orientedQ = new THREE.Quaternion(pureQ.y, -pureQ.z, -pureQ.x, pureQ.w).normalize();
-        orientedQ.multiply(new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(1, 0, 0), Math.PI));
-
-        let euler = new THREE.Euler().setFromQuaternion(orientedQ, 'YZX');
-        euler.y = -euler.y;
-        orientedQ.setFromEuler(euler, 'YZX');
-
-        let finalQuat = baseQuatInverse.clone().multiply(orientedQ);
-
-        // Track the center of the physical mallet mesh around the shoulder pivot
-        let meshShiftZ = AppConfig.offsetZCm - (AppConfig.malletLengthCm / 2.0);
-        let headOffset = new THREE.Vector3(0, -loadedRadius, meshShiftZ).applyQuaternion(finalQuat);
-        let trueHeadPos = new THREE.Vector3(0, pivotBaseY, 0).add(headOffset);
-        let ptTime = impactTime - ((cleanTrace.length - 1 - idx) * 4);
-
-        let localShaft = new THREE.Vector3(0, -1, 0).applyQuaternion(finalQuat).applyQuaternion(ghostInvQuat);
-        let swingAngle = Math.atan2(localShaft.z, -localShaft.y);
-        if (swingAngle < minBurstAngle) {
-            minBurstAngle = swingAngle;
-            apexBurstIdx = burstPoints.length;
-        }
-
-        burstPoints.push({
-            pos: trueHeadPos,
-            rot: finalQuat,
-            color: { r: 0.0, g: 1.0, b: 0.8 },
-            isForward: true,
-            time: ptTime
-        });
-
-        burstFrames.push({
-            rotation: finalQuat,
-            forceMag: currentSwingMaxG,
-            rawPtIndex: burstPoints.length,
-            pivotPos: new THREE.Vector3(0, pivotBaseY, 0),
-            extension: 0,
-            rawBLE: pureQ,
-            time: ptTime
-        });
-    });
-
-    // Any burst samples before the backswing turnaround apex are still moving backward
-    for (let i = 0; i < apexBurstIdx; i++) {
-        burstPoints[i].isForward = false;
-        burstPoints[i].color = { r: 1.0, g: 1.0, b: 0.0 };
-    }
-
-    let firstBurstTime = burstPoints.length > 0 ? burstPoints[0].time : (impactTime - 160);
-
-    // Separate pre-impact points from genuine post-impact follow-through points without overlapping burstPoints
-    let prePoints = [];
-    let preFrames = [];
-    let postPoints = [];
-    let postFrames = [];
-
-    for (let i = 0; i < rawTracePoints.length; i++) {
-        let pt = rawTracePoints[i];
-        let fr = recordedFrames[i];
-        if (pt.time !== undefined && pt.time > impactTime + 80) {
-            postPoints.push(pt);
-            if (fr) postFrames.push(fr);
-        } else if (pt.time === undefined || pt.time < firstBurstTime - 2) {
-            prePoints.push(pt);
-            if (fr) preFrames.push(fr);
-        }
-    }
-
-    // Rebuild trace chronologically: pre-impact -> 4ms burst -> post-impact follow-through
-    rawTracePoints.length = 0;
-    recordedFrames.length = 0;
-
-    rawTracePoints.push(...prePoints, ...burstPoints, ...postPoints);
-    recordedFrames.push(...preFrames, ...burstFrames, ...postFrames);
-    for (let i = 0; i < recordedFrames.length; i++) {
-        recordedFrames[i].rawPtIndex = i + 1;
-    }
-
-    // --- 1. SHOCKWAVE-PROOF APPROACH & STRIKE ANGLE (UP / DOWN) AT T=0 IMPACT ---
-    let bLen = burstPoints.length;
-    if (bLen >= 5) {
-        let qEarly = burstPoints[bLen - 4].rot;
-        let qLate = burstPoints[bLen - 1].rot;
-        let step12ms = qEarly.clone().invert().multiply(qLate);
-        window.pristineStep8ms = new THREE.Quaternion().slerp(step12ms, 2.0 / 3.0);
-        if (window.pristineImpactQuat) {
-            window.pristineImpactQuat = window.pristineImpactQuat.clone().multiply(window.pristineStep8ms).normalize();
-        }
-
-        // Advance the final pre-trigger chord tangent (midpoint at -12ms) forward by 12ms to t=0 impact
-        let velVec = new THREE.Vector3().subVectors(burstPoints[bLen - 1].pos, burstPoints[bLen - 3].pos);
-        let worldStep12ms = qLate.clone().multiply(qEarly.clone().invert());
-        velVec.applyQuaternion(worldStep12ms);
-
-        // Express velocity in the gravity-plumb target frame (yaw-tared only, pitch untared)
-        let localVel = velVec.applyQuaternion(ghostPivot.quaternion.clone().invert());
-
-        if (Math.abs(localVel.z) > 0.01) {
-            window.pristinePathAngleRads = Math.atan2(localVel.x, Math.abs(localVel.z));
-            window.pristineAoARads = Math.atan2(localVel.y, Math.abs(localVel.z));
-            currentSwingAoA = THREE.MathUtils.radToDeg(window.pristineAoARads);
-        }
-    }
-
-    // --- 2. SYNC STRIKE CAST TO PRISTINE ROTATION WITHOUT OVERWRITING BALL-PLANE PIVOT ---
-    let impactBurstIdx = prePoints.length + burstPoints.length - 1;
-    let finalRecord = burstFrames[burstFrames.length - 1];
-    window.lastBurstFinalRecord = finalRecord;
-
-    if (castData.length > 0 && finalRecord) {
-        let strikeCast = castData.find(c => c.isStrike);
-        if (strikeCast) {
-            strikeCast.trailIndex = impactBurstIdx;
-            strikeCast.pivotQuat.copy(finalRecord.rotation);
-            if (window.pristineAoARads !== undefined && window.pristineAoARads !== null) {
-                strikeCast.aoaDeg = THREE.MathUtils.radToDeg(window.pristineAoARads);
-            }
-
-            let localFaceOffset = new THREE.Vector3(0, -loadedRadius - strikeCast.extension, getDynamicFaceZ());
-            let anchoredFacePos = strikeCast.pivotPos.clone().add(localFaceOffset.clone().applyQuaternion(strikeCast.pivotQuat));
-
-            if (strikeCast.aoaDeg !== undefined && strikeCast.aoaDeg !== null && !isNaN(strikeCast.aoaDeg)) {
-                let strikeEuler = new THREE.Euler().setFromQuaternion(strikeCast.pivotQuat, 'YXZ');
-                strikeEuler.x = -THREE.MathUtils.degToRad(strikeCast.aoaDeg);
-                strikeCast.pivotQuat.setFromEuler(strikeEuler, 'YXZ');
-            }
-
-            let faceOffset = localFaceOffset.clone().applyQuaternion(strikeCast.pivotQuat);
-            strikeCast.pivotPos.copy(anchoredFacePos).sub(faceOffset);
-            strikeCast.pos.copy(anchoredFacePos);
-
-            if (appState === 4.5 || appState === 5) {
-                finalReviewPivotQuat.copy(strikeCast.pivotQuat);
-                finalReviewPivotPos.copy(strikeCast.pivotPos);
-            }
-        }
-    }
-
-    updateSmoothTrail();
-};
 
 window.fetchCloudMatches = fetchCloudMatches;
 window.fetchCloudStrikes = fetchCloudStrikes;
