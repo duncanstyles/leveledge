@@ -2619,6 +2619,7 @@ function highlightPass(swingIdx, castIdx) {
             let faceDeg = cast.planeTwist !== undefined ? cast.planeTwist : cast.faceAngle;
             let faceAngleStr = fmtSignedDeg(faceDeg);
             let pathDeg = (cast.pathAngleRads || 0) * (180.0 / Math.PI);
+            let swingPathStr = (cast.pathAngleRads !== undefined && cast.pathAngleRads !== null) ? fmtSignedDeg(pathDeg) : `N/A`;
             let hitMissStr = formatTargetHitMissHTML(cast);
             let pathTwistStr = faceDeg !== undefined && faceDeg !== null ? fmtSignedDeg(faceDeg - pathDeg) : `N/A`;
             let devSigmaStr = (!cast.isWhiff && cast.trueLaunchDeg !== undefined && cast.trueLaunchDeg !== null)
@@ -2637,7 +2638,9 @@ function highlightPass(swingIdx, castIdx) {
                     : computeFallbackPreImpactAccelPct(cast.trailIndex, swing.rawTracePoints));
             let accelStr = fmtSignedPct(accelVal);
             
-            let pDeltaStr = cast.pDelta !== null && cast.pDelta !== undefined ? formatOffset(cast.pDelta) : `N/A`;
+            let swingRadStr = (cast.dynRadius !== null && cast.dynRadius !== undefined && cast.dynRadius > 0.1)
+                ? `${Math.round(cast.dynRadius * 100)} cm`
+                : `--`;
             let tempoStr = cast.tempo > 0 ? `${Math.round(cast.tempo)} BPM` : `--`;
             let deflStr = (!cast.isWhiff && cast.deflectionDeg !== undefined && cast.deflectionDeg !== null)
                 ? `${cast.isStrike ? '' : '~'}${fmtSignedDeg(cast.deflectionDeg)}`
@@ -2653,13 +2656,14 @@ function highlightPass(swingIdx, castIdx) {
             let targetLabelStr = getTargetDistanceLabel(cast);
             let proBadge = `<span class="text-accent">PRO</span>`;
             let dispFace     = AppConfig.isSubscribed ? faceAngleStr  : proBadge;
+            let dispPath     = AppConfig.isSubscribed ? swingPathStr  : proBadge;
             let dispDevSigma = AppConfig.isSubscribed ? devSigmaStr   : proBadge;
             let dispTwist    = AppConfig.isSubscribed ? pathTwistStr  : proBadge;
             let dispAoa      = AppConfig.isSubscribed ? aoaStr        : proBadge;
             let dispLean     = AppConfig.isSubscribed ? leanStr       : proBadge;
             let dispDefl     = AppConfig.isSubscribed ? deflStr       : proBadge;
             let dispAccel    = AppConfig.isSubscribed ? accelStr      : proBadge;
-            let dispPDel     = AppConfig.isSubscribed ? pDeltaStr     : proBadge;
+            let dispSwingRad = AppConfig.isSubscribed ? swingRadStr   : proBadge;
             let dispTempo    = AppConfig.isSubscribed ? tempoStr      : proBadge;
 
             let wasOpen = headerDiv.querySelector('details.more-metrics')?.open ? 'open' : '';
@@ -2678,16 +2682,17 @@ function highlightPass(swingIdx, castIdx) {
                     <summary>More</summary>
                     <div class="card-basic-stats">
                         <div class="stat-block"><span class="stat-lbl tooltip-trigger" onclick="this.classList.toggle('active-tooltip')" data-tooltip="Angle of the mallet face relative to the target line at impact (+ Left / - Right).">Face Angle</span><span class="stat-val">${dispFace}</span></div>
-                        <div class="stat-block"><span class="stat-lbl tooltip-trigger" onclick="this.classList.toggle('active-tooltip')" data-tooltip="Total horizontal ball launch angle (σ) off the target line, combining face angle, swing path, and collision deflection.">Deviation (σ)</span><span class="stat-val">${dispDevSigma}</span></div>
-                        <div class="stat-block"><span class="stat-lbl tooltip-trigger" onclick="this.classList.toggle('active-tooltip')" data-tooltip="Angle of the mallet face relative to the swing path (+ Left / - Right).">Twist</span><span class="stat-val">${dispTwist}</span></div><div class="stat-block"><span class="stat-lbl tooltip-trigger" onclick="this.classList.toggle('active-tooltip')" data-tooltip="Vertical angle of attack of the mallet head into the ball (+ Up / - Down).">Strike Angle</span><span class="stat-val text-accent">${dispAoa}</span></div>
+                        <div class="stat-block"><span class="stat-lbl tooltip-trigger" onclick="this.classList.toggle('active-tooltip')" data-tooltip="Horizontal travel direction of the mallet head into impact relative to the target line (+ Left / - Right).">Swing Path</span><span class="stat-val">${dispPath}</span></div>
+                        <div class="stat-block"><span class="stat-lbl tooltip-trigger" onclick="this.classList.toggle('active-tooltip')" data-tooltip="Angle of the mallet face relative to the swing path (+ Left / - Right).">Twist</span><span class="stat-val">${dispTwist}</span></div>
+                        <div class="stat-block"><span class="stat-lbl tooltip-trigger" onclick="this.classList.toggle('active-tooltip')" data-tooltip="Vertical angle of attack of the mallet head into the ball (+ Up / - Down).">Strike Angle</span><span class="stat-val text-accent">${dispAoa}</span></div>
                         <div class="stat-block"><span class="stat-lbl tooltip-trigger" onclick="this.classList.toggle('active-tooltip')" data-tooltip="Sideways tilt (roll) of the mallet head at impact (Left / Right).">Lean Angle</span><span class="stat-val text-warning">${dispLean}</span></div>
                         <div class="stat-block"><span class="stat-lbl tooltip-trigger" onclick="this.classList.toggle('active-tooltip')" data-tooltip="Degrees the mallet face twisted left (+) or right (-) during ball contact.">Deflection</span><span class="stat-val text-warning">${dispDefl}</span></div>
-                        <div class="stat-block"><span class="stat-lbl tooltip-trigger" onclick="this.classList.toggle('active-tooltip')" data-tooltip="Average impact force transferred to the ball during collision (kilonewtons).">Strike Force</span><span class="stat-val">${strikeForceStr}</span></div>
+                        <div class="stat-block"><span class="stat-lbl tooltip-trigger" onclick="this.classList.toggle('active-tooltip')" data-tooltip="Total horizontal ball launch angle (σ) off the target line, combining face angle, swing path, and collision deflection.">Deviation (σ)</span><span class="stat-val">${dispDevSigma}</span></div>
                         <div class="stat-block"><span class="stat-lbl tooltip-trigger" onclick="this.classList.toggle('active-tooltip')" data-tooltip="Change in mallet head speed entering impact (+ accelerating through the ball / - decelerating).">Accel</span><span class="stat-val">${dispAccel}</span></div>
                         <div class="stat-block"><span class="stat-lbl tooltip-trigger" onclick="this.classList.toggle('active-tooltip')" data-tooltip="Overall cadence of the full swing cycle in beats per minute (BPM).">Tempo</span><span class="stat-val">${dispTempo}</span></div>
                         <div class="stat-block"><span class="stat-lbl tooltip-trigger" onclick="this.classList.toggle('active-tooltip')" data-tooltip="Distance the mallet travels along the swing arc during the backswing (cm).">Backswing Arc</span><span class="stat-val">${backArcStr}</span></div>
                         <div class="stat-block"><span class="stat-lbl tooltip-trigger" onclick="this.classList.toggle('active-tooltip')" data-tooltip="Maximum vertical height the mallet face lifts above the lawn in the backswing (cm).">Backswing Lift</span><span class="stat-val">${backLiftStr}</span></div>
-                        <div class="stat-block"><span class="stat-lbl tooltip-trigger" onclick="this.classList.toggle('active-tooltip')" data-tooltip="Difference between your swing period and an ideal gravity pendulum of your handle length (cm).">Swing PΔ</span><span class="stat-val">${dispPDel}</span></div>
+                        <div class="stat-block"><span class="stat-lbl tooltip-trigger" onclick="this.classList.toggle('active-tooltip')" data-tooltip="Effective pivot radius of your downswing arc (cm). Shorter = wristy/choked-up; longer = flat/sweeping delivery.">Swing Radius</span><span class="stat-val">${dispSwingRad}</span></div>
                     </div>
                 </details>
             `;
@@ -4158,6 +4163,7 @@ async function finalizeSwingData(nowTime) {
     let planeTwistHtml = (displayPass && displayPass.planeTwist !== undefined) ? fmtSignedDeg(displayPass.planeTwist) : `N/A`;
     // Twist = Face-to-Path (Face Angle relative to Swing Path)
     let approachDeg = displayPass ? ((displayPass.pathAngleRads || 0) * (180.0 / Math.PI)) : 0;
+    let swingPathHtml = (displayPass && displayPass.pathAngleRads !== undefined && displayPass.pathAngleRads !== null) ? fmtSignedDeg(approachDeg) : `N/A`;
     let hitMissHtml = displayPass ? formatTargetHitMissHTML(displayPass) : `N/A`;
     let pathTwistHtml = (displayPass && displayPass.planeTwist !== undefined) ? fmtSignedDeg(displayPass.planeTwist - approachDeg) : `N/A`;
     let devSigmaHtml = (displayPass && !displayPass.isWhiff && displayPass.trueLaunchDeg !== undefined && displayPass.trueLaunchDeg !== null)
@@ -4174,7 +4180,10 @@ async function finalizeSwingData(nowTime) {
     let estAccHtml = displayPass ? (displayPass.isWhiff ? `-` : `${(displayPass.estAccRange >= 35 ? 'Max' : displayPass.estAccRange.toFixed(0) + 'm')}`) : `N/A`;
     let trueAccHtml = (impactDetected && displayPass) ? (displayPass.isWhiff ? `-` : `${(displayPass.trueAccRange >= 35 ? 'Max' : displayPass.trueAccRange.toFixed(0) + 'm ' + trueDir)}`) : `<span class="text-muted">-</span>`;
     
-    let pDeltaHtml = displayPass ? `${formatOffset(displayPass.pDelta)}` : `N/A`;
+    let radM = (displayPass && displayPass.dynRadius > 0.1)
+        ? displayPass.dynRadius
+        : (impactDetected && window.lastEdgeData.dynRadius > 0.1 ? window.lastEdgeData.dynRadius : null);
+    let swingRadiusHtml = radM ? `${Math.round(radM * 100)} cm` : `--`;
 
     let downTime = window.lastEdgeData.downwardSwingTime || 0;
     let rawDecel = impactDetected
@@ -4206,14 +4215,15 @@ async function finalizeSwingData(nowTime) {
     if (!AppConfig.isSubscribed) {
         let proBadge = `<span class="text-accent">PRO</span>`;
         planeTwistHtml = proBadge;
+        swingPathHtml = proBadge;
         devSigmaHtml = proBadge;
         pathTwistHtml = proBadge;
         aoaHtml = proBadge;
         leanHtml = proBadge;
         twistDeflection = proBadge;
         accelHtml = proBadge;
-        pDeltaHtml = proBadge;
-        tempoHtml = proBadge; 
+        swingRadiusHtml = proBadge;
+        tempoHtml = proBadge;
         advMsgHtml = `<div class="mt-3 text-center" style="color: var(--danger); font-size: 0.85rem; font-weight: bold;">Please subscribe to see Advanced Metrics</div>`;
     }
 
@@ -4344,16 +4354,17 @@ async function finalizeSwingData(nowTime) {
                     <summary>More</summary>
                     <div class="card-basic-stats">
                         <div class="stat-block"><span class="stat-lbl tooltip-trigger" onclick="this.classList.toggle('active-tooltip')" data-tooltip="Angle of the mallet face relative to the target line at impact (+ Left / - Right).">Face Angle</span><span class="stat-val">${planeTwistHtml}</span></div>
-                        <div class="stat-block"><span class="stat-lbl tooltip-trigger" onclick="this.classList.toggle('active-tooltip')" data-tooltip="Total horizontal ball launch angle (σ) off the target line, combining face angle, swing path, and collision deflection.">Deviation (σ)</span><span class="stat-val">${devSigmaHtml}</span></div>
-                        <div class="stat-block"><span class="stat-lbl tooltip-trigger" onclick="this.classList.toggle('active-tooltip')" data-tooltip="Angle of the mallet face relative to the swing path (+ Left / - Right).">Twist</span><span class="stat-val">${pathTwistHtml}</span></div><div class="stat-block"><span class="stat-lbl tooltip-trigger" onclick="this.classList.toggle('active-tooltip')" data-tooltip="Vertical angle of attack of the mallet head into the ball (+ Up / - Down).">Strike Angle</span><span class="stat-val text-accent">${aoaHtml}</span></div>
+                        <div class="stat-block"><span class="stat-lbl tooltip-trigger" onclick="this.classList.toggle('active-tooltip')" data-tooltip="Horizontal travel direction of the mallet head into impact relative to the target line (+ Left / - Right).">Swing Path</span><span class="stat-val">${swingPathHtml}</span></div>
+                        <div class="stat-block"><span class="stat-lbl tooltip-trigger" onclick="this.classList.toggle('active-tooltip')" data-tooltip="Angle of the mallet face relative to the swing path (+ Left / - Right).">Twist</span><span class="stat-val">${pathTwistHtml}</span></div>
+                        <div class="stat-block"><span class="stat-lbl tooltip-trigger" onclick="this.classList.toggle('active-tooltip')" data-tooltip="Vertical angle of attack of the mallet head into the ball (+ Up / - Down).">Strike Angle</span><span class="stat-val text-accent">${aoaHtml}</span></div>
                         <div class="stat-block"><span class="stat-lbl tooltip-trigger" onclick="this.classList.toggle('active-tooltip')" data-tooltip="Sideways tilt (roll) of the mallet head at impact (Left / Right).">Lean Angle</span><span class="stat-val text-warning">${leanHtml}</span></div>
                         <div class="stat-block"><span class="stat-lbl tooltip-trigger" onclick="this.classList.toggle('active-tooltip')" data-tooltip="Degrees the mallet face twisted left (+) or right (-) during ball contact.">Deflection</span><span class="stat-val text-warning">${twistDeflection}</span></div>
-                        <div class="stat-block"><span class="stat-lbl tooltip-trigger" onclick="this.classList.toggle('active-tooltip')" data-tooltip="Average impact force transferred to the ball during collision (kilonewtons).">Strike Force</span><span class="stat-val">${forceHtml}</span></div>
+                        <div class="stat-block"><span class="stat-lbl tooltip-trigger" onclick="this.classList.toggle('active-tooltip')" data-tooltip="Total horizontal ball launch angle (σ) off the target line, combining face angle, swing path, and collision deflection.">Deviation (σ)</span><span class="stat-val">${devSigmaHtml}</span></div>
                         <div class="stat-block"><span class="stat-lbl tooltip-trigger" onclick="this.classList.toggle('active-tooltip')" data-tooltip="Change in mallet head speed entering impact (+ accelerating through the ball / - decelerating).">Accel</span><span class="stat-val">${accelHtml}</span></div>
                         <div class="stat-block"><span class="stat-lbl tooltip-trigger" onclick="this.classList.toggle('active-tooltip')" data-tooltip="Overall cadence of the full swing cycle in beats per minute (BPM).">Tempo</span><span class="stat-val">${tempoHtml}</span></div>
                         <div class="stat-block"><span class="stat-lbl tooltip-trigger" onclick="this.classList.toggle('active-tooltip')" data-tooltip="Distance the mallet travels along the swing arc during the backswing (cm).">Backswing Arc</span><span class="stat-val">${backArcMetricHtml}</span></div>
                         <div class="stat-block"><span class="stat-lbl tooltip-trigger" onclick="this.classList.toggle('active-tooltip')" data-tooltip="Maximum vertical height the mallet face lifts above the lawn in the backswing (cm).">Backswing Lift</span><span class="stat-val">${backHeightMetricHtml}</span></div>
-                        <div class="stat-block"><span class="stat-lbl tooltip-trigger" onclick="this.classList.toggle('active-tooltip')" data-tooltip="Difference between your swing period and an ideal gravity pendulum of your handle length (cm).">Swing PΔ</span><span class="stat-val">${pDeltaHtml}</span></div>
+                        <div class="stat-block"><span class="stat-lbl tooltip-trigger" onclick="this.classList.toggle('active-tooltip')" data-tooltip="Effective pivot radius of your downswing arc (cm). Shorter = wristy/choked-up; longer = flat/sweeping delivery.">Swing Radius</span><span class="stat-val">${swingRadiusHtml}</span></div>
                     </div>
                 </details>
             </div>

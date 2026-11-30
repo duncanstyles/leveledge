@@ -907,6 +907,7 @@ function buildCloudCastPayload(c, index, swingId, isoTimestamp, currentTempo, ct
             ? Math.round(c.decelFactor)
             : null,
         p_delta: c.pDelta !== undefined && c.pDelta !== null ? parseFloat(c.pDelta.toFixed(2)) : null,
+        swing_radius_cm: (c.dynRadius !== undefined && c.dynRadius !== null && c.dynRadius > 0.1) ? parseFloat((c.dynRadius * 100.0).toFixed(1)) : null,
         backswing_arc_cm: backArcCm !== null && backArcCm !== undefined ? parseFloat(backArcCm.toFixed(1)) : null,
         backswing_lift_cm: c.backHeight !== undefined && c.backHeight !== null ? parseFloat(c.backHeight.toFixed(1)) : null,
         backswing_time_ms: backTimeMs ? Math.round(backTimeMs) : null,
@@ -1060,6 +1061,7 @@ export async function fetchCloudTraining() {
             let faceDeg = cast.planeTwist !== undefined ? cast.planeTwist : cast.faceAngle;
             let faceAngleStr = fmtSignedDeg(faceDeg);
             let pathDeg = (cast.pathAngleRads || 0) * (180.0 / Math.PI);
+            let swingPathStr = (cast.pathAngleRads !== undefined && cast.pathAngleRads !== null) ? fmtSignedDeg(pathDeg) : `N/A`;
             let pathTwistStr = (cast.faceToPathDeg !== undefined && cast.faceToPathDeg !== null)
                 ? fmtSignedDeg(cast.faceToPathDeg)
                 : (faceDeg !== undefined && faceDeg !== null ? fmtSignedDeg(faceDeg - pathDeg) : `N/A`);
@@ -1089,12 +1091,13 @@ export async function fetchCloudTraining() {
             let backLiftStr = (cast.backHeight !== undefined && cast.backHeight !== null)
                 ? `${Math.round(cast.backHeight)} cm`
                 : `--`;
-            let pDeltaStr = (cast.pDelta !== null && cast.pDelta !== undefined)
-                ? formatOffset(cast.pDelta)
-                : `N/A`;
+            let swingRadStr = (cast.swingRadiusCm !== null && cast.swingRadiusCm !== undefined)
+                ? `${Math.round(cast.swingRadiusCm)} cm`
+                : `--`;
 
             let proBadge = `<span class="text-accent">PRO</span>`;
             let dispFace     = isSubscribed ? faceAngleStr : proBadge;
+            let dispPath     = isSubscribed ? swingPathStr : proBadge;
             let dispDevSigma = isSubscribed ? devSigmaStr  : proBadge;
             let dispTwist    = isSubscribed ? pathTwistStr : proBadge;
             let dispAoa      = isSubscribed ? aoaStr       : proBadge;
@@ -1102,7 +1105,7 @@ export async function fetchCloudTraining() {
             let dispDefl     = isSubscribed ? deflStr      : proBadge;
             let dispAccel    = isSubscribed ? accelStr     : proBadge;
             let dispTempo    = isSubscribed ? tempoStr     : proBadge;
-            let dispPDel     = isSubscribed ? pDeltaStr    : proBadge;
+            let dispSwingRad = isSubscribed ? swingRadStr  : proBadge;
 
             return `
                 <div class="card-basic-stats" style="margin-bottom: 4px;">
@@ -1114,17 +1117,17 @@ export async function fetchCloudTraining() {
                     <summary>More</summary>
                     <div class="card-basic-stats">
                         <div class="stat-block"><span class="stat-lbl tooltip-trigger" onclick="this.classList.toggle('active-tooltip')" data-tooltip="Angle of the mallet face relative to the target line at impact (+ Left / - Right).">Face Angle</span><span class="stat-val">${dispFace}</span></div>
-                        <div class="stat-block"><span class="stat-lbl tooltip-trigger" onclick="this.classList.toggle('active-tooltip')" data-tooltip="Total horizontal ball launch angle (σ) off the target line, combining face angle, swing path, and collision deflection.">Deviation (σ)</span><span class="stat-val">${dispDevSigma}</span></div>
+                        <div class="stat-block"><span class="stat-lbl tooltip-trigger" onclick="this.classList.toggle('active-tooltip')" data-tooltip="Horizontal travel direction of the mallet head into impact relative to the target line (+ Left / - Right).">Swing Path</span><span class="stat-val">${dispPath}</span></div>
                         <div class="stat-block"><span class="stat-lbl tooltip-trigger" onclick="this.classList.toggle('active-tooltip')" data-tooltip="Angle of the mallet face relative to the swing path (+ Left / - Right).">Twist</span><span class="stat-val">${dispTwist}</span></div>
                         <div class="stat-block"><span class="stat-lbl tooltip-trigger" onclick="this.classList.toggle('active-tooltip')" data-tooltip="Vertical angle of attack of the mallet head into the ball (+ Up / - Down).">Strike Angle</span><span class="stat-val text-accent">${dispAoa}</span></div>
                         <div class="stat-block"><span class="stat-lbl tooltip-trigger" onclick="this.classList.toggle('active-tooltip')" data-tooltip="Sideways tilt (roll) of the mallet head at impact (Left / Right).">Lean Angle</span><span class="stat-val text-warning">${dispLean}</span></div>
                         <div class="stat-block"><span class="stat-lbl tooltip-trigger" onclick="this.classList.toggle('active-tooltip')" data-tooltip="Degrees the mallet face twisted left (+) or right (-) during ball contact.">Deflection</span><span class="stat-val text-warning">${dispDefl}</span></div>
-                        <div class="stat-block"><span class="stat-lbl tooltip-trigger" onclick="this.classList.toggle('active-tooltip')" data-tooltip="Average impact force transferred to the ball during collision (kilonewtons).">Strike Force</span><span class="stat-val">${strikeForceStr}</span></div>
+                        <div class="stat-block"><span class="stat-lbl tooltip-trigger" onclick="this.classList.toggle('active-tooltip')" data-tooltip="Total horizontal ball launch angle (σ) off the target line, combining face angle, swing path, and collision deflection.">Deviation (σ)</span><span class="stat-val">${dispDevSigma}</span></div>
                         <div class="stat-block"><span class="stat-lbl tooltip-trigger" onclick="this.classList.toggle('active-tooltip')" data-tooltip="Change in mallet head speed entering impact (+ accelerating through the ball / - decelerating).">Accel</span><span class="stat-val">${dispAccel}</span></div>
                         <div class="stat-block"><span class="stat-lbl tooltip-trigger" onclick="this.classList.toggle('active-tooltip')" data-tooltip="Overall cadence of the full swing cycle in beats per minute (BPM).">Tempo</span><span class="stat-val">${dispTempo}</span></div>
                         <div class="stat-block"><span class="stat-lbl tooltip-trigger" onclick="this.classList.toggle('active-tooltip')" data-tooltip="Distance the mallet travels along the swing arc during the backswing (cm).">Backswing Arc</span><span class="stat-val">${backArcStr}</span></div>
                         <div class="stat-block"><span class="stat-lbl tooltip-trigger" onclick="this.classList.toggle('active-tooltip')" data-tooltip="Maximum vertical height the mallet face lifts above the lawn in the backswing (cm).">Backswing Lift</span><span class="stat-val">${backLiftStr}</span></div>
-                        <div class="stat-block"><span class="stat-lbl tooltip-trigger" onclick="this.classList.toggle('active-tooltip')" data-tooltip="Difference between your swing period and an ideal gravity pendulum of your handle length (cm).">Swing PΔ</span><span class="stat-val">${dispPDel}</span></div>
+                        <div class="stat-block"><span class="stat-lbl tooltip-trigger" onclick="this.classList.toggle('active-tooltip')" data-tooltip="Effective pivot radius of your downswing arc (cm). Shorter = wristy/choked-up; longer = flat/sweeping delivery.">Swing Radius</span><span class="stat-val">${dispSwingRad}</span></div>
                     </div>
                 </details>
             `;
@@ -1176,6 +1179,7 @@ export async function fetchCloudTraining() {
                     leanDir: c.lean_dir,
                     estDist: c.est_dist_m,
                     pDelta: c.p_delta,
+                    swingRadiusCm: c.swing_radius_cm,
                     estAccRange: c.est_acc_range,
                     trueAccRange: c.true_acc_range,
                     backArcLength: c.backswing_arc_cm,
@@ -1313,6 +1317,7 @@ export async function getAiCoachFeedback(recentCasts, targetDist, context = {}) 
             preImpactAccelPct: (c.decelFactor !== undefined && c.decelFactor !== null && !isNaN(c.decelFactor)) ? Math.round(c.decelFactor) : null,
             tempoBpm: c.tempo > 0 ? Math.round(c.tempo) : null,
             pendulumDeltaCm: (c.pDelta !== undefined && c.pDelta !== null && !isNaN(c.pDelta)) ? Math.round(c.pDelta) : null,
+            swingRadiusCm: (c.dynRadius !== undefined && c.dynRadius !== null && c.dynRadius > 0.1) ? Math.round(c.dynRadius * 100) : null,
             backswingArcCm: (c.backArcLength ?? c.backArc) ? Math.round(c.backArcLength ?? c.backArc) : null,
             backswingLiftCm: (c.backHeight !== undefined && c.backHeight !== null) ? Math.round(c.backHeight) : null,
             faultDetected: !!c.faultDetected
