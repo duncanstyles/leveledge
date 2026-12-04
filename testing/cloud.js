@@ -126,13 +126,18 @@ export async function loadPlayerProfile() {
         document.getElementById('radiusInput').value = data.swing_radius_cm ?? 127;
         document.getElementById('difficultySelect').value = data.skill_tier || 'intermediate';
         document.getElementById('subscribedCheck').checked = data.is_subscribed ?? true;
+        const expEl = document.getElementById('experimentalCheck');
+        if (expEl) expEl.checked = Boolean(data.experimental_features);
 
         applyPreferencesToDOM(data.preferences);
         if (window.onPlayerPreferencesApplied) window.onPlayerPreferencesApplied();
     } else {
         document.getElementById('playerNameInput').value = authMeta.display_name || '';
         document.getElementById('playerCountryInput').value = authMeta.country || '';
+        const expEl = document.getElementById('experimentalCheck');
+        if (expEl) expEl.checked = false;
         await savePlayerProfile();
+        if (window.onPlayerPreferencesApplied) window.onPlayerPreferencesApplied();
     }
 
     await fetchPlayerMallets();

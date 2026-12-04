@@ -190,8 +190,8 @@ document.getElementById('openMatchModalBtn').onclick = () => {
 document.getElementById('closeTrainerSetupBtn').onclick = () => document.getElementById('trainer-setup-modal').close();
 document.getElementById('closeMatchSetupBtn').onclick = () => document.getElementById('match-setup-modal').close();
 
-async function syncConfigurationToMallet() {
-    let ledGuidance = AppConfig.ledGuidance ? 1 : 0;
+async function syncConfigurationToMallet(ledOverride = null) {
+    let ledGuidance = (ledOverride !== null ? ledOverride : AppConfig.ledGuidance) ? 1 : 0;
     let radius = AppConfig.radiusInput;
     let mass = AppConfig.massKg * 1000;
     let impact = parseFloat(document.getElementById('impactInput').value) || 1.5;
@@ -206,7 +206,6 @@ async function syncConfigurationToMallet() {
 
 document.getElementById('confirmStartTrainerBtn').onclick = async () => {
     document.getElementById('twistToleranceInput').value = parseFloat(document.getElementById('trainerTwistSetup').value) || 1.0;
-    document.getElementById('ledGuidanceCheck').checked = true;
     syncAppConfig();
     
     await syncConfigurationToMallet();
@@ -225,11 +224,10 @@ document.getElementById('confirmStartMatchBtn').onclick = async () => {
         updateLawnSpeedLabel();
 
         let useLed = document.getElementById('matchLedToggle').checked;
-        document.getElementById('ledGuidanceCheck').checked = useLed;
         document.getElementById('twistToleranceInput').value = parseFloat(document.getElementById('matchTwistSetup').value) || 1.0;
         syncAppConfig();
 
-        await syncConfigurationToMallet();
+        await syncConfigurationToMallet(useLed);
         document.getElementById('match-setup-modal').close();
         await startMatchSequence();
     } finally {
@@ -507,7 +505,12 @@ async function flushPendingMatchStrikes() {
             const item = pendingMatchStrikeQueue[0];
 
             if (!item.matchId) {
-                if (activeMatchSession?.id) {
+                const matchesActiveSession = Boolean(
+                    activeMatchSession?.id &&
+                    item.forActiveSession &&
+                    (!item.meta?.startEpoch || item.meta.startEpoch === activeMatchSession.startEpoch)
+                );
+                if (matchesActiveSession) {
                     item.matchId = activeMatchSession.id;
                 } else {
                     const targetGroupFlag = Boolean(item.forActiveSession);
@@ -690,7 +693,10 @@ function handleMatchStrikePacket(s, isHistorical = false) {
 
     const belongsToActiveMatch = Boolean(
         activeMatchSession &&
-        (!isHistorical || Math.abs(strikeEpoch - activeMatchSession.startEpoch) < 21600)
+        (!isHistorical || (
+            strikeEpoch >= (activeMatchSession.startEpoch - 5) &&
+            (strikeEpoch - activeMatchSession.startEpoch) < 10800
+        ))
     );
     const secondsIntoMatch = belongsToActiveMatch
         ? Math.max(0, strikeEpoch - activeMatchSession.startEpoch)
@@ -751,14 +757,15 @@ function handleMatchStrikePacket(s, isHistorical = false) {
             forActiveSession: belongsToActiveMatch,
             payload: strikeRow,
             meta: {
-                startEpoch: activeMatchSession?.startEpoch || strikeEpoch,
+                startEpoch: belongsToActiveMatch ? activeMatchSession.startEpoch : strikeEpoch,
                 lawnSpeed,
                 massG,
                 targetDistM: activeMatchSession?.targetDistM || 10.0,
-                visibility: activeMatchSession?.visibility || 'private',
-                location: activeMatchSession?.location || '',
-                opponent: activeMatchSession?.opponent || ''
-            }        });
+                visibility: belongsToActiveMatch ? (activeMatchSession?.visibility || 'private') : 'private',
+                location: belongsToActiveMatch ? (activeMatchSession?.location || '') : 'Recovered Offline Match',
+                opponent: belongsToActiveMatch ? (activeMatchSession?.opponent || '') : ''
+            }
+        });
         savePendingStrikeQueue();
     }
 
@@ -1057,7 +1064,7 @@ const playerSettingsElements = [
     'optimumArcToggle', 'hideBackswingCheck', 'metronomeCheck', 'metronomeBpm',
     'audioThreshInput', 'practiceInput', 'trainerDistSetup', 'trainerTwistSetup', 'singleSwingCheck',
     'matchLedToggle', 'matchAudioToggle', 'matchDistSetup', 'matchTwistSetup', 'matchLawnSetup', 'matchVisibilitySetup',
-    'experimentalCheck', 'showCloudDataCheck'
+    'showCloudDataCheck'
 ];
 
 const malletSpecElements = [
@@ -1290,12 +1297,14 @@ supabaseClient.auth.onAuthStateChange((event, session) => {
         setCurrentUser(null);
         hasLoadedCloudProfile = false; 
         
-        // --- NEW: Clear the Email field if logged out ---
+        // --- NEW: Clear the Email field & experimental flag if logged out ---
         let emailDisplay = document.getElementById('playerEmailDisplay');
         if (emailDisplay) emailDisplay.value = "";
+        let expEl = document.getElementById('experimentalCheck');
+        if (expEl) expEl.checked = false;
+        updateExperimentalFeatures();
         
-        document.getElementById('openAuthBtn').innerHTML = 'Cloud Login <span>☁️</span>';
-        document.getElementById('openAuthBtn').onclick = () => { 
+        document.getElementById('openAuthBtn').innerHTML = 'Cloud Login <span>☁️</span>';        document.getElementById('openAuthBtn').onclick = () => { 
             authModal.showModal(); 
             document.getElementById('menu-drawer').classList.remove('open'); 
         };
@@ -1884,9 +1893,6 @@ document.getElementById('closeMalletBtn').onclick = () => { document.getElementB
 document.getElementById('openPlayerBtn').onclick = () => { document.getElementById('player-modal').showModal(); document.getElementById('menu-drawer').classList.remove('open'); };
 document.getElementById('closePlayerBtn').onclick = () => { document.getElementById('player-modal').close(); };
 
-document.getElementById('openSystemBtn').onclick = () => { document.getElementById('system-modal').showModal(); document.getElementById('menu-drawer').classList.remove('open'); };
-document.getElementById('closeSystemBtn').onclick = () => { document.getElementById('system-modal').close(); };
-
 document.getElementById('closeDevOptionsBtn').onclick = () => { document.getElementById('dev-options-modal').close(); };
 
 
@@ -2231,6 +2237,9 @@ playerSettingsElements.forEach(id => {
         saveLocalPlayerPrefs();
         if (id === 'lawnSpeedInput') updateLawnSpeedLabel();
         if (id === 'subscribedCheck' && activePanelMode === 'analytics') setPanelContent('analytics');
+        if ((id === 'timeoutInput' || id === 'ledGuidanceCheck') && window.bleManager?.isConnected()) {
+            syncConfigurationToMallet();
+        }
     });
 });
 
@@ -2274,7 +2283,16 @@ document.getElementById('releaseMalletBtn')?.addEventListener('click', async () 
 
 let expCheck = document.getElementById('experimentalCheck');
 if (expCheck) {
-    expCheck.addEventListener('change', updateExperimentalFeatures);
+    expCheck.addEventListener('change', async () => {
+        if (!currentUser) {
+            expCheck.checked = false;
+            updateExperimentalFeatures();
+            showToast("Log in to enable experimental features on your account.");
+            return;
+        }
+        updateExperimentalFeatures();
+        await savePlayerProfile();
+    });
 }
 
 let cloudDataCheck = document.getElementById('showCloudDataCheck');
@@ -2624,11 +2642,6 @@ const showTraceCheck = document.getElementById('showTraceCheck');
 if(showTraceCheck) showTraceCheck.addEventListener('change', (e) => { 
     window.updateMeshVisibility(); 
 });
-    
-document.getElementById('btnUpdateFW').addEventListener('click', async () => {
-    await syncConfigurationToMallet();
-    showToast("Sync Complete");
-});
 
 document.getElementById('btnResetFW').addEventListener('click', async () => { 
     if(confirm("Force a hardware-level reboot?")) { 
@@ -2660,7 +2673,13 @@ document.getElementById('endGameModeBtn').onclick = async () => {
         await updateCloudMatchLiveState(activeMatchSession.id, { is_live: false });
     }
 
+pendingMatchStrikeQueue.forEach(q => {
+        if (q.forActiveSession) q.forActiveSession = false;
+    });
+    savePendingStrikeQueue();
+
     activeMatchSession = null;
+    gmStrokeCount = 0;
     saveActiveMatchSession();
 
     inGameMode = false;
@@ -4947,17 +4966,18 @@ window.bleManager.onStateChange = async (isConnected, name, mac, flashProfile) =
         }
 
         const nowSec = Math.floor(Date.now() / 1000);
-        const canResumeMatch = inGameMode || (activeMatchSession && (nowSec - activeMatchSession.startEpoch) < 21600);
+        const canResumeMatch = inGameMode || (activeMatchSession && (nowSec - activeMatchSession.startEpoch) < 10800);
 
+        let matchLedOverride = null;
         if (canResumeMatch && activeMatchSession) {
-            document.getElementById('ledGuidanceCheck').checked = activeMatchSession.useLed ?? true;
+            matchLedOverride = activeMatchSession.useLed ?? true;
             document.getElementById('twistToleranceInput').value = activeMatchSession.twistTolDeg ?? 0.53;
             document.getElementById('lawnSpeedInput').value = activeMatchSession.lawnSpeed ?? 10.0;
             updateLawnSpeedLabel();
             syncAppConfig();
         }
 
-        await syncConfigurationToMallet();
+        await syncConfigurationToMallet(matchLedOverride);
 
         if (inGameMode) {
             document.getElementById('control-panel')?.classList.add('hidden');
