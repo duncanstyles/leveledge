@@ -6,7 +6,7 @@
     <title>LevelEdge AI</title>
     <script>
         // UPDATE THE VERSION HERE
-        const APP_VERSION = "9.10.03"; // Change this single variable to update the version everywhere
+        const APP_VERSION = "9.11.01"; // Change this single variable to update the version everywhere
         
         document.addEventListener("DOMContentLoaded", () => {
             document.title = `LevelEdge v${APP_VERSION}`;
@@ -65,11 +65,14 @@
                 </svg>
             </button>
 
-            <button id="topToggleAnalyticsBtn" class="icon-btn" title="Cloud Analytics & Matches">
+            <button id="topToggleMatchesBtn" class="icon-btn" title="Match History">
                 <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-                    <line x1="18" y1="20" x2="18" y2="10"></line>
-                    <line x1="12" y1="20" x2="12" y2="4"></line>
-                    <line x1="6" y1="20" x2="6" y2="14"></line>
+                    <path d="M6 9H4.5a2.5 2.5 0 0 1 0-5H6"></path>
+                    <path d="M18 9h1.5a2.5 2.5 0 0 0 0-5H18"></path>
+                    <path d="M4 22h16"></path>
+                    <path d="M10 14.66V17c0 .55-.47.98-.97 1.21C7.85 18.75 7 20.24 7 22"></path>
+                    <path d="M14 14.66V17c0 .55.47.98.97 1.21C16.15 18.75 17 20.24 17 22"></path>
+                    <path d="M18 2H6v7a6 6 0 0 0 12 0V2Z"></path>
                 </svg>
             </button>
 
@@ -80,6 +83,14 @@
                     <line x1="16" y1="13" x2="8" y2="13"></line>
                     <line x1="16" y1="17" x2="8" y2="17"></line>
                     <line x1="10" y1="9" x2="8" y2="9"></line>
+                </svg>
+            </button>
+
+            <button id="topToggleAnalyticsBtn" class="icon-btn" title="Cloud Analytics">
+                <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                    <line x1="18" y1="20" x2="18" y2="10"></line>
+                    <line x1="12" y1="20" x2="12" y2="4"></line>
+                    <line x1="6" y1="20" x2="6" y2="14"></line>
                 </svg>
             </button>
         </div>
@@ -110,16 +121,51 @@
         <div class="instructions">`Version ${APP_VERSION}`</div>
     </div>
 
-    <div id="game-mode-dashboard" class="hidden flex-col items-center justify-center w-full" style="position:fixed; top:60px; height:calc(100vh - 60px);">
-        <h1 class="gm-title text-accent font-800 uppercase text-center mb-2">Match in Progress</h1>
-        <div class="status-pulse" style="width: 30px; height: 30px; background: var(--success); border-radius: 50%; margin: 20px 0; animation: pulse 2s infinite;"></div>
-        <div class="gm-title text-muted font-bold uppercase mb-2">Total Strokes</div>
-        <div id="gm-stroke-count" class="gm-score font-mono text-main font-800" style="font-size: 6rem; line-height: 1;">0</div>
-        
-        <!-- --- Game Mode spin to arm INSTRUCTIONS HERE --- -->
-        <div id="gm-latest-stats" class="gm-stats text-warning font-mono text-center mt-5 mb-5" style="font-size: 1.1rem; min-height: 80px;">Awaiting Next Strike...<br><span style='font-size:0.75rem; color:var(--text-muted); font-weight:normal;'>Quickly spin mallet clockwise to arm mallet.</span></div>
-        
-        <button id="endGameModeBtn" class="btn-primary btn-danger mt-5" style="max-width: 300px;">END ON-COURSE MATCH</button>
+    <div id="game-mode-dashboard" class="hidden flex-col items-center w-full" style="position:fixed; top:60px; height:calc(100dvh - 60px); overflow-y:auto; padding:20px; box-sizing:border-box;">
+        <div class="gm-shell">
+            <div class="flex justify-between items-center w-full mb-2">
+                <span id="gm-status-pill" class="gm-pill gm-pill-calibrating">● PREPARING</span>
+                <span id="gm-sync-badge" class="gm-pill gm-pill-synced">☁️ Ready</span>
+            </div>
+
+            <div class="flex flex-col items-center my-2">
+                <div id="gm-status-pulse" class="status-pulse pulse-calibrating" style="width: 26px; height: 26px; border-radius: 50%; margin: 10px 0;"></div>
+                <div id="gm-status-banner" class="text-danger font-bold text-center mb-3" style="font-size: 0.9rem; line-height: 1.4;">
+                    Hold mallet still and wait for the red light to go off before playing.
+                </div>
+            </div>
+
+            <!-- Live Match KPI Strip -->
+            <div class="card-basic-stats w-full mb-3">
+                <div class="stat-block text-center">
+                    <span class="stat-lbl">Strokes</span>
+                    <span id="gm-stroke-count" class="stat-val text-main" style="font-size: 1.5rem;">0</span>
+                </div>
+                <div class="stat-block text-center">
+                    <span class="stat-lbl">Sweet Spot</span>
+                    <span id="gm-sweet-rate" class="stat-val text-warning" style="font-size: 1.5rem;">--</span>
+                </div>
+                <div class="stat-block text-center">
+                    <span class="stat-lbl">Avg Dist</span>
+                    <span id="gm-avg-dist" class="stat-val text-accent" style="font-size: 1.5rem;">--</span>
+                </div>
+            </div>
+
+            <!-- Broadcast Share Bar (shown for Unlisted / Public matches) -->
+            <div id="gm-share-bar" class="hidden flex justify-between items-center gap-2 p-3 mb-3 w-full" style="background: var(--bg-panel); border: 1px solid var(--border-color); border-radius: var(--radius-md); box-sizing: border-box;">
+                <span id="gm-visibility-label" class="font-mono text-muted" style="font-size: 0.78rem;">🌐 Public Live Feed</span>
+                <button id="gmCopyLiveLinkBtn" type="button" class="btn-primary btn-small" style="font-size: 0.75rem; padding: 6px 12px;">🔗 COPY LIVE LINK</button>
+            </div>
+
+            <!-- Latest Strike Telemetry Card -->
+            <div id="gm-latest-stats" class="history-card w-full mb-4" style="box-sizing: border-box;">
+                <div class="text-muted text-center font-mono" style="font-size: 0.85rem;">
+                    Waiting for red light on mallet to go off...
+                </div>
+            </div>
+
+            <button id="endGameModeBtn" class="btn-primary btn-danger mt-2">END ON-COURSE MATCH</button>
+        </div>
     </div>
 
     <div id="playback-panel" class="hidden" style="position: fixed; bottom: 30px; left: 50%; transform: translateX(-50%); z-index: 50; width: 90%; max-width: 350px; background: var(--bg-panel); padding: 15px; border-radius: var(--radius-lg); box-shadow: var(--shadow-lg); border: 1px solid var(--accent-primary);">
@@ -282,11 +328,14 @@
         </div>
 
         <div id="match-tab-content" class="hidden">
+            <div class="feed-header">
+                <span>Match History</span>
+                <button id="refreshMatchesBtn" class="btn-primary btn-small" style="font-size: 0.75rem; padding: 6px 12px; text-transform: uppercase;">Refresh ↻</button>
+            </div>
             <div id="cloud-matches-container" class="flex-col gap-2" style="padding-bottom: 80px;">
                 <div class="text-muted text-center p-5">Please log in to view Cloud Matches.</div>
             </div>
         </div>
-    </div>
 
     <!-- ========================================== -->
     <!-- NEW ACTIVITY SETUP DIALOGS                 -->
@@ -343,50 +392,75 @@
 
 
     <dialog id="match-setup-modal" class="modal">
-    <div class="settings-container">
-        <div class="modal-header">
-            <h2>MATCH MODE SETUP</h2>
-            <button id="closeMatchSetupBtn" class="btn-primary btn-danger btn-small">CANCEL</button>
-        </div>
-        <div class="flex-col gap-4 mb-5">
-            <div class="setting-item setting-checkbox">
-                <label for="matchLedToggle">Enable LED Coaching</label>
-                <input type="checkbox" id="matchLedToggle" checked>
+        <div class="settings-container">
+            <div class="modal-header">
+                <h2>MATCH MODE SETUP</h2>
+                <button id="closeMatchSetupBtn" class="btn-primary btn-danger btn-small">CANCEL</button>
             </div>
-            
-            <div class="setting-item setting-checkbox">
-                <label for="matchAudioToggle">Enable Success Sound</label>
-                <input type="checkbox" id="matchAudioToggle" checked>
-            </div>
-            
-            <div id="matchToleranceGroup" class="flex-col gap-4" style="transition: 0.2s;">
+
+            <p class="text-warning text-center font-bold mb-4" style="font-size: 0.8rem; line-height: 1.35;">
+                After tapping Start Match, rest the mallet still and wait for the red light to go off before playing.
+            </p>
+
+            <div class="flex-col gap-3 mb-5">
                 <div class="setting-item">
-                    <label for="matchDistSetup" class="flex justify-between">
-                        <span>Target Distance (m):</span>
-                        <span id="matchDistLabel" class="text-accent">10.0</span>
-                    </label>
-                    <input type="range" id="matchDistSetup" min="1" max="40" step="0.5" value="10" style="padding: 0; margin-top: 5px;">
+                    <label for="matchVisibilitySetup">Broadcast Feed (leveledge.ai)</label>
+                    <select id="matchVisibilitySetup">
+                        <option value="private" selected>🔒 Private (Personal Log Only)</option>
+                        <option value="unlisted">🔗 Unlisted (Shareable Live Link)</option>
+                        <option value="public">🌐 Public (Live on leveledge.ai)</option>
+                    </select>
+                </div>
+
+                <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 10px;">
+                    <div class="setting-item">
+                        <label for="matchOpponentSetup">Opponent (Optional)</label>
+                        <input type="text" id="matchOpponentSetup" placeholder="Opponent name">
+                    </div>
+                    <div class="setting-item">
+                        <label for="matchLocationSetup">Event / Lawn (Optional)</label>
+                        <input type="text" id="matchLocationSetup" placeholder="Club / Lawn 1">
+                    </div>
+                </div>
+
+                <div class="setting-item setting-checkbox">
+                    <label for="matchLedToggle">Enable LED Coaching</label>
+                    <input type="checkbox" id="matchLedToggle" checked>
                 </div>
                 
-                <input type="hidden" id="matchTwistSetup" value="0.53">
-            </div>
-            
-            <div class="setting-item">
-                <label for="matchLawnSetup" class="flex justify-between">
-                    <span>Lawn Speed (Plummers):</span>
-                    <span id="matchLawnLabel" class="text-accent">10.0 (Medium)</span>
-                </label>
-                <input type="range" id="matchLawnSetup" min="5.0" max="15.0" step="0.5" value="10.0" style="padding: 0; margin-top: 5px;">
-                <div style="position: relative; height: 15px; font-size: 0.65rem; color: var(--text-muted); margin-top: 4px; font-weight: bold;">
-                    <span style="position: absolute; left: 0%;">5</span>
-                    <span style="position: absolute; left: 30%; transform: translateX(-50%);">8 (Slow)</span>
-                    <span style="position: absolute; left: 50%; transform: translateX(-50%);">10 (Med)</span>
-                    <span style="position: absolute; left: 70%; transform: translateX(-50%);">12 (Fast)</span>
-                    <span style="position: absolute; right: 0%;">15</span>
+                <div class="setting-item setting-checkbox">
+                    <label for="matchAudioToggle">Enable Audio Feedback</label>
+                    <input type="checkbox" id="matchAudioToggle" checked>
+                </div>
+                
+                <div id="matchToleranceGroup" class="flex-col gap-3" style="transition: 0.2s;">
+                    <div class="setting-item">
+                        <label for="matchDistSetup" class="flex justify-between">
+                            <span>Target Distance (m):</span>
+                            <span id="matchDistLabel" class="text-accent">10.0</span>
+                        </label>
+                        <input type="range" id="matchDistSetup" min="1" max="40" step="0.5" value="10" style="padding: 0; margin-top: 5px;">
+                    </div>
+                    
+                    <input type="hidden" id="matchTwistSetup" value="0.53">
+                </div>
+                
+                <div class="setting-item">
+                    <label for="matchLawnSetup" class="flex justify-between">
+                        <span>Lawn Speed (Plummers):</span>
+                        <span id="matchLawnLabel" class="text-accent">10.0 (Medium)</span>
+                    </label>
+                    <input type="range" id="matchLawnSetup" min="5.0" max="15.0" step="0.5" value="10.0" style="padding: 0; margin-top: 5px;">
+                    <div style="position: relative; height: 15px; font-size: 0.65rem; color: var(--text-muted); margin-top: 4px; font-weight: bold;">
+                        <span style="position: absolute; left: 0%;">5</span>
+                        <span style="position: absolute; left: 30%; transform: translateX(-50%);">8 (Slow)</span>
+                        <span style="position: absolute; left: 50%; transform: translateX(-50%);">10 (Med)</span>
+                        <span style="position: absolute; left: 70%; transform: translateX(-50%);">12 (Fast)</span>
+                        <span style="position: absolute; right: 0%;">15</span>
+                    </div>
                 </div>
             </div>
-        </div>
-        <button id="confirmStartMatchBtn" class="btn-primary">START MATCH</button>
+            <button id="confirmStartMatchBtn" class="btn-primary">START MATCH</button>
         </div>
     </dialog>
 
@@ -736,7 +810,7 @@
             <div class="font-mono mb-4" style="font-size: 0.9rem;">
                 Firmware: <span id="about-fw-display" class="text-accent">Not Connected</span><br>
                 Offline Strokes: <span id="about-storage-display" class="text-accent">--</span><br>
-                <span class="text-muted" style="font-size: 0.75rem;">Min Supported FW: 9.10.04</span>
+                <span class="text-muted" style="font-size: 0.75rem;">Min Supported FW: 9.11.01</span>
             </div>
 
             <div class="mb-5 flex-col gap-2">

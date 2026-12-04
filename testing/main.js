@@ -7,7 +7,9 @@ import {
     loadPlayerProfile, savePlayerProfile, fetchPlayerMallets,
     loadOfflineMalletFallback, syncConnectedMallet,
     saveActiveMalletSpecs, saveActiveMalletCalibration,
+    saveActiveMalletFirmwareVersion,
     selectMalletFromBag, removeMalletFromBag, releaseMalletOwnership,
+    createCloudMatch, updateCloudMatchLiveState, upsertMatchStrikeToCloud, getMatchLiveUrl,
     fetchCloudMatches, fetchCloudStrikes, savePracticeCastsToCloud, updatePracticeStrikeInCloud,
     fetchCloudTraining, deleteCloudSession, getAiCoachFeedback
 } from './cloud.js';
@@ -169,13 +171,9 @@ function bindLinkedSpinners(distId, twistId) {
 bindLinkedSpinners('trainerDistSetup', 'trainerTwistSetup');
 bindLinkedSpinners('matchDistSetup', 'matchTwistSetup');
 
-document.getElementById('matchLedToggle').addEventListener('change', (e) => {
+document.getElementById('matchLedToggle').addEventListener('change', () => {
     const grp = document.getElementById('matchToleranceGroup');
-    if (e.target.checked) {
-        grp.style.opacity = '1'; grp.style.pointerEvents = 'auto';
-    } else {
-        grp.style.opacity = '0.4'; grp.style.pointerEvents = 'none';
-    }
+    if (grp) { grp.style.opacity = '1'; grp.style.pointerEvents = 'auto'; }
 });
 
 document.getElementById('openTrainerModalBtn').onclick = () => {
@@ -217,17 +215,27 @@ document.getElementById('confirmStartTrainerBtn').onclick = async () => {
 };
 
 document.getElementById('confirmStartMatchBtn').onclick = async () => {
-    document.getElementById('lawnSpeedInput').value = document.getElementById('matchLawnSetup').value;
-    updateLawnSpeedLabel();
-    
-    let useLed = document.getElementById('matchLedToggle').checked;
-    document.getElementById('ledGuidanceCheck').checked = useLed;
-    document.getElementById('twistToleranceInput').value = parseFloat(document.getElementById('matchTwistSetup').value) || 1.0;
-    syncAppConfig();
+    const btn = document.getElementById('confirmStartMatchBtn');
+    if (btn.disabled) return;
+    btn.disabled = true;
+    btn.innerText = "STARTING...";
 
-    await syncConfigurationToMallet();
-    document.getElementById('match-setup-modal').close();
-    startMatchSequence();
+    try {
+        document.getElementById('lawnSpeedInput').value = document.getElementById('matchLawnSetup').value;
+        updateLawnSpeedLabel();
+
+        let useLed = document.getElementById('matchLedToggle').checked;
+        document.getElementById('ledGuidanceCheck').checked = useLed;
+        document.getElementById('twistToleranceInput').value = parseFloat(document.getElementById('matchTwistSetup').value) || 1.0;
+        syncAppConfig();
+
+        await syncConfigurationToMallet();
+        document.getElementById('match-setup-modal').close();
+        await startMatchSequence();
+    } finally {
+        btn.disabled = false;
+        btn.innerText = "START MATCH";
+    }
 };
 
 async function startTrainerSequence() {
@@ -277,25 +285,484 @@ async function startTrainerSequence() {
     isForwardSwing = true; lastForwardPassTime = 0;
 }
 
-async function startMatchSequence() {
-    let ts = Math.floor(Date.now() / 1000);
-    let payload = [75, ts & 0xFF, (ts >> 8) & 0xFF, (ts >> 16) & 0xFF, (ts >> 24) & 0xFF];
-    let success = await sendBleCommand(payload);
-    if (success) {
-        inGameMode = true; 
-        rebuildArcPts(loadedRadius, getOptimumArcHalfAngleDeg(loadedRadius));
-        appState = 7;
-        gmStrokeCount = 0;
-        window.matchAligned = false;
-        window.matchSwinging = false;
-        document.getElementById('gm-stroke-count').innerText = "0";
-        document.getElementById('gm-latest-stats').innerHTML = "Awaiting Next Strike...<br><span style='font-size:0.75rem; color:var(--text-muted); font-weight:normal;'>Quickly twist shaft clockwise to arm mallet.</span>";
-        document.getElementById('game-mode-dashboard').classList.remove('hidden');
-        document.getElementById('ready-group').classList.add('hidden');
-        showToast("On-Course Match Started!");
-    } else { 
-        showToast("BLE Error."); 
+// ============================================================================
+// PASSIVE MATCH MODE RELAY, SYNC QUEUE & LIVE BROADCAST ENGINE
+// ============================================================================
+const ACTIVE_MATCH_STORAGE_KEY = 'LVE_ActiveMatch';
+const PENDING_STRIKES_STORAGE_KEY = 'LVE_PendingMatchStrikes';
+
+let activeMatchSession = null;
+let pendingMatchStrikeQueue = [];
+let isFlushingMatchStrikes = false;
+window.matchCalibrating = false;
+
+function loadMatchRelayState() {
+    try {
+        const rawMatch = localStorage.getItem(ACTIVE_MATCH_STORAGE_KEY);
+        if (rawMatch) activeMatchSession = JSON.parse(rawMatch);
+    } catch (e) { activeMatchSession = null; }
+
+    try {
+        const rawQueue = localStorage.getItem(PENDING_STRIKES_STORAGE_KEY);
+        if (rawQueue) pendingMatchStrikeQueue = JSON.parse(rawQueue);
+        if (!Array.isArray(pendingMatchStrikeQueue)) pendingMatchStrikeQueue = [];
+    } catch (e) { pendingMatchStrikeQueue = []; }
+}
+
+function saveActiveMatchSession() {
+    try {
+        if (activeMatchSession) {
+            localStorage.setItem(ACTIVE_MATCH_STORAGE_KEY, JSON.stringify(activeMatchSession));
+        } else {
+            localStorage.removeItem(ACTIVE_MATCH_STORAGE_KEY);
+        }
+    } catch (e) {}
+}
+
+function savePendingStrikeQueue() {
+    try {
+        localStorage.setItem(PENDING_STRIKES_STORAGE_KEY, JSON.stringify(pendingMatchStrikeQueue));
+    } catch (e) {}
+}
+
+loadMatchRelayState();
+
+window.copyMatchLiveLink = async (slug) => {
+    const url = getMatchLiveUrl(slug);
+    if (!url) return;
+    try {
+        await navigator.clipboard.writeText(url);
+        showToast("Live broadcast link copied!");
+    } catch (e) {
+        prompt("Copy live match link:", url);
     }
+};
+
+document.getElementById('gmCopyLiveLinkBtn')?.addEventListener('click', () => {
+    if (activeMatchSession?.shareSlug) {
+        window.copyMatchLiveLink(activeMatchSession.shareSlug);
+    }
+});
+
+function updateMatchSyncBadge() {
+    const badge = document.getElementById('gm-sync-badge');
+    if (!badge) return;
+
+    const pendingCount = pendingMatchStrikeQueue.length;
+    if (!currentUser) {
+        badge.innerText = pendingCount > 0 ? `🔒 Sign in (${pendingCount} queued)` : '🔒 Local Only';
+        badge.className = 'gm-pill gm-pill-offline';
+    } else if (pendingCount > 0) {
+        badge.innerText = `⏳ ${pendingCount} Pending`;
+        badge.className = 'gm-pill gm-pill-offline';
+    } else {
+        badge.innerText = '☁️ All Synced';
+        badge.className = 'gm-pill gm-pill-synced';
+    }
+}
+
+function updateMatchDashboardStatus(mode) {
+    // mode: 'calibrating' | 'active' | 'offline'
+    const pill   = document.getElementById('gm-status-pill');
+    const pulse  = document.getElementById('gm-status-pulse');
+    const banner = document.getElementById('gm-status-banner');
+    if (!pill || !pulse || !banner) return;
+
+    if (mode === 'calibrating') {
+        pill.innerText = '● PREPARING';
+        pill.className = 'gm-pill gm-pill-calibrating';
+        pulse.className = 'status-pulse pulse-calibrating';
+        banner.innerText = 'Preparing for match — hold mallet still and wait for the red light to go off before playing.';
+        banner.className = 'text-danger font-bold text-center mb-3';
+    } else if (mode === 'offline') {
+        pill.innerText = '● OFFLINE BUFFERING';
+        pill.className = 'gm-pill gm-pill-offline';
+        pulse.className = 'status-pulse pulse-offline';
+        banner.innerText = 'Mallet out of Bluetooth range — strikes are saved on the mallet and will sync automatically on reconnect.';
+        banner.className = 'text-warning font-bold text-center mb-3';
+    } else {
+        pill.innerText = '● MATCH ACTIVE';
+        pill.className = 'gm-pill gm-pill-active';
+        pulse.className = 'status-pulse pulse-active';
+        banner.innerText = 'Red light off — ready to play. Strikes upload automatically.';
+        banner.className = 'text-success font-bold text-center mb-3';
+    }
+}
+
+function renderMatchDashboardStats() {
+    const strikes = activeMatchSession?.strikes || [];
+    const total = strikes.length;
+    gmStrokeCount = total;
+
+    const countEl = document.getElementById('gm-stroke-count');
+    if (countEl) countEl.innerText = String(total);
+
+    const sweetEl = document.getElementById('gm-sweet-rate');
+    const avgDistEl = document.getElementById('gm-avg-dist');
+
+    if (total > 0) {
+        const sweetSpotMm = (activeMatchSession?.sweetSpotCm || AppConfig.sweetSpot || 1.5) * 10.0;
+        const sweetHits = strikes.filter(st => (st.off_center_mm ?? 99) <= sweetSpotMm).length;
+        const avgDist = strikes.reduce((acc, st) => acc + (st.est_dist_m || 0), 0) / total;
+        if (sweetEl) sweetEl.innerText = `${Math.round((sweetHits / total) * 100)}%`;
+        if (avgDistEl) avgDistEl.innerText = `${avgDist.toFixed(1)}m`;
+
+        const latest = strikes[strikes.length - 1];
+        renderLatestMatchStrikeCard(latest, total);
+    } else {
+        if (sweetEl) sweetEl.innerText = '--';
+        if (avgDistEl) avgDistEl.innerText = '--';
+        const statsEl = document.getElementById('gm-latest-stats');
+        if (statsEl) {
+            statsEl.innerHTML = window.matchCalibrating
+                ? `<div class="text-danger text-center font-mono" style="font-size: 0.85rem;">Waiting for red light on mallet to go off...</div>`
+                : `<div class="text-muted text-center font-mono" style="font-size: 0.85rem;">Awaiting first stroke...</div>`;
+        }
+    }
+
+    const shareBar = document.getElementById('gm-share-bar');
+    const visLbl = document.getElementById('gm-visibility-label');
+    if (shareBar) {
+        const showShare = Boolean(
+            activeMatchSession?.shareSlug &&
+            activeMatchSession?.visibility &&
+            activeMatchSession.visibility !== 'private'
+        );
+        shareBar.classList.toggle('hidden', !showShare);
+        if (visLbl && showShare) {
+            visLbl.innerText = activeMatchSession.visibility === 'public'
+                ? '🌐 Public on leveledge.ai'
+                : '🔗 Unlisted Live Link';
+        }
+    }
+
+    updateMatchSyncBadge();
+}
+
+function renderLatestMatchStrikeCard(st, strokeNum) {
+    const statsEl = document.getElementById('gm-latest-stats');
+    if (!statsEl || !st) return;
+
+    const fmtSigned = (v) => {
+        if (v === undefined || v === null || isNaN(v)) return '--';
+        const clean = Math.abs(v) < 0.05 ? 0 : v;
+        return `${clean > 0 ? '+' : ''}${clean.toFixed(1)}°`;
+    };
+
+    const speedKph  = `${((st.z_vel || 0) * 3.6).toFixed(1)} kph`;
+    const distStr   = `${(st.est_dist_m || 0).toFixed(1)} m`;
+    const impactStr = (st.off_center_mm ?? 0) < 2.0
+        ? 'Center'
+        : `${Math.round(st.off_center_mm)}mm ${st.off_center_dir || ''}`.trim();
+    const twistStr  = fmtSigned(st.face_to_path_deg);
+    const deflStr   = fmtSigned(st.deflection_deg);
+    const aoaVal    = st.aoa_deg ?? 0;
+    const aoaStr    = `${Math.abs(aoaVal).toFixed(1)}° ${Math.abs(aoaVal) < 0.2 ? 'Lvl' : (aoaVal > 0 ? 'Up' : 'Dn')}`;
+    const leanStr   = `${(st.lean_deg ?? 0).toFixed(1)}° ${st.lean_dir || ''}`.trim();
+    const accelVal  = st.decel_factor ?? 0;
+    const accelStr  = `${accelVal > 0 ? '+' : ''}${Math.round(accelVal)}%`;
+    const radStr    = st.dyn_radius_cm ? `${Math.round(st.dyn_radius_cm)} cm` : '--';
+
+    const statusBadge = st.fault_detected
+        ? `<span class="text-danger font-800">⚠️ POSSIBLE FAULT</span>`
+        : (st.is_good_strike
+            ? `<span class="text-success font-800">● CLEAN STRIKE</span>`
+            : '');
+
+    statsEl.innerHTML = `
+        <div class="card-header" style="padding-bottom: 8px; margin-bottom: 8px;">
+            <span class="swing-title">STROKE #${strokeNum}</span>
+            <span style="font-size: 0.75rem;">${statusBadge}</span>
+        </div>
+        <div class="card-basic-stats" style="margin-bottom: 6px;">
+            <div class="stat-block"><span class="stat-lbl">Speed</span><span class="stat-val">${speedKph}</span></div>
+            <div class="stat-block"><span class="stat-lbl">Est Dist</span><span class="stat-val text-accent">${distStr}</span></div>
+            <div class="stat-block"><span class="stat-lbl">Impact</span><span class="stat-val text-warning">${impactStr}</span></div>
+        </div>
+        <div class="card-basic-stats" style="margin-bottom: 0;">
+            <div class="stat-block"><span class="stat-lbl">Twist</span><span class="stat-val">${twistStr}</span></div>
+            <div class="stat-block"><span class="stat-lbl">Deflection</span><span class="stat-val text-warning">${deflStr}</span></div>
+            <div class="stat-block"><span class="stat-lbl">Strike Angle</span><span class="stat-val">${aoaStr}</span></div>
+            <div class="stat-block"><span class="stat-lbl">Lean</span><span class="stat-val">${leanStr}</span></div>
+            <div class="stat-block"><span class="stat-lbl">Accel</span><span class="stat-val">${accelStr}</span></div>
+            <div class="stat-block"><span class="stat-lbl">Radius</span><span class="stat-val">${radStr}</span></div>
+        </div>
+    `;
+}
+
+async function flushPendingMatchStrikes() {
+    if (isFlushingMatchStrikes) return;
+    if (pendingMatchStrikeQueue.length === 0) {
+        updateMatchSyncBadge();
+        return;
+    }
+    if (!currentUser) {
+        updateMatchSyncBadge();
+        return;
+    }
+
+    isFlushingMatchStrikes = true;
+    try {
+        while (pendingMatchStrikeQueue.length > 0) {
+            const item = pendingMatchStrikeQueue[0];
+
+            if (!item.matchId) {
+                if (activeMatchSession?.id) {
+                    item.matchId = activeMatchSession.id;
+                } else {
+                    const targetGroupFlag = Boolean(item.forActiveSession);
+                    const useActiveMeta = Boolean(activeMatchSession && targetGroupFlag);
+                    const { data: created, error } = await createCloudMatch({
+                        matchTimeId: useActiveMeta ? activeMatchSession.startEpoch : (item.meta?.startEpoch || item.strike_epoch),
+                        lawnSpeed: useActiveMeta ? activeMatchSession.lawnSpeed : (item.meta?.lawnSpeed || AppConfig.lawnSpeed || 10.0),
+                        massG: useActiveMeta ? activeMatchSession.massG : (item.meta?.massG || Math.round(AppConfig.massKg * 1000)),
+                        targetDistM: useActiveMeta ? activeMatchSession.targetDistM : (item.meta?.targetDistM || 10.0),
+                        visibility: useActiveMeta ? activeMatchSession.visibility : (item.meta?.visibility || 'private'),
+                        location: useActiveMeta ? activeMatchSession.location : (item.meta?.location || 'Recovered Offline Match'),
+                        opponent: useActiveMeta ? activeMatchSession.opponent : (item.meta?.opponent || ''),
+                        isLive: useActiveMeta && inGameMode
+                    });
+                    if (error || !created) {
+                        showToast(`Match create error: ${error?.message || 'Unknown error'}`);
+                        break;
+                    }
+
+                    if (useActiveMeta && activeMatchSession) {
+                        activeMatchSession.id = created.id;
+                        activeMatchSession.shareSlug = created.share_slug;
+                        saveActiveMatchSession();
+                        if (inGameMode) renderMatchDashboardStats();
+                    }
+
+                    pendingMatchStrikeQueue.forEach(q => {
+                        if (!q.matchId && Boolean(q.forActiveSession) === targetGroupFlag) {
+                            q.matchId = created.id;
+                            q.payload.seconds_into_match = Math.max(0, q.strike_epoch - created.match_time_id);
+                        }
+                    });
+                    savePendingStrikeQueue();
+                }
+            }
+
+            const res = await upsertMatchStrikeToCloud(item.matchId, item.payload);
+            if (!res.ok) {
+                showToast(`Strike sync error: ${res.error?.message || 'Upload failed'}`);
+                break;
+            }
+
+            pendingMatchStrikeQueue.shift();
+            savePendingStrikeQueue();
+            updateMatchSyncBadge();
+
+            if (window.bleManager?.isConnected()) {
+                await window.bleManager.acknowledgeStrike(item.hwMatchTime || item.strike_epoch);
+            }
+        }
+    } finally {
+        isFlushingMatchStrikes = false;
+        updateMatchSyncBadge();
+    }
+}
+
+window.addEventListener('online', () => { flushPendingMatchStrikes(); });
+setInterval(() => {
+    if (pendingMatchStrikeQueue.length > 0 && navigator.onLine && currentUser) {
+        flushPendingMatchStrikes();
+    }
+}, 10000);
+
+async function startMatchSequence() {
+    const startEpoch = Math.floor(Date.now() / 1000);
+    const lawnSpeed  = parseFloat(document.getElementById('matchLawnSetup')?.value) || AppConfig.lawnSpeed || 10.0;
+    const targetDist = parseFloat(document.getElementById('matchDistSetup')?.value) || 10.0;
+    const twistTol   = parseFloat(document.getElementById('matchTwistSetup')?.value) || 0.53;
+    const visibility = document.getElementById('matchVisibilitySetup')?.value || 'private';
+    const opponent   = document.getElementById('matchOpponentSetup')?.value?.trim() || '';
+    const location   = document.getElementById('matchLocationSetup')?.value?.trim() || '';
+    const massG      = Math.round((AppConfig.massKg || 1.0) * 1000);
+
+    let cloudMatch = null;
+    if (currentUser) {
+        const { data, error } = await createCloudMatch({
+            matchTimeId: startEpoch,
+            lawnSpeed,
+            massG,
+            targetDistM: targetDist,
+            visibility,
+            location,
+            opponent,
+            isLive: true
+        });
+        if (error) {
+            showToast("Cloud offline — match will buffer locally until online.");
+        } else {
+            cloudMatch = data;
+        }
+    } else if (visibility !== 'private') {
+        showToast("Log in to broadcast live on leveledge.ai.");
+    }
+
+    const payload = [
+        75, // 'K'
+        startEpoch & 0xFF,
+        (startEpoch >>> 8) & 0xFF,
+        (startEpoch >>> 16) & 0xFF,
+        (startEpoch >>> 24) & 0xFF
+    ];
+    const success = await sendBleCommand(payload, true);
+    if (!success) {
+        if (cloudMatch?.id) await updateCloudMatchLiveState(cloudMatch.id, { is_live: false });
+        showToast("BLE Error starting match.");
+        return;
+    }
+
+    inGameMode = true;
+    appState = 7;
+    window.matchCalibrating = true;
+    window.matchAligned = false;
+    window.matchSwinging = false;
+
+    activeMatchSession = {
+        id: cloudMatch?.id || null,
+        shareSlug: cloudMatch?.share_slug || null,
+        visibility: cloudMatch?.visibility || visibility,
+        useLed: document.getElementById('matchLedToggle')?.checked ?? true,
+        location,
+        opponent,
+        startEpoch,
+        lawnSpeed,
+        targetDistM: targetDist,
+        twistTolDeg: twistTol,
+        massG,
+        sweetSpotCm: AppConfig.sweetSpot || 1.5,
+        headLengthCm: AppConfig.malletLengthCm || 27.6,
+        faceWidthCm: AppConfig.malletWidthCm || 6.0,
+        strikes: []
+    };
+    saveActiveMatchSession();
+
+    document.getElementById('game-mode-dashboard').classList.remove('hidden');
+    document.getElementById('control-panel')?.classList.add('hidden');
+    document.getElementById('ready-group').classList.add('hidden');
+    updateMatchDashboardStatus('calibrating');
+    renderMatchDashboardStats();
+    showToast("Preparing for match — wait for red light to go off.");
+}
+
+function handleMatchStrikePacket(s, isHistorical = false) {
+    const rawHwMatchTime = (s.matchID >>> 0);
+    const strikeEpoch = (rawHwMatchTime >= 1700000000) ? rawHwMatchTime : Math.floor(Date.now() / 1000);
+    const cfgR = (AppConfig.radiusInput || loadedRadius || 127) / 100.0;
+    const dynSpeedMps = (Number.isFinite(s.dynRadius) && s.dynRadius > 0.1 && cfgR > 0.05)
+        ? s.zVel * (s.dynRadius / cfgR)
+        : s.zVel;
+
+    const massG       = activeMatchSession?.massG        || Math.round((AppConfig.massKg || 1.0) * 1000);
+    const massKg      = massG / 1000.0;
+    const lawnSpeed   = activeMatchSession?.lawnSpeed    || AppConfig.lawnSpeed || 10.0;
+    const headLenCm   = activeMatchSession?.headLengthCm || AppConfig.malletLengthCm || 27.6;
+    const faceWidCm   = activeMatchSession?.faceWidthCm  || AppConfig.malletWidthCm  || 6.0;
+    const sweetSpotCm = activeMatchSession?.sweetSpotCm  || AppConfig.sweetSpot      || 1.5;
+    const twistTolDeg = activeMatchSession?.twistTolDeg  || parseFloat(document.getElementById('matchTwistSetup')?.value) || 0.53;
+
+    const hertzDwellMs = parseFloat(calculateTrueDwell(dynSpeedMps, s.peakG, massKg).toFixed(2));
+    const rawOffMm     = calculateOffCenterImpact(Math.abs(s.peakTwist || 0), dynSpeedMps, massG, headLenCm, faceWidCm);
+    const offCenterMm  = parseFloat(Math.abs(rawOffMm).toFixed(1));
+    const offCenterDir = offCenterMm < 2.0 ? 'C' : ((s.peakTwist || 0) > 0 ? 'R' : 'L');
+    const strikeX_cm   = offCenterDir === 'C' ? 0 : (offCenterDir === 'L' ? -(offCenterMm / 10.0) : (offCenterMm / 10.0));
+
+    let deflectionDeg = Math.abs(s.peakTwist || 0) * (hertzDwellMs / 1000.0);
+    if (strikeX_cm > 0) deflectionDeg = -deflectionDeg;
+    deflectionDeg = parseFloat(deflectionDeg.toFixed(2));
+
+    const faceToPathDeg = parseFloat((s.faceAngle || 0).toFixed(2));
+    const aoaDeg        = parseFloat((s.aoaAngle  || 0).toFixed(2));
+
+    const qThree     = mapFirmwareQuatToThree(s.q0, s.q1, s.q2, s.q3);
+    const euler      = new THREE.Euler().setFromQuaternion(qThree, 'YXZ');
+    const rawLeanDeg = THREE.MathUtils.radToDeg(euler.z);
+    const leanDeg    = Math.abs(rawLeanDeg) < 0.1 ? 0.0 : parseFloat(Math.abs(rawLeanDeg).toFixed(1));
+    const leanDir    = rawLeanDeg > 0.1 ? 'L' : (rawLeanDeg < -0.1 ? 'R' : '');
+
+    const estDistM        = parseFloat(calculateEstimatedDistance(dynSpeedMps, massKg, lawnSpeed).toFixed(2));
+    const launchBudgetDeg = (0.80 * Math.abs(faceToPathDeg)) + (0.40 * Math.abs(deflectionDeg));
+    const isGoodStrike    = !s.faultDetected && (offCenterMm <= sweetSpotCm * 10.0) && (launchBudgetDeg <= twistTolDeg);
+
+    const belongsToActiveMatch = Boolean(
+        activeMatchSession &&
+        (!isHistorical || Math.abs(strikeEpoch - activeMatchSession.startEpoch) < 21600)
+    );
+    const secondsIntoMatch = belongsToActiveMatch
+        ? Math.max(0, strikeEpoch - activeMatchSession.startEpoch)
+        : 0;
+
+    const strikeRow = {
+        strike_epoch: strikeEpoch,
+        seconds_into_match: secondsIntoMatch,
+        z_vel: parseFloat(dynSpeedMps.toFixed(3)),
+        dyn_radius_cm: (s.dynRadius && s.dynRadius > 0.1) ? parseFloat((s.dynRadius * 100.0).toFixed(1)) : null,
+        peak_g: parseFloat((s.peakG || 0).toFixed(2)),
+        peak_twist: parseFloat((s.peakTwist || 0).toFixed(1)),
+        face_angle: faceToPathDeg,
+        face_to_path_deg: faceToPathDeg,
+        aoa_deg: aoaDeg,
+        lean_deg: leanDeg,
+        lean_dir: leanDir,
+        off_center_mm: offCenterMm,
+        off_center_dir: offCenterDir,
+        deflection_deg: deflectionDeg,
+        est_dist_m: estDistM,
+        dwell_ms: hertzDwellMs,
+        back_arc_cm: parseFloat((s.backArc || 0).toFixed(1)),
+        backswing_time_ms: s.backswingTime || 0,
+        downward_swing_time: s.downwardSwingTime || 0,
+        decel_factor: s.decelFactor ?? 0,
+        fault_detected: !!s.faultDetected,
+        is_good_strike: isGoodStrike,
+        q0: s.q0, q1: s.q1, q2: s.q2, q3: s.q3
+    };
+
+    const alreadyInSession = belongsToActiveMatch &&
+        activeMatchSession.strikes.some(st => st.strike_epoch === strikeEpoch);
+    const alreadyQueued = pendingMatchStrikeQueue.some(q => q.strike_epoch === strikeEpoch);
+
+    if (alreadyInSession && !alreadyQueued && currentUser) {
+        if (rawHwMatchTime > 0) window.bleManager?.acknowledgeStrike(rawHwMatchTime);
+        return;
+    }
+
+    if (belongsToActiveMatch && !alreadyInSession) {
+        activeMatchSession.strikes.push(strikeRow);
+        activeMatchSession.strikes.sort((a, b) => a.strike_epoch - b.strike_epoch);
+        saveActiveMatchSession();
+        if (inGameMode) renderMatchDashboardStats();
+    }
+
+    if (!isHistorical && inGameMode && document.getElementById('matchAudioToggle')?.checked) {
+        if (s.faultDetected) playDoubleBeep();
+        else if (isGoodStrike) playSuccessSound();
+    }
+
+    if (!alreadyQueued) {
+        pendingMatchStrikeQueue.push({
+            strike_epoch: strikeEpoch,
+            hwMatchTime: rawHwMatchTime || strikeEpoch,
+            matchId: belongsToActiveMatch ? (activeMatchSession.id || null) : null,
+            forActiveSession: belongsToActiveMatch,
+            payload: strikeRow,
+            meta: {
+                startEpoch: activeMatchSession?.startEpoch || strikeEpoch,
+                lawnSpeed,
+                massG,
+                targetDistM: activeMatchSession?.targetDistM || 10.0,
+                visibility: activeMatchSession?.visibility || 'private',
+                location: activeMatchSession?.location || '',
+                opponent: activeMatchSession?.opponent || ''
+            }        });
+        savePendingStrikeQueue();
+    }
+
+    flushPendingMatchStrikes();
 }
 
 document.getElementById('menuToggleBtn').onclick = () => { document.getElementById('menu-drawer').classList.toggle('open'); };
@@ -305,18 +772,18 @@ let activePanelMode = 'history'; // Tracks which view is currently injected into
 
 function setPanelContent(mode) {
     activePanelMode = mode;
-    if (mode === 'history') {
-        document.getElementById('training-tab-content').classList.remove('hidden');
-        document.getElementById('cloud-training-tab-content').classList.add('hidden');
-        document.getElementById('match-tab-content').classList.add('hidden');
-    } else {
-        document.getElementById('training-tab-content').classList.add('hidden');
-        document.getElementById('cloud-training-tab-content').classList.remove('hidden');
-        document.getElementById('match-tab-content').classList.remove('hidden');
-        
-        // Fetch fresh cloud data if applicable
+    const trainingEl  = document.getElementById('training-tab-content');
+    const analyticsEl = document.getElementById('cloud-training-tab-content');
+    const matchEl     = document.getElementById('match-tab-content');
+
+    trainingEl?.classList.toggle('hidden', mode !== 'history');
+    analyticsEl?.classList.toggle('hidden', mode !== 'analytics');
+    matchEl?.classList.toggle('hidden', mode !== 'matches');
+
+    if (mode === 'matches') {
+        fetchCloudMatches();
+    } else if (mode === 'analytics') {
         if (currentUser) {
-            fetchCloudMatches();
             if (AppConfig.isSubscribed) {
                 fetchCloudTraining();
             } else {
@@ -344,8 +811,8 @@ function togglePanelState(targetMode) {
     if (isOpen && activePanelMode === targetMode) {
         // Close it if they click the same button that is already open
         if (window.innerWidth <= 768) {
-            panel.classList.remove('mobile-open'); 
-            controlPanel?.classList.remove('hidden');
+            panel.classList.remove('mobile-open');
+            if (!inGameMode) controlPanel?.classList.remove('hidden');
         } else {
             panel.classList.add('desktop-closed');
         }
@@ -363,19 +830,25 @@ function togglePanelState(targetMode) {
 
 document.getElementById('topToggleHistoryBtn').onclick = () => togglePanelState('history');
 document.getElementById('topToggleAnalyticsBtn').onclick = () => togglePanelState('analytics');
+document.getElementById('topToggleMatchesBtn').onclick = () => togglePanelState('matches');
+document.getElementById('refreshMatchesBtn')?.addEventListener('click', () => fetchCloudMatches());
 
 // Experimental gating fallback for matches
 function updateExperimentalFeatures() {
     const isExperimental = document.getElementById('experimentalCheck')?.checked || false;
     const matchBtn = document.getElementById('openMatchModalBtn');
+    const matchToggleBtn = document.getElementById('topToggleMatchesBtn');
     const matchContent = document.getElementById('match-tab-content');
 
     if (isExperimental) {
-        if (matchBtn) matchBtn.style.display = ''; 
+        if (matchBtn) matchBtn.style.display = '';
+        if (matchToggleBtn) matchToggleBtn.style.display = '';
         if (matchContent) matchContent.style.display = '';
     } else {
         if (matchBtn) matchBtn.style.display = 'none';
+        if (matchToggleBtn) matchToggleBtn.style.display = 'none';
         if (matchContent) matchContent.style.display = 'none';
+        if (activePanelMode === 'matches') setPanelContent('history');
     }
 }
 // -------------------------------------------
@@ -583,7 +1056,7 @@ const playerSettingsElements = [
     'darkThemeCheck', 'soundCheck', 'flipViewCheck', 'floorGridToggle', 'verticalGridToggle',
     'optimumArcToggle', 'hideBackswingCheck', 'metronomeCheck', 'metronomeBpm',
     'audioThreshInput', 'practiceInput', 'trainerDistSetup', 'trainerTwistSetup', 'singleSwingCheck',
-    'matchLedToggle', 'matchAudioToggle', 'matchDistSetup', 'matchTwistSetup', 'matchLawnSetup',
+    'matchLedToggle', 'matchAudioToggle', 'matchDistSetup', 'matchTwistSetup', 'matchLawnSetup', 'matchVisibilitySetup',
     'experimentalCheck', 'showCloudDataCheck'
 ];
 
@@ -802,7 +1275,14 @@ supabaseClient.auth.onAuthStateChange((event, session) => {
                             window.bleManager.deviceName,
                             window.bleManager.hardwareProfile
                         );
+                        if (window.bleManager.firmwareVersion) {
+                            await saveActiveMalletFirmwareVersion(
+                                window.bleManager.firmwareVersion,
+                                window.bleManager.deviceMac
+                            );
+                        }
                     }
+                    flushPendingMatchStrikes();
                 });
             }
         }
@@ -2171,13 +2651,32 @@ document.getElementById('btnWipeData').addEventListener('click', async () => {
 });
 
 document.getElementById('endGameModeBtn').onclick = async () => {
-    let success = await sendBleCommand([76]);
-    if (success) {
-        inGameMode = false;
-        document.getElementById('game-mode-dashboard').classList.add('hidden');
-        document.getElementById('ready-group').classList.remove('hidden');
-        showToast("On-Course Match Ended.");
+    if (window.bleManager?.isConnected()) {
+        await sendBleCommand([76], true); // 'L'
     }
+    await flushPendingMatchStrikes();
+
+    if (activeMatchSession?.id && currentUser) {
+        await updateCloudMatchLiveState(activeMatchSession.id, { is_live: false });
+    }
+
+    activeMatchSession = null;
+    saveActiveMatchSession();
+
+    inGameMode = false;
+    window.matchCalibrating = false;
+    window.matchAligned = false;
+    window.matchSwinging = false;
+    appState = window.bleManager?.isConnected() ? 1 : 0;
+
+    document.getElementById('game-mode-dashboard').classList.add('hidden');
+    document.getElementById('control-panel')?.classList.remove('hidden');
+    if (window.bleManager?.isConnected()) {
+        document.getElementById('ready-group').classList.remove('hidden');
+    } else {
+        document.getElementById('connect-group')?.classList.remove('hidden');
+    }
+    showToast("On-Course Match Ended.");
 };
 
 document.getElementById('pauseBtn').onclick = () => { 
@@ -2824,14 +3323,7 @@ document.getElementById('closeAiCoachBtn').onclick = () => {
 };
 
 function handleHistoricalStrike(s) {
-    downloadedHistory.push({ 
-        matchID: s.matchID, 
-        secondsIntoMatch: s.secondsIntoMatch, 
-        exactTime: new Date((s.matchID + s.secondsIntoMatch) * 1000).toLocaleString([], { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' }), 
-        peakG: s.peakG, peakTwist: s.peakTwist, dwell: s.dwell, zVel: s.zVel, dynRadius: s.dynRadius, 
-        q0: s.q0, q1: s.q1, q2: s.q2, q3: s.q3, timestamp: s.timestamp,
-        downwardSwingTime: s.downwardSwingTime, decelFactor: s.decelFactor
-    }); 
+    handleMatchStrikePacket(s, true);
 }
 
 function computeDualSpeedMetrics(dynSpeedMps, dynRadiusM) {
@@ -2845,6 +3337,11 @@ function computeDualSpeedMetrics(dynSpeedMps, dynRadiusM) {
 }
 
 function handleLiveStrike(s) {
+    if (inGameMode) {
+        handleMatchStrikePacket(s, false);
+        return;
+    }
+
     const cfgR = (AppConfig.radiusInput || loadedRadius || 127) / 100.0;
     if (Number.isFinite(s.dynRadius) && s.dynRadius > 0.1 && cfgR > 0.05) {
         s.zVel = s.zVel * (s.dynRadius / cfgR);
@@ -2865,15 +3362,6 @@ function handleLiveStrike(s) {
     const dualStrike = computeDualSpeedMetrics(pristineVel, dynRadiusM);
     window.lastHudSpeedCast = { isStrike: true, passSpeed: pristineVel, dynRadius: dynRadiusM, dynSpeed: dualStrike.dynSpeed, dynDist: dualStrike.dynDist };
     renderDiagnosticHUD();
-    
-    if (inGameMode) {
-        gmStrokeCount++; document.getElementById('gm-stroke-count').innerText = gmStrokeCount;
-        let estDist = calculateEstimatedDistance(pristineVel, AppConfig.massKg, AppConfig.lawnSpeed);
-        let twistStr = (s.faceAngle > 0 ? '+' : '') + (s.faceAngle || 0).toFixed(1) + '°';
-        let faultBadge = s.faultDetected ? `<div class="text-danger font-800 mt-2">⚠️</div>` : ``;
-        document.getElementById('gm-latest-stats').innerHTML = `<div class="text-muted mb-2 uppercase" style="font-size:0.85rem;">LATEST STRIKE</div><div>Speed: <span class="text-main font-800">${(pristineVel * 3.6).toFixed(1)}</span> kph</div><div>Face: <span class="text-warning font-800">${twistStr}</span></div><div>Est Dist: <span class="text-accent font-800">${estDist.toFixed(0)}</span> m</div>${faultBadge}<div class="mt-2 text-muted" style="font-size:0.75rem;">Quickly twist clockwise to arm next shot.</div>`;
-        return; 
-    }
 
     let iQuat = mapFirmwareQuatToThree(s.q0, s.q1, s.q2, s.q3);
     window.pristineImpactQuat_m8 = iQuat.clone();
@@ -3086,33 +3574,24 @@ function handleParsedTelemetry(t) {
     let currentPivotLift = extension;
 
     if (inGameMode) {
-        if (t.gameSubState >= 3 && !window.matchAligned) {
-            window.matchAligned = true;
-            showToast("Match Target Locked!");
-            playBeep(1000, 0.3); // Plays a quick, pleasant beep when aligned
-        } else if (t.gameSubState < 3 && window.matchAligned) {
-            window.matchAligned = false;
-            window.matchSwinging = false;
-            clearImpactLasers();
-            rawTracePoints.length = 0;
-            updateSmoothTrail(0);
-        }
-
-        if (!window.matchAligned && !window.matchSwinging && castData.length === 0) {
-            let statsEl = document.getElementById('gm-latest-stats');
-            
-            // SubState 2 is GAME_READY_PULSE (The 3-second alignment window)
-            if (t.gameSubState === 2) {
-                statsEl.innerHTML = "<span class='text-danger font-800' style='font-size:1.1rem; text-transform:uppercase;'>Armed (Pulsing Red)</span><br><span style='font-size:0.85rem; color:var(--text-muted);'>Hold flat behind ball for 3 seconds...</span>";
-            } 
-            // SubState 0 is GAME_DORMANT (Asleep)
-            else if (t.gameSubState === 0) {
-                // If they twist to disarm, or the timer fails, reset the text
-                if (statsEl.innerHTML.includes("Armed")) {
-                    statsEl.innerHTML = "Awaiting Next Strike...<br><span style='font-size:0.75rem; color:var(--text-muted); font-weight:normal;'>Quickly twist shaft clockwise to arm mallet.</span>";
+        if (t.isGameMode && t.gameSubState === 1) {
+            if (!window.matchCalibrating) {
+                window.matchCalibrating = true;
+                updateMatchDashboardStatus('calibrating');
+            }
+        } else if (t.isGameMode && t.gameSubState === 0) {
+            if (window.matchCalibrating) {
+                window.matchCalibrating = false;
+                updateMatchDashboardStatus('active');
+                renderMatchDashboardStats();
+                if (document.getElementById('matchAudioToggle')?.checked) {
+                    playBeep(1000, 0.25);
                 }
+                showToast("Red light off — Match Active!");
             }
         }
+        prevMagnitude = magnitude;
+        return; // Skip 3D Swing Trainer processing during passive Match Mode
     }
 
     if (appState === 2) {
@@ -4433,7 +4912,10 @@ window.bleManager.onStateChange = async (isConnected, name, mac, flashProfile) =
         appState = 0; 
         if (activeMallet && window.applyMalletToUI) window.applyMalletToUI(activeMallet, false);
         showToast("Mallet disconnected");
-        if (inGameMode) { showToast("Mallet disconnected, but match tracking continues offline."); }
+        if (inGameMode) {
+            updateMatchDashboardStatus('offline');
+            showToast("Mallet disconnected — strikes will buffer on mallet until reconnect.");
+        }
     } else {
         setScreenWakeLock(true);
         const bleName = name || window.bleManager.deviceName || "LVE Mallet";
@@ -4445,7 +4927,7 @@ window.bleManager.onStateChange = async (isConnected, name, mac, flashProfile) =
       
         let connectGrp = document.getElementById('connect-group');
         if (connectGrp) connectGrp.classList.add('hidden');
-        document.getElementById('ready-group').classList.remove('hidden');
+        if (!inGameMode) document.getElementById('ready-group').classList.remove('hidden');
         
         document.getElementById('powerOffBtn').classList.remove('hidden');
         document.getElementById('battery-display').classList.remove('hidden'); 
@@ -4464,12 +4946,44 @@ window.bleManager.onStateChange = async (isConnected, name, mac, flashProfile) =
             swingStateTxt.className = "text-accent text-center font-bold mb-4"; 
         }
 
+        const nowSec = Math.floor(Date.now() / 1000);
+        const canResumeMatch = inGameMode || (activeMatchSession && (nowSec - activeMatchSession.startEpoch) < 21600);
+
+        if (canResumeMatch && activeMatchSession) {
+            document.getElementById('ledGuidanceCheck').checked = activeMatchSession.useLed ?? true;
+            document.getElementById('twistToleranceInput').value = activeMatchSession.twistTolDeg ?? 0.53;
+            document.getElementById('lawnSpeedInput').value = activeMatchSession.lawnSpeed ?? 10.0;
+            updateLawnSpeedLabel();
+            syncAppConfig();
+        }
+
         await syncConfigurationToMallet();
+
         if (inGameMode) {
-            await window.bleManager.sendCommand([75]);
+            document.getElementById('control-panel')?.classList.add('hidden');
+            await window.bleManager.sendCommand([75], true); // 1-byte 'K': resume without recalibrating
+            updateMatchDashboardStatus(window.matchCalibrating ? 'calibrating' : 'active');
+            renderMatchDashboardStats();
+        } else if (canResumeMatch) {
+            // Seamlessly resume active match after a browser tab refresh (< 6 hours old)
+            inGameMode = true;
+            appState = 7;
+            window.matchCalibrating = false;
+            document.getElementById('ready-group').classList.add('hidden');
+            document.getElementById('control-panel')?.classList.add('hidden');
+            document.getElementById('game-mode-dashboard').classList.remove('hidden');
+            await window.bleManager.sendCommand([75], true);
+            updateMatchDashboardStatus('active');
+            renderMatchDashboardStats();
+            showToast("Resumed active on-course match.");
         } else {
+            if (activeMatchSession) {
+                activeMatchSession = null;
+                saveActiveMatchSession();
+            }
             await window.bleManager.sendCommand([76]);
         }
+        flushPendingMatchStrikes();
         showToast(`Connected to ${displayTitle} (${mac})`);
     }
 };
@@ -4502,6 +5016,11 @@ window.bleManager.onBatteryUpdate = (voltage_mV, isCharging, availStrikes, isCha
     window.lveBatteryPct = calculatedPct + "%";
     window.lveIsCharging = isCharging ? "YES" : (isCharged ? "FULL" : "NO");
 
+    const storageEl = document.getElementById('about-storage-display');
+    if (storageEl && availStrikes !== undefined) {
+        storageEl.innerText = `${availStrikes} / 816 free`;
+    }
+
     const batteryDisplay = document.getElementById('battery-display');
     batteryDisplay.classList.remove('hidden');
 
@@ -4517,11 +5036,13 @@ window.bleManager.onBatteryUpdate = (voltage_mV, isCharging, availStrikes, isCha
     }
 };
 
-window.bleManager.onFirmwareVersion = (ver) => {
+window.bleManager.onFirmwareVersion = async (ver) => {
     let aboutFw = document.getElementById('about-fw-display');
     if (aboutFw) aboutFw.innerText = ver;
     let modalFw = document.getElementById('fwModalCurrent');
     if (modalFw && ver) modalFw.innerText = ver;
+
+    await saveActiveMalletFirmwareVersion(ver, window.bleManager.deviceMac);
 };
 
 function renderDiagnosticHUD(t = window.lastHudTelemetry) {
@@ -4605,10 +5126,14 @@ window.bleManager.onError = showToast;
 document.getElementById('btToggleBtn').addEventListener('click', () => window.bleManager.connect());
 document.getElementById('connectMalletBtn').addEventListener('click', () => window.bleManager.connect());
 
+let matchBatteryPollTick = 0;
 setInterval(() => {
     if (window.bleManager && window.bleManager.device && window.bleManager.device.gatt.connected) {
-        if (appState === 1) { 
-            sendBleCommand([80]); // 'P'
+        if (appState === 1) {
+            sendBleCommand([80]); // 'P' every 10s when Idle
+        } else if (appState === 7 && !window.matchCalibrating) {
+            matchBatteryPollTick = (matchBatteryPollTick + 1) % 6;
+            if (matchBatteryPollTick === 0) sendBleCommand([80]); // 'P' every 60s in Match Mode
         }
     }
 }, 10000);

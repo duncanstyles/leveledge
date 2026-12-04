@@ -42,11 +42,13 @@ class LevelEdgeBLEManager {
         this.intentionalDisconnect = false;
         this.reconnectInterval = null;
         this._isConnecting = false;
+        this._hasConnectedOnce = false;
         this._gattQueue = Promise.resolve();
 
         // --- Bound Handlers for Event Listener Cleanups ---
         this._boundParseTelemetry = this._parseTelemetryPacket.bind(this);
         this._boundParseStrike = this._parseStrikePacket.bind(this);
+        this._boundHandleDisconnect = this._handleDisconnect.bind(this);
     }
 
     isConnected() {
@@ -86,54 +88,89 @@ class LevelEdgeBLEManager {
 
         try {
             await this._enqueueGatt(async () => {
-                this.server = await this.device.gatt.connect();
-                const service = await this.server.getPrimaryService(this.SERVICE_UUID);
+                const MAX_ATTEMPTS = 3;
+                let lastErr = null;
 
-                // 1. Read unique hardware BLE MAC address from identityChar (19B30005)
-                try {
-                    const identityChar = await service.getCharacteristic(this.IDENTITY_UUID);
-                    const idView = await identityChar.readValue();
-                    const rawMac = new TextDecoder().decode(idView).replace(/\0/g, '').trim().toUpperCase();
-                    this.deviceMac = rawMac || this.device.id || this.deviceName;
-                } catch (e) {
-                    console.warn("Could not read identityChar, falling back to device name:", e);
-                    this.deviceMac = this.deviceName.toUpperCase();
+                for (let attempt = 1; attempt <= MAX_ATTEMPTS; attempt++) {
+                    try {
+                        if (attempt > 1) {
+                            if (this.device.gatt.connected) {
+                                try { this.device.gatt.disconnect(); } catch (e) {}
+                            }
+                            await new Promise(r => setTimeout(r, 400));
+                        }
+
+                        this.server = await this.device.gatt.connect();
+                        // Allow nRF52840 / OS GATT stack to settle before service discovery
+                        await new Promise(r => setTimeout(r, 200));
+
+                        if (!this.device.gatt.connected) {
+                            throw new Error("GATT Server disconnected during handshake.");
+                        }
+
+                        const service = await this.server.getPrimaryService(this.SERVICE_UUID);
+
+                        // 1. Read unique hardware BLE MAC address from identityChar (19B30005)
+                        try {
+                            const identityChar = await service.getCharacteristic(this.IDENTITY_UUID);
+                            const idView = await identityChar.readValue();
+                            const rawMac = new TextDecoder().decode(idView).replace(/\0/g, '').trim().toUpperCase();
+                            this.deviceMac = rawMac || this.device.id || this.deviceName;
+                        } catch (e) {
+                            console.warn("Could not read identityChar, falling back to device name:", e);
+                            this.deviceMac = this.deviceName.toUpperCase();
+                        }
+
+                        // 2. Bind Calibration & 48-Byte Flash Profile characteristics
+                        try {
+                            this.calibrationChar = await service.getCharacteristic(this.CALIBRATION_UUID);
+                        } catch (e) {
+                            this.calibrationChar = null;
+                        }
+
+                        try {
+                            this.profileChar = await service.getCharacteristic(this.PROFILE_UUID);
+                            const dv = await this.profileChar.readValue();
+                            this.hardwareProfile = this._parseProfileDataView(dv);
+                        } catch (e) {
+                            console.warn("Firmware does not expose 19B30007 profileChar:", e);
+                            this.profileChar = null;
+                            this.hardwareProfile = null;
+                        }
+
+                        // 3. Subscribe to notifications
+                        const telemetryChar = await service.getCharacteristic(this.TELEMETRY_UUID);
+                        await telemetryChar.startNotifications();
+                        telemetryChar.removeEventListener('characteristicvaluechanged', this._boundParseTelemetry);
+                        telemetryChar.addEventListener('characteristicvaluechanged', this._boundParseTelemetry);
+
+                        const strikeChar = await service.getCharacteristic(this.STRIKE_UUID);
+                        await strikeChar.startNotifications();
+                        strikeChar.removeEventListener('characteristicvaluechanged', this._boundParseStrike);
+                        strikeChar.addEventListener('characteristicvaluechanged', this._boundParseStrike);
+
+                        this.commandChar = await service.getCharacteristic(this.COMMAND_UUID);
+
+                        this._lastRawTs = -1;
+                        this._tsOffset = 0;
+                        lastErr = null;
+                        break;
+                    } catch (err) {
+                        lastErr = err;
+                        console.warn(`BLE GATT setup attempt ${attempt}/${MAX_ATTEMPTS} failed:`, err.message);
+                    }
                 }
 
-                // 2. Bind Calibration & 48-Byte Flash Profile characteristics
-                try {
-                    this.calibrationChar = await service.getCharacteristic(this.CALIBRATION_UUID);
-                } catch (e) {
-                    this.calibrationChar = null;
+                if (lastErr) {
+                    // Explicitly release the OS link so the mallet doesn't stay stuck "connected"
+                    if (this.device?.gatt?.connected) {
+                        try { this.device.gatt.disconnect(); } catch (e) {}
+                    }
+                    throw lastErr;
                 }
-
-                try {
-                    this.profileChar = await service.getCharacteristic(this.PROFILE_UUID);
-                    const dv = await this.profileChar.readValue();
-                    this.hardwareProfile = this._parseProfileDataView(dv);
-                } catch (e) {
-                    console.warn("Firmware does not expose 19B30007 profileChar:", e);
-                    this.profileChar = null;
-                    this.hardwareProfile = null;
-                }
-
-                // 3. Subscribe to notifications
-                const telemetryChar = await service.getCharacteristic(this.TELEMETRY_UUID); 
-                await telemetryChar.startNotifications(); 
-                telemetryChar.removeEventListener('characteristicvaluechanged', this._boundParseTelemetry);
-                telemetryChar.addEventListener('characteristicvaluechanged', this._boundParseTelemetry);
-
-                const strikeChar = await service.getCharacteristic(this.STRIKE_UUID); 
-                await strikeChar.startNotifications(); 
-                strikeChar.removeEventListener('characteristicvaluechanged', this._boundParseStrike);
-                strikeChar.addEventListener('characteristicvaluechanged', this._boundParseStrike);
-
-                this.commandChar = await service.getCharacteristic(this.COMMAND_UUID);
-
-                this._lastRawTs = -1;
-                this._tsOffset = 0;
             });
 
+            this._hasConnectedOnce = true;
             if (this.onStateChange) {
                 this.onStateChange(true, this.deviceName, this.deviceMac, this.hardwareProfile);
             }
@@ -248,9 +285,11 @@ class LevelEdgeBLEManager {
             });
 
             this.deviceName = this.device.name || "LVE Mallet";
-            this.device.addEventListener('gattserverdisconnected', () => this._handleDisconnect());
-            
+            this.device.removeEventListener('gattserverdisconnected', this._boundHandleDisconnect);
+            this.device.addEventListener('gattserverdisconnected', this._boundHandleDisconnect);
+
             this.intentionalDisconnect = false;
+            this._hasConnectedOnce = false;
             await this._setupGATT();
 
         } catch (error) {
@@ -280,9 +319,14 @@ class LevelEdgeBLEManager {
         this.hardwareProfile = null;
         this.firmwareVersion = null;
 
-        if (this.onStateChange) this.onStateChange(false, null, disconnectedMac, null);
-        
-        if (!this.intentionalDisconnect && this.device) {
+        // Ignore transient drops while _setupGATT() is mid-retry
+        if (this._isConnecting) return;
+
+        if (this._hasConnectedOnce && this.onStateChange) {
+            this.onStateChange(false, null, disconnectedMac, null);
+        }
+
+        if (!this.intentionalDisconnect && this.device && this._hasConnectedOnce) {
             this._autoReconnect();
         }
     }
@@ -327,6 +371,23 @@ class LevelEdgeBLEManager {
                 return false;
             }
         });
+    }
+
+    /**
+     * Sends a 5-byte end-to-end Supabase confirmation ACK ('A' + 4-byte strike matchTime)
+     * so the mallet can clear the strike from RAM / mark its NVMC slot synced.
+     */
+    async acknowledgeStrike(hwMatchTime) {
+        if (!this.isConnected() || !Number.isFinite(hwMatchTime) || hwMatchTime <= 0) return false;
+        const ts = Math.floor(hwMatchTime) >>> 0;
+        const payload = [
+            65, // 'A'
+            ts & 0xFF,
+            (ts >>> 8) & 0xFF,
+            (ts >>> 16) & 0xFF,
+            (ts >>> 24) & 0xFF
+        ];
+        return await this.sendCommand(payload, true);
     }
 
     // --- INTERNAL PARSERS ---
