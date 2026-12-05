@@ -19,7 +19,10 @@
         });
     </script>
 
-    <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Cpolyline points='25,20 25,80 75,80' fill='none' stroke='%2338bdf8' stroke-width='12' stroke-linecap='round' stroke-linejoin='round'/%3E%3Cline x1='45' y1='20' x2='75' y2='20' stroke='%2338bdf8' stroke-width='12' stroke-linecap='round'/%3E%3Cline x1='55' y1='50' x2='65' y2='50' stroke='%2338bdf8' stroke-width='12' stroke-linecap='round'/%3E%3C/svg%3E" type="image/svg+xml">
+    <div class="brand flex items-center gap-2">
+            <img src="images/leveledge_logo.svg" alt="LevelEdge AI logo" width="26" height="26" style="display: block;">
+            <span class="brand-text">LevelEdge AI</span>
+        </div>
     
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -34,8 +37,97 @@
     <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
     <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
     <script src="https://cdn.jsdelivr.net/npm/jszip@3.10.1/dist/jszip.min.js"></script>
+    <style>
+        #app-auth-gate {
+            position: fixed;
+            inset: 0;
+            z-index: 9999;
+            background: var(--bg-base, #0f172a);
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            padding: 20px;
+            box-sizing: border-box;
+        }
+        #app-auth-gate.unlocked {
+            display: none;
+        }
+        .gate-card {
+            width: 100%;
+            max-width: 400px;
+            background: var(--bg-panel, #1e293b);
+            border: 1px solid var(--border-color, rgba(148, 163, 184, 0.25));
+            border-radius: var(--radius-lg, 14px);
+            padding: 28px;
+            box-shadow: var(--shadow-lg, 0 20px 40px rgba(0, 0, 0, 0.25));
+            box-sizing: border-box;
+        }
+        .gate-header {
+            display: flex;
+            align-items: center;
+            gap: 12px;
+            margin-bottom: 14px;
+        }
+        .gate-header img {
+            width: 40px;
+            height: 40px;
+            border-radius: 9px;
+            display: block;
+            flex-shrink: 0;
+        }
+        .gate-form {
+            display: flex;
+            flex-direction: column;
+            gap: 14px;
+            margin-top: 16px;
+        }
+        .gate-status {
+            font-family: var(--font-mono, monospace);
+            font-size: 0.8rem;
+            min-height: 20px;
+            text-align: center;
+        }
+    </style>
 </head>
 <body>
+
+    <!-- FULL-SCREEN AUTH GATE (Hidden automatically once session is verified) -->
+    <div id="app-auth-gate" role="dialog" aria-modal="true" aria-labelledby="gateTitle">
+        <div class="gate-card">
+            <div class="gate-header">
+                <img src="images/leveledge_icon.svg" alt="LevelEdge AI icon">
+                <div>
+                    <div class="font-mono text-accent font-bold" style="font-size: 0.7rem; text-transform: uppercase; letter-spacing: 0.06em;">Kinematics System</div>
+                    <h2 id="gateTitle" style="margin: 2px 0 0; font-size: 1.15rem; color: var(--text-main);">Sign in to LevelEdge AI</h2>
+                </div>
+            </div>
+
+            <div id="gateCheckingMsg" class="font-mono text-muted" style="font-size: 0.84rem; padding: 12px 0;">
+                Verifying session...
+            </div>
+
+            <div id="gateLoginWrap" class="hidden">
+                <p class="text-muted" style="margin: 0; font-size: 0.85rem; line-height: 1.5;">
+                    Sign in with your LevelEdge account to access the Kinematics System.
+                </p>
+
+                <form id="gateAuthForm" class="gate-form">
+                    <div class="setting-item">
+                        <label for="gateEmail">Email Address</label>
+                        <input type="email" id="gateEmail" placeholder="you@example.com" autocomplete="email" required>
+                    </div>
+                    <div class="setting-item">
+                        <label for="gatePassword">Password</label>
+                        <input type="password" id="gatePassword" placeholder="Enter your password" autocomplete="current-password" required>
+                    </div>
+
+                    <button id="gateSubmitBtn" type="submit" class="btn-primary">LOG IN</button>
+                    <button id="gateCancelBtn" type="button" class="drawer-btn justify-center">Back to LevelEdge Home</button>
+                    <div id="gateStatus" class="gate-status text-muted" aria-live="polite"></div>
+                </form>
+            </div>
+        </div>
+    </div>
 
     <header id="top-bar">
         <button id="menuToggleBtn" class="icon-btn">
@@ -906,6 +998,98 @@
         </div>
     </div>
 </dialog>
+
+    <script>
+        (async function enforceAppAuth() {
+            const LANDING_URL = 'index.html';
+            const SUPABASE_URL = 'https://ymqqthvgfsrdmairukfi.supabase.co';
+            const SUPABASE_ANON_KEY = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InltcXF0aHZnZnNyZG1haXJ1a2ZpIiwicm9sZSI6ImFub24iLCJpYXQiOjE3ODM3NjIxMjQsImV4cCI6MjA5OTMzODEyNH0.IXf5VkCCVgBBRzmfD4BLOq_xNEcyhcySmDySq677E-E';
+
+            const gateEl = document.getElementById('app-auth-gate');
+            const checkingEl = document.getElementById('gateCheckingMsg');
+            const loginWrap = document.getElementById('gateLoginWrap');
+            const form = document.getElementById('gateAuthForm');
+            const emailEl = document.getElementById('gateEmail');
+            const passEl = document.getElementById('gatePassword');
+            const submitBtn = document.getElementById('gateSubmitBtn');
+            const cancelBtn = document.getElementById('gateCancelBtn');
+            const statusEl = document.getElementById('gateStatus');
+
+            let appUnlocked = false;
+
+            function redirectToLanding() {
+                window.location.replace(LANDING_URL);
+            }
+
+            function unlockApp() {
+                appUnlocked = true;
+                gateEl?.classList.add('unlocked');
+            }
+
+            if (!window.supabase) {
+                redirectToLanding();
+                return;
+            }
+
+            const sb = window.supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
+
+            // Redirect back to the landing page if the user signs out while inside the app
+            sb.auth.onAuthStateChange((event) => {
+                if (event === 'PASSWORD_RECOVERY') {
+                    unlockApp();
+                } else if (event === 'SIGNED_OUT' && appUnlocked) {
+                    redirectToLanding();
+                }
+            });
+
+            // Check for an existing Supabase session on load
+            try {
+                const { data: { session }, error } = await sb.auth.getSession();
+                if (!error && session) {
+                    unlockApp();
+                    return;
+                }
+            } catch (err) {
+                console.error('Auth gate session check failed:', err);
+                redirectToLanding();
+                return;
+            }
+
+            // No active session: reveal login form inside the gate
+            checkingEl?.classList.add('hidden');
+            loginWrap?.classList.remove('hidden');
+            setTimeout(() => emailEl?.focus(), 60);
+
+            cancelBtn?.addEventListener('click', redirectToLanding);
+
+            form?.addEventListener('submit', async (e) => {
+                e.preventDefault();
+                const email = emailEl.value.trim();
+                const password = passEl.value;
+                if (!email || !password) return;
+
+                submitBtn.disabled = true;
+                submitBtn.innerText = 'SIGNING IN...';
+                statusEl.className = 'gate-status text-muted';
+                statusEl.innerText = 'Verifying credentials...';
+
+                try {
+                    const { data, error } = await sb.auth.signInWithPassword({ email, password });
+                    if (error || !data?.session) throw (error || new Error('Authentication failed'));
+
+                    statusEl.className = 'gate-status text-success';
+                    statusEl.innerText = 'Signed in — loading Kinematics System...';
+                    // Reload so main.js boots with the verified Supabase session
+                    window.location.reload();
+                } catch (err) {
+                    console.error('App login failed:', err);
+                    statusEl.className = 'gate-status text-danger';
+                    statusEl.innerText = 'Login failed — returning to LevelEdge AI...';
+                    setTimeout(redirectToLanding, 1400);
+                }
+            });
+        })();
+    </script>
 
 </body>
 </html>

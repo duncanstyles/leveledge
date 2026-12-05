@@ -673,6 +673,79 @@
             color: var(--accent-primary);
         }
 
+        /* Platforms Grid */
+        .platform-grid {
+            display: grid;
+            grid-template-columns: repeat(4, minmax(0, 1fr));
+            gap: 16px;
+            margin-bottom: 22px;
+        }
+        .platform-card {
+            background: var(--bg-panel);
+            border: 1px solid var(--border-color);
+            border-radius: var(--radius-lg);
+            padding: 20px;
+            box-shadow: var(--shadow-sm);
+            display: flex;
+            flex-direction: column;
+            gap: 10px;
+        }
+        .platform-card-top {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            gap: 10px;
+        }
+        .platform-icon {
+            width: 40px;
+            height: 40px;
+            border-radius: 10px;
+            background: var(--bg-base);
+            border: 1px solid var(--border-color);
+            color: var(--accent-primary);
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+            flex-shrink: 0;
+        }
+        .platform-badge {
+            font-family: var(--font-mono);
+            font-size: 0.66rem;
+            font-weight: 700;
+            text-transform: uppercase;
+            letter-spacing: 0.4px;
+            color: var(--text-muted);
+            background: var(--bg-base);
+            border: 1px solid var(--border-color);
+            border-radius: 999px;
+            padding: 3px 8px;
+        }
+        .platform-card h3 {
+            margin: 2px 0 0;
+            font-size: 1.02rem;
+            font-weight: 800;
+            color: var(--text-main);
+        }
+        .platform-card p {
+            margin: 0;
+            font-size: 0.87rem;
+            line-height: 1.55;
+            color: var(--text-muted);
+        }
+        .platform-sync-bar {
+            background: var(--bg-panel);
+            border: 1px solid var(--border-color);
+            border-left: 4px solid var(--accent-primary);
+            border-radius: var(--radius-md);
+            padding: 16px 20px;
+            font-size: 0.9rem;
+            line-height: 1.55;
+            color: var(--text-muted);
+        }
+        .platform-sync-bar strong {
+            color: var(--text-main);
+        }
+
         /* Responsive */
         @media (max-width: 960px) {
             .hero-grid,
@@ -681,6 +754,9 @@
             }
             .problem-grid {
                 grid-template-columns: 1fr;
+            }
+            .platform-grid {
+                grid-template-columns: repeat(2, minmax(0, 1fr));
             }
             .nav-links {
                 display: none;
@@ -694,7 +770,8 @@
                 display: none;
             }
             .features-grid,
-            .launch-list {
+            .launch-list,
+            .platform-grid {
                 grid-template-columns: 1fr;
             }
             .spec-strip {
@@ -803,6 +880,7 @@
             <a href="#problem">The Problem</a>
             <a href="#hardware">Hardware</a>
             <a href="#what-we-do">What We Do</a>
+            <a href="#compatibility">Platforms</a>
             <a href="#launch">LevelEdge 1.0</a>
             <a href="#contact">Contact</a>
         </nav>
@@ -1109,6 +1187,94 @@
         </div>
     </section>
 
+    <!-- PLATFORMS & DEVICES SECTION -->
+    <section class="page-section" id="compatibility">
+        <div class="container">
+            <div class="section-kicker">Works Across Your Devices</div>
+            <h2 class="section-title">iPhone, Android, iPad, Tablet &amp; Browser.</h2>
+            <p class="section-lead">
+                Run LevelEdge AI on the screen that fits the moment—from a phone in your pocket on the lawn, to a tablet for courtside coaching, to a full desktop browser for deep post-match analysis.
+            </p>
+
+            <div class="platform-grid">
+                <!-- iPhone -->
+                <div class="platform-card">
+                    <div class="platform-card-top">
+                        <div class="platform-icon" aria-hidden="true">
+                            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                                <rect x="6" y="2" width="12" height="20" rx="2.5"></rect>
+                                <line x1="10" y1="5" x2="14" y2="5"></line>
+                                <line x1="11" y1="19" x2="13" y2="19"></line>
+                            </svg>
+                        </div>
+                        <span class="platform-badge">iOS</span>
+                    </div>
+                    <h3>iPhone</h3>
+                    <p>
+                        Pocket-ready swing training, real-time audio feedback, and passive match recording built for bright-sunlight lawn readability.
+                    </p>
+                </div>
+
+                <!-- Android Phones -->
+                <div class="platform-card">
+                    <div class="platform-card-top">
+                        <div class="platform-icon" aria-hidden="true">
+                            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                                <rect x="6" y="2" width="12" height="20" rx="2"></rect>
+                                <circle cx="12" cy="5.5" r="0.6" fill="currentColor"></circle>
+                                <line x1="9.5" y1="19" x2="14.5" y2="19"></line>
+                            </svg>
+                        </div>
+                        <span class="platform-badge">Android</span>
+                    </div>
+                    <h3>Android Phones</h3>
+                    <p>
+                        Fast Bluetooth pairing straight from your phone with responsive 3D stroke playback and automatic cloud upload once back in signal.
+                    </p>
+                </div>
+
+                <!-- iPad & Android Tablets -->
+                <div class="platform-card">
+                    <div class="platform-card-top">
+                        <div class="platform-icon" aria-hidden="true">
+                            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                                <rect x="3" y="4" width="18" height="16" rx="2"></rect>
+                                <line x1="18" y1="10" x2="18" y2="14"></line>
+                            </svg>
+                        </div>
+                        <span class="platform-badge">iPad · Tablet</span>
+                    </div>
+                    <h3>iPad &amp; Android Tablets</h3>
+                    <p>
+                        An expansive courtside canvas for coaches, clubs, and players inspecting 3D swing paths, twist ribbons, and live match stats between turns.
+                    </p>
+                </div>
+
+                <!-- Desktop & Laptop Browsers -->
+                <div class="platform-card">
+                    <div class="platform-card-top">
+                        <div class="platform-icon" aria-hidden="true">
+                            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                                <rect x="3" y="4" width="18" height="12" rx="2"></rect>
+                                <path d="M2 20h20"></path>
+                                <path d="M8 20l1-4h6l1 4"></path>
+                            </svg>
+                        </div>
+                        <span class="platform-badge">Web Browser</span>
+                    </div>
+                    <h3>Desktop &amp; Laptop Browsers</h3>
+                    <p>
+                        No software installs required. Open LevelEdge AI on Mac, Windows, or Chromebook for full-screen 3D replays, trend charts, and Nathaniel AI debriefs.
+                    </p>
+                </div>
+            </div>
+
+            <div class="platform-sync-bar">
+                <strong>Seamless Cloud Sync Across Every Screen:</strong> Record a session or match on your iPhone, Android phone, iPad, or tablet at the club, then review every 3D stroke, long-term trend, and Nathaniel AI debrief on your laptop at home—everything stays in sync automatically.
+            </div>
+        </div>
+    </section>
+
     <!-- LAUNCHING MARCH 2027 SECTION -->
     <section class="page-section" id="launch">
         <div class="container">
@@ -1236,6 +1402,7 @@
                 <a href="live.html">Live Match Feed</a>
                 <a href="#problem">The Problem</a>
                 <a href="#hardware">Hardware</a>
+                <a href="#compatibility">Platforms</a>
                 <a href="#launch">LevelEdge 1.0</a>
                 <a href="#contact">Contact</a>
             </div>

@@ -4,7 +4,8 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
     <title>LevelEdge Live — Match Observer</title>
-    <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Cpolyline points='25,20 25,80 75,80' fill='none' stroke='%2338bdf8' stroke-width='12' stroke-linecap='round' stroke-linejoin='round'/%3E%3Cline x1='45' y1='20' x2='75' y2='20' stroke='%2338bdf8' stroke-width='12' stroke-linecap='round'/%3E%3Cline x1='55' y1='50' x2='65' y2='50' stroke='%2338bdf8' stroke-width='12' stroke-linecap='round'/%3E%3C/svg%3E" type="image/svg+xml">
+    <link rel="icon" href="images/leveledge_icon.svg" type="image/svg+xml">
+    <link rel="apple-touch-icon" href="images/leveledge_icon.svg">
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600;800&family=JetBrains+Mono:wght@400;700&display=swap" rel="stylesheet">
@@ -230,15 +231,11 @@
 
     <header id="live-top-bar">
         <a href="live.html" id="brandHomeLink" class="brand flex items-center gap-2" style="text-decoration: none;">
-            <svg width="26" height="26" viewBox="0 0 100 100">
-                <polyline points="25,20 25,80 75,80" fill="none" stroke="var(--accent-primary)" stroke-width="12" stroke-linecap="round" stroke-linejoin="round"/>
-                <line x1="45" y1="20" x2="75" y2="20" stroke="var(--accent-primary)" stroke-width="12" stroke-linecap="round"/>
-                <line x1="55" y1="50" x2="65" y2="50" stroke="var(--accent-primary)" stroke-width="12" stroke-linecap="round"/>
-            </svg>
+            <img src="images/leveledge_logo.svg" alt="LevelEdge AI logo" width="26" height="26" style="display: block;">
             <span>LevelEdge <span class="text-accent">Live</span></span>
         </a>
         <div class="flex items-center gap-2">
-            <a href="app.html" class="pill-btn" style="text-decoration: none;" title="Open Mallet App">Mallet App</a>
+            <a href="index.html" class="pill-btn" style="text-decoration: none;" title="Back to LevelEdge AI">LevelEdge Home</a>
             <button id="themeToggleBtn" class="icon-btn" title="Toggle Dark/Light Theme" aria-label="Toggle Theme">🌙</button>
         </div>
     </header>
