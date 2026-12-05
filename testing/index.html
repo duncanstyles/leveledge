@@ -3,10 +3,11 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>LevelEdge AI — Precision Croquet Kinematics | Launching 1.0 January 2027</title>
-    <meta name="description" content="The first comprehensive 3D kinematics, match telemetry, and AI coaching platform built specifically for Association & Golf Croquet. Launching LevelEdge 1.0 in January 2027.">
+    <title>LevelEdge AI — Precision Croquet Kinematics | Launching 1.0 March 2027</title>
+    <meta name="description" content="The first comprehensive 3D kinematics, match telemetry, and AI coaching platform built specifically for Association & Golf Croquet. Available for pre-order from January 2027; launching LevelEdge 1.0 in March 2027.">
 
-    <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Cpolyline points='25,20 25,80 75,80' fill='none' stroke='%2338bdf8' stroke-width='12' stroke-linecap='round' stroke-linejoin='round'/%3E%3Cline x1='45' y1='20' x2='75' y2='20' stroke='%2338bdf8' stroke-width='12' stroke-linecap='round'/%3E%3Cline x1='55' y1='50' x2='65' y2='50' stroke='%2338bdf8' stroke-width='12' stroke-linecap='round'/%3E%3C/svg%3E" type="image/svg+xml">
+    <link rel="icon" href="images/leveledge_icon.svg" type="image/svg+xml">
+    <link rel="apple-touch-icon" href="images/leveledge_icon.svg">
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600;800&family=JetBrains+Mono:wght@400;700&display=swap" rel="stylesheet">
@@ -332,6 +333,11 @@
         .stage-mini-btn:hover {
             border-color: var(--accent-primary);
             color: var(--accent-primary);
+        }
+        .stage-mini-btn.active {
+            background: var(--accent-primary);
+            border-color: var(--accent-primary);
+            color: #fff;
         }
 
         /* --- ANIMATED METRICS CARD --- */
@@ -705,6 +711,83 @@
                 padding: 24px 18px;
             }
         }
+
+        /* --- SUPABASE AUTH MODAL --- */
+        .auth-modal-backdrop {
+            position: fixed;
+            inset: 0;
+            z-index: 200;
+            background: rgba(15, 23, 42, 0.72);
+            backdrop-filter: blur(6px);
+            display: none;
+            align-items: center;
+            justify-content: center;
+            padding: 20px;
+            box-sizing: border-box;
+        }
+        .auth-modal-backdrop.open {
+            display: flex;
+        }
+        .auth-modal-card {
+            width: 100%;
+            max-width: 420px;
+            background: var(--bg-panel);
+            border: 1px solid var(--border-color);
+            border-radius: var(--radius-lg);
+            padding: 28px;
+            box-shadow: var(--shadow-lg);
+            position: relative;
+            box-sizing: border-box;
+        }
+        .auth-modal-close {
+            position: absolute;
+            top: 14px;
+            right: 14px;
+            width: 32px;
+            height: 32px;
+            border-radius: 8px;
+            border: 1px solid var(--border-color);
+            background: var(--bg-base);
+            color: var(--text-muted);
+            font-size: 1.1rem;
+            line-height: 1;
+            cursor: pointer;
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+        }
+        .auth-modal-close:hover {
+            color: var(--text-main);
+            border-color: var(--accent-primary);
+        }
+        .auth-modal-header {
+            display: flex;
+            align-items: center;
+            gap: 12px;
+            margin-bottom: 14px;
+        }
+        .auth-modal-header img {
+            width: 40px;
+            height: 40px;
+            border-radius: 9px;
+            display: block;
+            flex-shrink: 0;
+        }
+        .auth-modal-form {
+            display: flex;
+            flex-direction: column;
+            gap: 14px;
+            margin-top: 16px;
+        }
+        .auth-modal-footer {
+            margin-top: 16px;
+            padding-top: 14px;
+            border-top: 1px solid var(--border-color);
+            font-size: 0.82rem;
+            color: var(--text-muted);
+            text-align: center;
+            line-height: 1.5;
+        }
     </style>
 </head>
 <body>
@@ -712,16 +795,13 @@
     <!-- TOP NAVIGATION -->
     <header class="site-nav">
         <a href="index.html" class="brand flex items-center gap-2" style="text-decoration: none;">
-            <svg width="26" height="26" viewBox="0 0 100 100">
-                <polyline points="25,20 25,80 75,80" fill="none" stroke="var(--accent-primary)" stroke-width="12" stroke-linecap="round" stroke-linejoin="round"/>
-                <line x1="45" y1="20" x2="75" y2="20" stroke="var(--accent-primary)" stroke-width="12" stroke-linecap="round"/>
-                <line x1="55" y1="50" x2="65" y2="50" stroke="var(--accent-primary)" stroke-width="12" stroke-linecap="round"/>
-            </svg>
+            <img src="images/leveledge_logo.svg" alt="LevelEdge AI logo" width="26" height="26" style="display: block;">
             <span>LevelEdge <span class="text-accent">AI</span></span>
         </a>
 
         <nav class="nav-links" aria-label="Primary">
             <a href="#problem">The Problem</a>
+            <a href="#hardware">Hardware</a>
             <a href="#what-we-do">What We Do</a>
             <a href="#launch">LevelEdge 1.0</a>
             <a href="#contact">Contact</a>
@@ -746,7 +826,7 @@
             <div>
                 <div class="launch-badge">
                     <span>●</span>
-                    <span>LAUNCHING LEVELEDGE 1.0 — JANUARY 2027</span>
+                    <span>PRE-ORDER FROM JANUARY 2027 &nbsp;·&nbsp; LAUNCHING 1.0 MARCH 2027</span>
                 </div>
                 <h1>See Every Millisecond of Your Croquet Stroke.</h1>
                 <p class="hero-sub">
@@ -786,7 +866,6 @@
                     <div class="scenario-tabs" role="tablist" aria-label="Demo Shots">
                         <button type="button" class="scenario-btn active" data-shot="0">10m Roquet</button>
                         <button type="button" class="scenario-btn" data-shot="1">14m Firm Rush</button>
-                        <button type="button" class="scenario-btn" data-shot="2">7m Approach</button>
                     </div>
                 </div>
 
@@ -796,6 +875,7 @@
                         <span class="stage-tag">Drag to Orbit 3D</span>
                     </div>
                     <div class="stage-controls">
+                        <button type="button" id="demoDroneBtn" class="stage-mini-btn active" title="Toggle Tracking Drone View">🚁 Drone</button>
                         <button type="button" id="demoPauseBtn" class="stage-mini-btn">⏸ Pause</button>
                         <button type="button" id="demoReplayBtn" class="stage-mini-btn">↻ Replay</button>
                     </div>
@@ -903,6 +983,75 @@
         </div>
     </section>
 
+    <!-- ================= REMOVABLE HARDWARE SPOTLIGHT ================= -->
+    <section class="page-section" id="hardware">
+        <div class="container">
+            <div class="info-card" style="padding: clamp(22px, 4vw, 36px); position: relative; overflow: hidden;">
+                <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(290px, 1fr)); gap: 36px; align-items: center;">
+
+                    <!-- Left Column: Positioning, Kits & Competition Compliance -->
+                    <div>
+                        <div class="section-kicker">Removable Telemetry Hardware</div>
+                        <h2 style="margin: 0 0 14px; font-size: clamp(1.45rem, 2.6vw, 1.9rem); line-height: 1.2; color: var(--text-main);">
+                            Bring LevelEdge AI to the Mallet You Already Trust
+                        </h2>
+                        <p class="text-muted" style="margin: 0 0 14px; font-size: 0.97rem; line-height: 1.65;">
+                            Serious players spend years dialing in the weight, head balance, and feel of their mallet—you shouldn't have to give that up to access pro-grade swing and match kinematics. Any player will be able to purchase a <strong>standalone, removable LevelEdge device</strong> and attach it securely to their own mallet, with <strong>dedicated mounting kits in development for all major croquet mallets in use</strong> alongside our factory-integrated smart mallet partnerships.
+                        </p>
+                        <p class="text-muted" style="margin: 0 0 22px; font-size: 0.97rem; line-height: 1.65;">
+                            At under 20 grams, the device is remarkably light and makes no discernible difference to your stroke. Even so, international croquet rules require a mallet to deliver identical playing characteristics regardless of which end face strikes the ball. While the effect of fitting a pod to one side of the head is minuscule and imperceptible in play, any addition to a single side technically introduces a difference—so, out of an abundance of caution, we can also supply an <strong>optional matched-weight counterbalance pod</strong> for the opposite side of the head, ensuring international competition standards are maintained completely beyond dispute.
+                        </p>
+
+                        <div style="display: flex; flex-wrap: wrap; gap: 12px; align-items: center;">
+                            <a href="#contact"
+                               onclick="prefillMalletInquiry()"
+                               class="cta-btn cta-primary">
+                                Ask About Your Mallet &amp; Pre-Order Updates &rarr;
+                            </a>
+                            <span class="text-muted" style="font-size: 0.84rem;">
+                                Available for pre-order from January 2027 — tell us what mallet you play so we can prioritize kits.
+                            </span>
+                        </div>
+                    </div>
+
+                    <!-- Right Column: Studio Render & Player-Focused Callouts -->
+                    <div style="display: flex; flex-direction: column; gap: 14px;">
+
+                        <div style="border-radius: 12px; overflow: hidden; border: 1px solid var(--border-color); background: #0f172a; text-align: center;">
+                            <img src="images/leveledge-pod.png"
+                                 alt="LevelEdge AI removable croquet telemetry pod in safety orange (58 x 28 x 13.5 mm)"
+                                 style="width: 100%; height: auto; display: block; object-fit: cover;">
+                            <div class="font-mono" style="padding: 10px 14px; font-size: 0.74rem; letter-spacing: 0.04em; color: #94a3b8; border-top: 1px solid rgba(148, 163, 184, 0.16);">
+                                58 &times; 28 &times; 13.5 mm &nbsp;&middot;&nbsp; UNDER 20g &nbsp;&middot;&nbsp; REMOVABLE
+                            </div>
+                        </div>
+
+                        <!-- 4 Player-Focused Feature Tiles (Zero IP Exposed) -->
+                        <div style="display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px;">
+                            <div style="padding: 14px; border-radius: 10px; border: 1px solid var(--border-color); background: var(--bg-base);">
+                                <div class="font-bold" style="font-size: 0.88rem; color: var(--text-main); margin-bottom: 4px;">Featherweight Feel</div>
+                                <div class="text-muted" style="font-size: 0.8rem; line-height: 1.45;">Under 20 grams in a compact, flat-top profile that preserves your mallet's natural balance and sighting line.</div>
+                            </div>
+                            <div style="padding: 14px; border-radius: 10px; border: 1px solid var(--border-color); background: var(--bg-base);">
+                                <div class="font-bold" style="font-size: 0.88rem; color: var(--text-main); margin-bottom: 4px;">Rigid &amp; Removable</div>
+                                <div class="text-muted" style="font-size: 0.8rem; line-height: 1.45;">Locks down securely for clean impact telemetry and detaches cleanly whenever you want to switch mallets.</div>
+                            </div>
+                            <div style="padding: 14px; border-radius: 10px; border: 1px solid var(--border-color); background: var(--bg-base);">
+                                <div class="font-bold" style="font-size: 0.88rem; color: var(--text-main); margin-bottom: 4px;">Lawn-Ready Build</div>
+                                <div class="text-muted" style="font-size: 0.8rem; line-height: 1.45;">Weather-resistant shell with flush mounting, at-a-glance status LED, and side USB-C recharging.</div>
+                            </div>
+                            <div style="padding: 14px; border-radius: 10px; border: 1px solid var(--border-color); background: var(--bg-base);">
+                                <div class="font-bold" style="font-size: 0.88rem; color: var(--text-main); margin-bottom: 4px;">Major-Mallet Kits</div>
+                                <div class="text-muted" style="font-size: 0.8rem; line-height: 1.45;">Dedicated fitting kits—plus optional matched counterbalance pods—for all leading croquet mallets.</div>
+                            </div>
+                        </div>
+
+                    </div>
+                </div>
+            </div>
+        </div>
+    </section>
+
     <!-- WHAT WE DO SECTION -->
     <section class="page-section" id="what-we-do">
         <div class="container">
@@ -960,17 +1109,16 @@
         </div>
     </section>
 
-    <!-- LAUNCHING JANUARY 2027 SECTION -->
+    <!-- LAUNCHING MARCH 2027 SECTION -->
     <section class="page-section" id="launch">
         <div class="container">
             <div class="launch-banner">
                 <div>
                     <div class="section-kicker">Release Roadmap</div>
-                    <h2 class="section-title" style="margin-bottom: 10px;">Launching LevelEdge 1.0 in January 2027.</h2>
+                    <h2 class="section-title" style="margin-bottom: 10px;">Launching LevelEdge 1.0 in March 2027.</h2>
                     <p class="text-muted" style="margin: 0; font-size: 0.96rem; line-height: 1.6;">
-                        After extensive on-lawn testing and firmware refinement, <strong>LevelEdge 1.0</strong> arrives in <strong>January 2027</strong> as a complete hardware-and-software ecosystem for players, coaches, and clubs.
+                        After extensive on-lawn testing and firmware refinement, <strong>LevelEdge 1.0</strong> arrives in <strong>March 2027</strong> as a complete hardware-and-software ecosystem for players, coaches, and clubs—<strong>available for pre-order from January 2027</strong>.
                     </p>
-
                     <div class="partner-banner">
                         <div class="partner-banner-kicker">Global Hardware Partnerships</div>
                         <p>
@@ -978,13 +1126,25 @@
                         </p>
                     </div>
 
+                    <div class="partner-banner" style="margin-top: 14px; border-left-color: var(--accent-primary);">
+                        <div class="partner-banner-kicker" style="color: var(--accent-primary);">Beta Programme · Wait List Open</div>
+                        <p>
+                            Interested in early on-lawn access ahead of LevelEdge 1.0? We invite applications to our <strong>Beta Programme</strong>. Our Beta Programme is currently full, but get in touch and we will add you to our wait list as new places become available.
+                        </p>
+                        <div style="margin-top: 10px;">
+                            <a href="#contact" onclick="prefillBetaApplication()" class="feature-link">
+                                Apply for the Beta Wait List &rarr;
+                            </a>
+                        </div>
+                    </div>
+
                     <ul class="launch-list">
+                        <li>Removable Pod &amp; Major-Mallet Kits</li>
                         <li>Factory-Integrated Smart Mallets</li>
                         <li>3D Web Bluetooth Kinematics App</li>
                         <li>Passive On-Course Match Mode</li>
                         <li>Live Public &amp; Unlisted Broadcasts</li>
-                        <li>Nathaniel AI Match &amp; Swing Coach</li>
-                        <li>Cloud Multi-Mallet &amp; Trend Archive</li>
+                        <li>Nathaniel AI &amp; Cloud Trend Archive</li>
                     </ul>
                 </div>
 
@@ -1012,15 +1172,14 @@
                 <div class="section-kicker">Contact Me</div>
                 <h2 class="section-title">Get in Touch Ahead of LevelEdge 1.0.</h2>
                 <p class="text-muted" style="margin: 0 0 18px; font-size: 0.96rem; line-height: 1.65;">
-                    Whether you're a player looking for January 2027 release updates, a club interested in live tournament broadcasts, or a mallet manufacturer exploring LevelEdge AI integration, drop me a message directly.
+                    Whether you're a player interested in January 2027 pre-orders and March 2027 release updates, a club interested in live tournament broadcasts, or a mallet manufacturer exploring LevelEdge AI integration, drop us a message using the form.
                 </p>
 
                 <div class="info-card" style="padding: 18px;">
                     <div class="font-mono text-accent font-bold mb-2" style="font-size: 0.74rem; text-transform: uppercase;">Direct Contact</div>
-                    <div style="font-size: 0.92rem; font-weight: 700; color: var(--text-main); margin-bottom: 4px;">Duncan Styles — Founder, LevelEdge AI</div>
                     <div class="text-muted" style="font-size: 0.85rem; line-height: 1.5;">
-                        Prefer email? Reach out at
-                        <a href="mailto:duncan@leveledge.ai" class="text-accent font-bold" style="text-decoration: none;">duncan@leveledge.ai</a>
+                        Prefer email? Reach out to
+                        <a href="mailto:info@leveledge.ai" class="text-accent font-bold" style="text-decoration: none;">info@leveledge.ai</a>
                     </div>
                 </div>
             </div>
@@ -1044,7 +1203,8 @@
                     <div class="setting-item">
                         <label for="contactType">I'm reaching out as a...</label>
                         <select id="contactType">
-                            <option value="player">Player — LevelEdge 1.0 Interest / Early Updates</option>
+                            <option value="player">Player — January 2027 Pre-Order / LevelEdge 1.0 Updates</option>
+                            <option value="beta">Beta Programme — Wait List Application</option>
                             <option value="manufacturer">Mallet Manufacturer — Integration Partnership</option>
                             <option value="club">Croquet Club / Tournament — Live Broadcasts</option>
                             <option value="coach">Coach / High Performance</option>
@@ -1067,18 +1227,58 @@
     <!-- FOOTER -->
     <footer class="site-footer">
         <div class="container footer-inner">
-            <div>
-                <strong style="color: var(--text-main);">LevelEdge AI Kinematics</strong> &nbsp;·&nbsp; &copy; Duncan Styles 2026–2027
+            <div class="flex items-center gap-2">
+                <img src="images/leveledge_logo.svg" alt="LevelEdge AI logo" width="18" height="18" style="display: block;">
+                <span>&copy; <strong style="color: var(--text-main);">LevelEdge AI Kinematics</strong> 2026–2027</span>
             </div>
             <div class="footer-links">
                 <a href="app.html">Kinematics System</a>
                 <a href="live.html">Live Match Feed</a>
                 <a href="#problem">The Problem</a>
+                <a href="#hardware">Hardware</a>
                 <a href="#launch">LevelEdge 1.0</a>
                 <a href="#contact">Contact</a>
             </div>
         </div>
     </footer>
+
+    <!-- SUPABASE LOGIN MODAL (Kinematics System Gate) -->
+    <div id="authModal" class="auth-modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="authModalTitle" aria-hidden="true">
+        <div class="auth-modal-card">
+            <button type="button" id="authModalCloseBtn" class="auth-modal-close" aria-label="Close sign in dialog">&times;</button>
+
+            <div class="auth-modal-header">
+                <img src="images/leveledge_icon.svg" alt="LevelEdge AI icon">
+                <div>
+                    <div class="font-mono text-accent font-bold" style="font-size: 0.7rem; text-transform: uppercase; letter-spacing: 0.06em;">Kinematics System</div>
+                    <h3 id="authModalTitle" style="margin: 2px 0 0; font-size: 1.15rem; color: var(--text-main);">Sign in to LevelEdge AI</h3>
+                </div>
+            </div>
+
+            <p class="text-muted" style="margin: 0; font-size: 0.86rem; line-height: 1.5;">
+                Sign in with your LevelEdge account to launch the 3D Web Bluetooth Kinematics System.
+            </p>
+
+            <form id="landingAuthForm" class="auth-modal-form">
+                <div class="setting-item">
+                    <label for="authEmail">Email Address</label>
+                    <input type="email" id="authEmail" placeholder="you@example.com" autocomplete="email" required>
+                </div>
+                <div class="setting-item">
+                    <label for="authPassword">Password</label>
+                    <input type="password" id="authPassword" placeholder="Enter your password" autocomplete="current-password" required>
+                </div>
+
+                <button id="authSubmitBtn" type="submit" class="btn-primary">SIGN IN &amp; OPEN SYSTEM</button>
+                <div id="authStatus" class="contact-status text-muted" aria-live="polite"></div>
+            </form>
+
+            <div class="auth-modal-footer">
+                Don't have an account yet?
+                <a href="#contact" id="authWaitlistLink" class="text-accent font-bold" style="text-decoration: none;">Apply for the Beta wait list &rarr;</a>
+            </div>
+        </div>
+    </div>
 
     <script>
         (function () {
@@ -1098,6 +1298,100 @@
             themeBtn?.addEventListener('click', () => {
                 const next = document.documentElement.getAttribute('data-theme') === 'dark' ? 'light' : 'dark';
                 applyTheme(next);
+            });
+
+            // --- SHARED SUPABASE CLIENT & KINEMATICS LOGIN GATE ---
+            const SUPABASE_URL = 'https://ymqqthvgfsrdmairukfi.supabase.co';
+            const SUPABASE_ANON_KEY = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InltcXF0aHZnZnNyZG1haXJ1a2ZpIiwicm9sZSI6ImFub24iLCJpYXQiOjE3ODM3NjIxMjQsImV4cCI6MjA5OTMzODEyNH0.IXf5VkCCVgBBRzmfD4BLOq_xNEcyhcySmDySq677E-E';
+            const sb = window.supabase ? window.supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY) : null;
+
+            const authModal = document.getElementById('authModal');
+            const authForm = document.getElementById('landingAuthForm');
+            const authEmail = document.getElementById('authEmail');
+            const authPassword = document.getElementById('authPassword');
+            const authSubmitBtn = document.getElementById('authSubmitBtn');
+            const authStatus = document.getElementById('authStatus');
+            const authCloseBtn = document.getElementById('authModalCloseBtn');
+            const authWaitlistLink = document.getElementById('authWaitlistLink');
+            let pendingAppDestination = 'app.html';
+
+            function openAuthModal(dest) {
+                pendingAppDestination = dest || 'app.html';
+                if (!authModal) return;
+                authStatus.className = 'contact-status text-muted';
+                authStatus.innerText = '';
+                authModal.classList.add('open');
+                authModal.setAttribute('aria-hidden', 'false');
+                setTimeout(() => authEmail?.focus(), 60);
+            }
+
+            function closeAuthModal() {
+                if (!authModal) return;
+                authModal.classList.remove('open');
+                authModal.setAttribute('aria-hidden', 'true');
+            }
+
+            authCloseBtn?.addEventListener('click', closeAuthModal);
+            authModal?.addEventListener('click', (e) => {
+                if (e.target === authModal) closeAuthModal();
+            });
+            document.addEventListener('keydown', (e) => {
+                if (e.key === 'Escape' && authModal?.classList.contains('open')) {
+                    closeAuthModal();
+                }
+            });
+            authWaitlistLink?.addEventListener('click', () => {
+                closeAuthModal();
+                if (typeof window.prefillBetaApplication === 'function') {
+                    window.prefillBetaApplication();
+                }
+            });
+
+            // Intercept every link to app.html and verify Supabase session first
+            document.querySelectorAll('a[href="app.html"]').forEach((link) => {
+                link.addEventListener('click', async (e) => {
+                    if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) return;
+                    if (!sb) return;
+                    e.preventDefault();
+                    const dest = link.getAttribute('href') || 'app.html';
+                    try {
+                        const { data: { session } } = await sb.auth.getSession();
+                        if (session) {
+                            window.location.href = dest;
+                            return;
+                        }
+                    } catch (err) {
+                        console.error('Session check failed:', err);
+                    }
+                    openAuthModal(dest);
+                });
+            });
+
+            authForm?.addEventListener('submit', async (e) => {
+                e.preventDefault();
+                if (!sb) return;
+                const email = authEmail.value.trim();
+                const password = authPassword.value;
+                if (!email || !password) return;
+
+                authSubmitBtn.disabled = true;
+                authSubmitBtn.innerText = 'SIGNING IN...';
+                authStatus.className = 'contact-status text-muted';
+                authStatus.innerText = 'Verifying credentials...';
+
+                try {
+                    const { error } = await sb.auth.signInWithPassword({ email, password });
+                    if (error) throw error;
+                    authStatus.className = 'contact-status text-success';
+                    authStatus.innerText = 'Signed in — opening Kinematics System...';
+                    window.location.href = pendingAppDestination;
+                } catch (err) {
+                    console.error('Login error:', err);
+                    authStatus.className = 'contact-status text-danger';
+                    authStatus.innerText = err?.message || 'Invalid email or password.';
+                    authSubmitBtn.disabled = false;
+                    authSubmitBtn.innerText = 'SIGN IN & OPEN SYSTEM';
+                }
             });
 
             // --- DEMO SHOT SCENARIOS ---
@@ -1143,27 +1437,6 @@
                     followAngleRad: -0.74,
                     launchDeg: -0.7,
                     coach: '<strong>Nathaniel AI:</strong> Your face arrived nearly square (-0.2°), but striking 6 mm right twisted the face -1.4° during the 1.8 ms contact window—pulling the rush right.'
-                },
-                {
-                    caption: '7m Hoop Approach · Controlled Touch',
-                    targetDistM: 7,
-                    badgeHtml: '<span class="text-success font-800">● CLEAN STRIKE</span>',
-                    targetResultHtml: '<span class="text-success">Hit 0cm</span>',
-                    isHit: true,
-                    speedKph: 11.4,
-                    impactLabel: 'Center',
-                    offMm: 1.1,
-                    offDir: 'C',
-                    faceDeg: 0.0,
-                    pathDeg: -0.1,
-                    twistDeg: 0.1,
-                    aoaDeg: 1.1,
-                    deflDeg: 0.0,
-                    accelPct: 3,
-                    backAngleRad: 0.44,
-                    followAngleRad: -0.48,
-                    launchDeg: 0.0,
-                    coach: '<strong>Nathaniel AI:</strong> Smooth upward strike angle (+1.1° Up) and gentle acceleration through impact keep your hoop approach rolling true on line.'
                 }
             ];
 
@@ -1294,13 +1567,36 @@
             renderer.setSize(w0, h0);
             stage.insertBefore(renderer.domElement, stage.firstChild);
 
+            const DEFAULT_CAM_POS = new THREE_NS.Vector3(62, 34, 48);
+            const DEFAULT_CAM_TARGET = new THREE_NS.Vector3(0, 12, 24);
+            const droneCamPos = new THREE_NS.Vector3();
+            const droneCamTarget = new THREE_NS.Vector3();
+            let isDroneView = true;
+            let returningToOrbit = false;
+
             const controls = new THREE_NS.OrbitControls(camera, renderer.domElement);
             controls.enableDamping = true;
             controls.enablePan = false;
             controls.minDistance = 42;
-            controls.maxDistance = 170;
-            controls.target.set(0, 12, 24);
+            controls.maxDistance = 210;
+            controls.target.copy(DEFAULT_CAM_TARGET);
             controls.update();
+
+            function setDroneView(enabled, returnToDefault = false) {
+                isDroneView = enabled;
+                returningToOrbit = !enabled && returnToDefault;
+                const droneBtn = document.getElementById('demoDroneBtn');
+                if (droneBtn) {
+                    droneBtn.classList.toggle('active', enabled);
+                    droneBtn.innerText = enabled ? '🚁 Drone' : '🎥 Orbit';
+                }
+            }
+
+            // Release drone tracking immediately if the user manually orbits
+            controls.addEventListener('start', () => {
+                returningToOrbit = false;
+                if (isDroneView) setDroneView(false, false);
+            });
 
             // Lighting
             const hemi = new THREE_NS.HemisphereLight(0xffffff, 0x475569, 1.25);
@@ -1519,6 +1815,8 @@
             let backPtsCount = 0;
             let fwdPtsCount = 0;
             let hitBurstSpawned = false;
+            let droneBallX = 0;
+            let droneBallZ = BALL_START_Z;
 
             function getFaceWorldPos(pitchX, yawY, offsetX) {
                 const q = new THREE_NS.Quaternion().setFromEuler(new THREE_NS.Euler(pitchX, yawY, 0, 'YXZ'));
@@ -1548,6 +1846,8 @@
                     backPtsCount = 0;
                     fwdPtsCount = 0;
                     hitBurstSpawned = false;
+                    droneBallX = 0;
+                    droneBallZ = BALL_START_Z;
                     backArcGeo.setDrawRange(0, 0);
                     fwdArcGeo.setDrawRange(0, 0);
                     rollingBall.visible = false;
@@ -1567,6 +1867,10 @@
                     document.getElementById('demoPauseBtn').innerText = '⏸ Pause';
                     selectShot(Number(btn.dataset.shot), true);
                 });
+            });
+
+            document.getElementById('demoDroneBtn')?.addEventListener('click', () => {
+                setDroneView(!isDroneView, true);
             });
 
             document.getElementById('demoPauseBtn').addEventListener('click', () => {
@@ -1696,15 +2000,38 @@
                             hitBurstSpawned = true;
                             rollingBall.visible = false;
                             targetBall.visible = false;
+                            droneBallX = 0;
+                            droneBallZ = TARGET_VISUAL_Z;
                             spawnHitBurst(new THREE_NS.Vector3(0, BALL_R, TARGET_VISUAL_Z));
                         } else if (!hitBurstSpawned) {
                             rollingBall.visible = true;
                             rollingBall.position.set(bx, BALL_R, bz);
+                            droneBallX = bx;
+                            droneBallZ = bz;
                         }
                     }
 
                     pivotGroup.position.set(curOffsetX, PIVOT_Y, 0);
                     pivotGroup.rotation.set(pitchX, yawY, 0, 'YXZ');
+
+                    // Smooth Drone Camera Tracking
+                    if (isDroneView) {
+                        if (cycleElapsed < T_DOWN_START) {
+                            const u = Math.max(0, (cycleElapsed - T_BACK_START) / (T_DOWN_START - T_BACK_START));
+                            droneCamPos.set(22 - 8 * u, 44, -46);
+                            droneCamTarget.set(0, 10, 32);
+                        } else if (cycleElapsed < T_IMPACT + 0.25) {
+                            droneCamPos.set(16, 58, -16);
+                            droneCamTarget.set(0, 6, 36);
+                        } else {
+                            const trackZ = Math.min(TARGET_VISUAL_Z, droneBallZ);
+                            droneCamPos.set(droneBallX * 0.45 + 14, 62, trackZ - 48);
+                            droneCamTarget.set(droneBallX * 0.35, 5, Math.min(TARGET_VISUAL_Z + 4, trackZ + 18));
+                        }
+                        const dk = 1 - Math.exp(-4.2 * dt);
+                        camera.position.lerp(droneCamPos, dk);
+                        controls.target.lerp(droneCamTarget, dk);
+                    }
 
                     // Update particles
                     for (let i = particles.length - 1; i >= 0; i--) {
@@ -1727,6 +2054,17 @@
                     }
                 }
 
+                if (returningToOrbit) {
+                    const rk = 1 - Math.exp(-6.0 * dt);
+                    camera.position.lerp(DEFAULT_CAM_POS, rk);
+                    controls.target.lerp(DEFAULT_CAM_TARGET, rk);
+                    if (camera.position.distanceTo(DEFAULT_CAM_POS) < 0.4 && controls.target.distanceTo(DEFAULT_CAM_TARGET) < 0.4) {
+                        camera.position.copy(DEFAULT_CAM_POS);
+                        controls.target.copy(DEFAULT_CAM_TARGET);
+                        returningToOrbit = false;
+                    }
+                }
+
                 renderer.render(scene, camera);
             }
 
@@ -1734,11 +2072,7 @@
 
             // --- CONTACT FORM SUBMISSION (Supabase) ---
             const contactForm = document.getElementById('contactForm');
-            if (contactForm && window.supabase) {
-                const SUPABASE_URL = 'https://ymqqthvgfsrdmairukfi.supabase.co';
-                const SUPABASE_ANON_KEY = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InltcXF0aHZnZnNyZG1haXJ1a2ZpIiwicm9sZSI6ImFub24iLCJpYXQiOjE3ODM3NjIxMjQsImV4cCI6MjA5OTMzODEyNH0.IXf5VkCCVgBBRzmfD4BLOq_xNEcyhcySmDySq677E-E';
-                const sb = window.supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
-
+            if (contactForm && sb) {
                 contactForm.addEventListener('submit', async (e) => {
                     e.preventDefault();
                     const hp = document.getElementById('contactCompanyHp')?.value;
@@ -1778,13 +2112,37 @@
                     } catch (err) {
                         console.error('Contact submit error:', err);
                         statusEl.className = 'contact-status text-danger';
-                        statusEl.innerText = 'Could not send right now. Please email duncan@leveledge.ai directly.';
+                        statusEl.innerText = 'Could not send right now. Please email info@leveledge.ai directly.';
                     } finally {
                         btn.disabled = false;
                         btn.innerText = 'SEND MESSAGE';
                     }
                 });
             }
+
+            window.prefillMalletInquiry = function () {
+                const typeSelect = document.getElementById('contactType');
+                const msgBox = document.getElementById('contactMessage');
+                if (typeSelect) typeSelect.value = 'player';
+                if (msgBox) {
+                    if (!msgBox.value.trim()) {
+                        msgBox.placeholder = 'Tell us which mallet brand/model you play with, and whether you are interested in the removable pod, mounting kits, or the matched counterbalance pod...';
+                    }
+                    setTimeout(() => msgBox.focus(), 350);
+                }
+            };
+
+            window.prefillBetaApplication = function () {
+                const typeSelect = document.getElementById('contactType');
+                const msgBox = document.getElementById('contactMessage');
+                if (typeSelect) typeSelect.value = 'beta';
+                if (msgBox) {
+                    if (!msgBox.value.trim()) {
+                        msgBox.placeholder = 'Apply for the Beta Programme wait list — tell us your discipline (AC/GC), club, handicap, and what mallet you currently play...';
+                    }
+                    setTimeout(() => msgBox.focus(), 350);
+                }
+            };
         })();
     </script>
 </body>
