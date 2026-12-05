@@ -2,851 +2,2315 @@
 <html lang="en" data-theme="light">
 <head>
     <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
-    <title>LevelEdge AI</title>
-    <script>
-        // UPDATE THE VERSION HERE
-        const APP_VERSION = "9.10.03"; // Change this single variable to update the version everywhere
-        
-        document.addEventListener("DOMContentLoaded", () => {
-            document.title = `LevelEdge v${APP_VERSION}`;
-            
-            const instructionsDiv = document.querySelector('.instructions');
-            if (instructionsDiv) instructionsDiv.innerText = `Version ${APP_VERSION}`;
-            
-            const versionText = document.getElementById('version-text');
-            if (versionText) versionText.innerText = APP_VERSION;
-        });
-    </script>
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>LevelEdge AI — Precision Croquet Kinematics | Launching 1.0 March 2027</title>
+    <meta name="description" content="The first comprehensive 3D kinematics, match telemetry, and AI coaching platform built specifically for Association & Golf Croquet. Available for pre-order from January 2027; launching LevelEdge 1.0 in March 2027.">
 
-    <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Cpolyline points='25,20 25,80 75,80' fill='none' stroke='%2338bdf8' stroke-width='12' stroke-linecap='round' stroke-linejoin='round'/%3E%3Cline x1='45' y1='20' x2='75' y2='20' stroke='%2338bdf8' stroke-width='12' stroke-linecap='round'/%3E%3Cline x1='55' y1='50' x2='65' y2='50' stroke='%2338bdf8' stroke-width='12' stroke-linecap='round'/%3E%3C/svg%3E" type="image/svg+xml">
-    
+    <link rel="icon" href="images/leveledge_icon.svg" type="image/svg+xml">
+    <link rel="apple-touch-icon" href="images/leveledge_icon.svg">
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600;800&family=JetBrains+Mono:wght@400;700&display=swap" rel="stylesheet">
     <link rel="stylesheet" href="style.css">
-    <script src="bleManager.js"></script>
-    <script src="nrfSerialDfu.js"></script>
-    <script type="module" src="main.js"></script>
+
     <script src="https://cdn.jsdelivr.net/npm/three@0.128.0/build/three.min.js"></script>
     <script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/loaders/STLLoader.js"></script>
     <script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/controls/OrbitControls.js"></script>
     <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
-    <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
-    <script src="https://cdn.jsdelivr.net/npm/jszip@3.10.1/dist/jszip.min.js"></script>
+
+    <style>
+        html, body {
+            overflow-y: auto !important;
+            overflow-x: hidden;
+            height: auto !important;
+            min-height: 100%;
+            background-color: var(--bg-base);
+            scroll-behavior: smooth;
+        }
+
+        /* --- NAVIGATION --- */
+        .site-nav {
+            position: sticky;
+            top: 0;
+            z-index: 50;
+            height: 64px;
+            background: var(--bg-overlay);
+            backdrop-filter: blur(10px);
+            border-bottom: 1px solid var(--border-color);
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            padding: 0 24px;
+            box-sizing: border-box;
+        }
+        .nav-links {
+            display: flex;
+            align-items: center;
+            gap: 22px;
+        }
+        .nav-links a {
+            color: var(--text-muted);
+            text-decoration: none;
+            font-size: 0.88rem;
+            font-weight: 600;
+            transition: color 0.15s;
+        }
+        .nav-links a:hover {
+            color: var(--accent-primary);
+        }
+        .nav-actions {
+            display: flex;
+            align-items: center;
+            gap: 10px;
+        }
+        .nav-pill {
+            display: inline-flex;
+            align-items: center;
+            gap: 6px;
+            padding: 8px 14px;
+            border-radius: 999px;
+            font-size: 0.8rem;
+            font-weight: 700;
+            text-decoration: none;
+            border: 1px solid var(--border-color);
+            color: var(--text-main);
+            background: var(--bg-panel);
+            transition: border-color 0.15s, background 0.15s, transform 0.15s;
+        }
+        .nav-pill:hover {
+            border-color: var(--accent-primary);
+            transform: translateY(-1px);
+        }
+        .nav-pill-primary {
+            background: var(--accent-primary);
+            border-color: var(--accent-primary);
+            color: #fff;
+        }
+        .nav-pill-primary:hover {
+            background: var(--accent-hover);
+            border-color: var(--accent-hover);
+            color: #fff;
+        }
+        .live-dot {
+            width: 7px;
+            height: 7px;
+            border-radius: 50%;
+            background: var(--danger);
+            display: inline-block;
+            animation: pulseRed 1.5s infinite;
+        }
+
+        /* --- LAYOUT CONTAINERS --- */
+        .container {
+            max-width: 1180px;
+            margin: 0 auto;
+            padding: 0 22px;
+            box-sizing: border-box;
+        }
+
+        /* --- HERO SECTION --- */
+        .hero {
+            padding: 44px 0 60px;
+            background:
+                radial-gradient(circle at 82% 18%, rgba(56, 189, 248, 0.14), transparent 46%),
+                radial-gradient(circle at 12% 80%, rgba(16, 185, 129, 0.08), transparent 42%);
+        }
+        .hero-grid {
+            display: grid;
+            grid-template-columns: minmax(0, 1.02fr) minmax(0, 1.15fr);
+            gap: 36px;
+            align-items: start;
+        }
+        .launch-badge {
+            display: inline-flex;
+            align-items: center;
+            gap: 8px;
+            padding: 6px 13px;
+            border-radius: 999px;
+            background: var(--bg-panel);
+            border: 1px solid var(--accent-primary);
+            color: var(--accent-primary);
+            font-family: var(--font-mono);
+            font-size: 0.74rem;
+            font-weight: 700;
+            letter-spacing: 0.4px;
+            margin-bottom: 18px;
+            box-shadow: var(--shadow-sm);
+        }
+        .hero h1 {
+            margin: 0 0 16px;
+            font-size: clamp(2.1rem, 4.1vw, 3.3rem);
+            font-weight: 800;
+            line-height: 1.08;
+            letter-spacing: -0.02em;
+            color: var(--text-main);
+        }
+        .hero-sub {
+            font-size: 1.05rem;
+            line-height: 1.6;
+            color: var(--text-muted);
+            margin: 0 0 26px;
+            max-width: 540px;
+        }
+        .hero-cta-row {
+            display: flex;
+            flex-wrap: wrap;
+            gap: 12px;
+            margin-bottom: 28px;
+        }
+        .cta-btn {
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+            gap: 8px;
+            padding: 13px 22px;
+            border-radius: var(--radius-md);
+            font-size: 0.94rem;
+            font-weight: 700;
+            text-decoration: none;
+            transition: transform 0.15s, background 0.15s, border-color 0.15s;
+        }
+        .cta-btn:hover {
+            transform: translateY(-1px);
+        }
+        .cta-primary {
+            background: var(--accent-primary);
+            color: #fff;
+            border: 1px solid var(--accent-primary);
+            box-shadow: 0 6px 20px rgba(2, 132, 199, 0.25);
+        }
+        .cta-primary:hover {
+            background: var(--accent-hover);
+            border-color: var(--accent-hover);
+        }
+        .cta-secondary {
+            background: var(--bg-panel);
+            color: var(--text-main);
+            border: 1px solid var(--border-color);
+        }
+        .cta-secondary:hover {
+            border-color: var(--accent-primary);
+            color: var(--accent-primary);
+        }
+        .spec-strip {
+            display: grid;
+            grid-template-columns: repeat(3, minmax(0, 1fr));
+            gap: 10px;
+            padding-top: 20px;
+            border-top: 1px solid var(--border-color);
+        }
+        .spec-item {
+            display: flex;
+            flex-direction: column;
+            gap: 3px;
+        }
+        .spec-num {
+            font-family: var(--font-mono);
+            font-size: 1.05rem;
+            font-weight: 800;
+            color: var(--text-main);
+        }
+        .spec-lbl {
+            font-size: 0.74rem;
+            color: var(--text-muted);
+            line-height: 1.3;
+        }
+
+        /* --- ANIMATED 3D + METRICS DEMO SHOWCASE --- */
+        .demo-shell {
+            background: var(--bg-panel);
+            border: 1px solid var(--border-color);
+            border-radius: var(--radius-lg);
+            overflow: hidden;
+            box-shadow: var(--shadow-lg);
+        }
+        .demo-toolbar {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            flex-wrap: wrap;
+            gap: 8px;
+            padding: 10px 14px;
+            border-bottom: 1px solid var(--border-color);
+            background: var(--bg-panel);
+        }
+        .demo-phase-pill {
+            font-family: var(--font-mono);
+            font-size: 0.7rem;
+            font-weight: 800;
+            padding: 4px 10px;
+            border-radius: 999px;
+            border: 1px solid var(--border-color);
+            background: var(--bg-base);
+            color: var(--accent-primary);
+            text-transform: uppercase;
+            letter-spacing: 0.4px;
+            transition: color 0.2s, border-color 0.2s;
+        }
+        .demo-phase-pill.phase-swing {
+            color: var(--warning);
+            border-color: var(--warning);
+        }
+        .demo-phase-pill.phase-impact {
+            color: var(--success);
+            border-color: var(--success);
+        }
+        .scenario-tabs {
+            display: flex;
+            gap: 4px;
+            flex-wrap: wrap;
+        }
+        .scenario-btn {
+            background: var(--bg-base);
+            border: 1px solid var(--border-color);
+            color: var(--text-muted);
+            font-size: 0.7rem;
+            font-weight: 700;
+            padding: 4px 9px;
+            border-radius: 6px;
+            cursor: pointer;
+            transition: all 0.15s;
+        }
+        .scenario-btn:hover {
+            color: var(--text-main);
+            border-color: var(--accent-primary);
+        }
+        .scenario-btn.active {
+            background: var(--accent-primary);
+            border-color: var(--accent-primary);
+            color: #fff;
+        }
+
+        #hero-3d-stage {
+            position: relative;
+            width: 100%;
+            height: 310px;
+            background: var(--canvas-bg);
+            touch-action: pan-y;
+        }
+        .stage-overlay-top {
+            position: absolute;
+            top: 10px;
+            left: 12px;
+            right: 12px;
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            pointer-events: none;
+            z-index: 3;
+        }
+        .stage-tag {
+            background: var(--bg-overlay);
+            backdrop-filter: blur(5px);
+            border: 1px solid var(--border-color);
+            border-radius: 6px;
+            padding: 4px 9px;
+            font-family: var(--font-mono);
+            font-size: 0.68rem;
+            font-weight: 700;
+            color: var(--text-main);
+        }
+        .stage-controls {
+            position: absolute;
+            right: 10px;
+            bottom: 10px;
+            display: flex;
+            gap: 6px;
+            z-index: 4;
+        }
+        .stage-mini-btn {
+            background: var(--bg-overlay);
+            backdrop-filter: blur(4px);
+            border: 1px solid var(--border-color);
+            color: var(--text-main);
+            font-family: var(--font-mono);
+            font-size: 0.68rem;
+            font-weight: 700;
+            padding: 5px 9px;
+            border-radius: 6px;
+            cursor: pointer;
+        }
+        .stage-mini-btn:hover {
+            border-color: var(--accent-primary);
+            color: var(--accent-primary);
+        }
+        .stage-mini-btn.active {
+            background: var(--accent-primary);
+            border-color: var(--accent-primary);
+            color: #fff;
+        }
+
+        /* --- ANIMATED METRICS CARD --- */
+        .demo-metrics-wrap {
+            padding: 14px;
+            border-top: 1px solid var(--border-color);
+            background: var(--bg-panel);
+            transition: box-shadow 0.35s;
+        }
+        .demo-metrics-wrap.card-pulse {
+            box-shadow: inset 0 0 0 2px var(--accent-primary);
+        }
+        .demo-card-head {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            margin-bottom: 10px;
+            padding-bottom: 8px;
+            border-bottom: 1px solid var(--border-color);
+        }
+        .metric-cell {
+            opacity: 0.42;
+            transform: translateY(3px);
+            transition: opacity 0.35s ease, transform 0.35s ease, border-color 0.35s ease;
+            border: 1px solid transparent;
+        }
+        .metric-cell.filled {
+            opacity: 1;
+            transform: translateY(0);
+            border-color: var(--border-color);
+        }
+        .coach-snippet {
+            margin-top: 10px;
+            padding: 9px 11px;
+            background: var(--bg-base);
+            border-left: 3px solid var(--accent-primary);
+            border-radius: 6px;
+            font-size: 0.78rem;
+            line-height: 1.45;
+            color: var(--text-muted);
+            min-height: 36px;
+            opacity: 0.5;
+            transition: opacity 0.35s ease;
+        }
+        .coach-snippet.filled {
+            opacity: 1;
+        }
+        .coach-snippet strong {
+            color: var(--text-main);
+        }
+
+        /* --- CONTENT SECTIONS --- */
+        .page-section {
+            padding: 64px 0;
+            border-top: 1px solid var(--border-color);
+        }
+        .section-kicker {
+            font-family: var(--font-mono);
+            font-size: 0.75rem;
+            font-weight: 800;
+            text-transform: uppercase;
+            letter-spacing: 1.1px;
+            color: var(--accent-primary);
+            margin-bottom: 10px;
+        }
+        .section-title {
+            margin: 0 0 14px;
+            font-size: clamp(1.55rem, 3vw, 2.25rem);
+            font-weight: 800;
+            line-height: 1.18;
+            letter-spacing: -0.015em;
+            color: var(--text-main);
+        }
+        .section-lead {
+            margin: 0 0 32px;
+            font-size: 1rem;
+            line-height: 1.65;
+            color: var(--text-muted);
+            max-width: 740px;
+        }
+
+        /* Problem Grid */
+        .problem-grid {
+            display: grid;
+            grid-template-columns: repeat(3, minmax(0, 1fr));
+            gap: 18px;
+            margin-bottom: 26px;
+        }
+        .info-card {
+            background: var(--bg-panel);
+            border: 1px solid var(--border-color);
+            border-radius: var(--radius-lg);
+            padding: 22px;
+            box-shadow: var(--shadow-sm);
+        }
+        .info-card-stat {
+            font-family: var(--font-mono);
+            font-size: 1.5rem;
+            font-weight: 800;
+            color: var(--accent-primary);
+            margin-bottom: 8px;
+        }
+        .info-card h3 {
+            margin: 0 0 8px;
+            font-size: 1.02rem;
+            font-weight: 800;
+            color: var(--text-main);
+        }
+        .info-card p {
+            margin: 0;
+            font-size: 0.9rem;
+            line-height: 1.55;
+            color: var(--text-muted);
+        }
+
+        .pioneer-callout {
+            background: var(--bg-panel);
+            border: 1px solid var(--accent-primary);
+            border-left: 5px solid var(--accent-primary);
+            border-radius: var(--radius-lg);
+            padding: 22px 24px;
+            display: flex;
+            flex-direction: column;
+            gap: 8px;
+            box-shadow: var(--shadow-sm);
+        }
+        .pioneer-callout h3 {
+            margin: 0;
+            font-size: 1.1rem;
+            font-weight: 800;
+            color: var(--text-main);
+        }
+        .pioneer-callout p {
+            margin: 0;
+            font-size: 0.94rem;
+            line-height: 1.6;
+            color: var(--text-muted);
+        }
+
+        /* Capabilities Grid */
+        .features-grid {
+            display: grid;
+            grid-template-columns: repeat(2, minmax(0, 1fr));
+            gap: 18px;
+        }
+        .feature-card {
+            background: var(--bg-panel);
+            border: 1px solid var(--border-color);
+            border-radius: var(--radius-lg);
+            padding: 24px;
+            box-shadow: var(--shadow-sm);
+            display: flex;
+            flex-direction: column;
+            justify-content: space-between;
+            gap: 14px;
+        }
+        .feature-tag {
+            display: inline-block;
+            font-family: var(--font-mono);
+            font-size: 0.7rem;
+            font-weight: 800;
+            text-transform: uppercase;
+            padding: 4px 9px;
+            border-radius: 6px;
+            background: var(--bg-base);
+            border: 1px solid var(--border-color);
+            color: var(--accent-primary);
+            margin-bottom: 10px;
+        }
+        .feature-card h3 {
+            margin: 0 0 8px;
+            font-size: 1.12rem;
+            font-weight: 800;
+        }
+        .feature-card p {
+            margin: 0;
+            font-size: 0.92rem;
+            line-height: 1.6;
+            color: var(--text-muted);
+        }
+        .feature-link {
+            font-size: 0.85rem;
+            font-weight: 700;
+            color: var(--accent-primary);
+            text-decoration: none;
+            display: inline-flex;
+            align-items: center;
+            gap: 5px;
+        }
+        .feature-link:hover {
+            text-decoration: underline;
+        }
+
+        /* Launch 1.0 Banner */
+        .launch-banner {
+            background: var(--bg-panel);
+            border: 1px solid var(--accent-primary);
+            border-radius: var(--radius-lg);
+            padding: 36px 32px;
+            box-shadow: var(--shadow-lg);
+            display: grid;
+            grid-template-columns: minmax(0, 1.35fr) minmax(0, 0.85fr);
+            gap: 28px;
+            align-items: center;
+        }
+        .launch-list {
+            margin: 14px 0 0;
+            padding: 0;
+            list-style: none;
+            display: grid;
+            grid-template-columns: repeat(2, minmax(0, 1fr));
+            gap: 10px 16px;
+            font-size: 0.88rem;
+            color: var(--text-main);
+        }
+        .launch-list li::before {
+            content: "✓ ";
+            color: var(--success);
+            font-weight: 800;
+        }
+        .launch-cta-box {
+            background: var(--bg-base);
+            border: 1px solid var(--border-color);
+            border-radius: var(--radius-md);
+            padding: 20px;
+            display: flex;
+            flex-direction: column;
+            gap: 10px;
+        }
+        .partner-banner {
+            margin-top: 20px;
+            padding: 18px 22px;
+            background: var(--bg-base);
+            border: 1px solid var(--border-color);
+            border-left: 4px solid var(--success);
+            border-radius: var(--radius-md);
+        }
+        .partner-banner-kicker {
+            font-family: var(--font-mono);
+            font-size: 0.7rem;
+            font-weight: 800;
+            text-transform: uppercase;
+            letter-spacing: 0.8px;
+            color: var(--success);
+            margin-bottom: 5px;
+        }
+        .partner-banner p {
+            margin: 0;
+            font-size: 0.94rem;
+            line-height: 1.55;
+            color: var(--text-main);
+        }
+
+        /* Contact Section */
+        .contact-grid {
+            display: grid;
+            grid-template-columns: minmax(0, 0.95fr) minmax(0, 1.15fr);
+            gap: 28px;
+            align-items: start;
+        }
+        .contact-card {
+            background: var(--bg-panel);
+            border: 1px solid var(--border-color);
+            border-radius: var(--radius-lg);
+            padding: 24px;
+            box-shadow: var(--shadow-sm);
+        }
+        .contact-form {
+            display: flex;
+            flex-direction: column;
+            gap: 14px;
+        }
+        .contact-row-2 {
+            display: grid;
+            grid-template-columns: repeat(2, minmax(0, 1fr));
+            gap: 12px;
+        }
+        .contact-form textarea {
+            padding: 10px;
+            border-radius: 6px;
+            border: 1px solid var(--border-color);
+            background: var(--bg-base);
+            color: var(--text-main);
+            font-size: 0.95rem;
+            font-family: var(--font-sans);
+            width: 100%;
+            min-height: 110px;
+            resize: vertical;
+            box-sizing: border-box;
+        }
+        .contact-status {
+            font-family: var(--font-mono);
+            font-size: 0.8rem;
+            min-height: 20px;
+        }
+        @media (max-width: 960px) {
+            .contact-grid {
+                grid-template-columns: 1fr;
+            }
+        }
+        @media (max-width: 640px) {
+            .contact-row-2 {
+                grid-template-columns: 1fr;
+            }
+        }
+
+        /* Footer */
+        .site-footer {
+            border-top: 1px solid var(--border-color);
+            background: var(--bg-panel);
+            padding: 28px 0;
+            font-size: 0.82rem;
+            color: var(--text-muted);
+        }
+        .footer-inner {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            flex-wrap: wrap;
+            gap: 14px;
+        }
+        .footer-links {
+            display: flex;
+            gap: 18px;
+            flex-wrap: wrap;
+        }
+        .footer-links a {
+            color: var(--text-muted);
+            text-decoration: none;
+            font-weight: 600;
+        }
+        .footer-links a:hover {
+            color: var(--accent-primary);
+        }
+
+        /* Platforms Grid */
+        .platform-grid {
+            display: grid;
+            grid-template-columns: repeat(4, minmax(0, 1fr));
+            gap: 16px;
+            margin-bottom: 22px;
+        }
+        .platform-card {
+            background: var(--bg-panel);
+            border: 1px solid var(--border-color);
+            border-radius: var(--radius-lg);
+            padding: 20px;
+            box-shadow: var(--shadow-sm);
+            display: flex;
+            flex-direction: column;
+            gap: 10px;
+        }
+        .platform-card-top {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            gap: 10px;
+        }
+        .platform-icon {
+            width: 40px;
+            height: 40px;
+            border-radius: 10px;
+            background: var(--bg-base);
+            border: 1px solid var(--border-color);
+            color: var(--accent-primary);
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+            flex-shrink: 0;
+        }
+        .platform-badge {
+            font-family: var(--font-mono);
+            font-size: 0.66rem;
+            font-weight: 700;
+            text-transform: uppercase;
+            letter-spacing: 0.4px;
+            color: var(--text-muted);
+            background: var(--bg-base);
+            border: 1px solid var(--border-color);
+            border-radius: 999px;
+            padding: 3px 8px;
+        }
+        .platform-card h3 {
+            margin: 2px 0 0;
+            font-size: 1.02rem;
+            font-weight: 800;
+            color: var(--text-main);
+        }
+        .platform-card p {
+            margin: 0;
+            font-size: 0.87rem;
+            line-height: 1.55;
+            color: var(--text-muted);
+        }
+        .platform-sync-bar {
+            background: var(--bg-panel);
+            border: 1px solid var(--border-color);
+            border-left: 4px solid var(--accent-primary);
+            border-radius: var(--radius-md);
+            padding: 16px 20px;
+            font-size: 0.9rem;
+            line-height: 1.55;
+            color: var(--text-muted);
+        }
+        .platform-sync-bar strong {
+            color: var(--text-main);
+        }
+
+        /* Responsive */
+        @media (max-width: 960px) {
+            .hero-grid,
+            .launch-banner {
+                grid-template-columns: 1fr;
+            }
+            .problem-grid {
+                grid-template-columns: 1fr;
+            }
+            .platform-grid {
+                grid-template-columns: repeat(2, minmax(0, 1fr));
+            }
+            .nav-links {
+                display: none;
+            }
+        }
+        @media (max-width: 640px) {
+            .site-nav {
+                padding: 0 14px;
+            }
+            .nav-pill-text {
+                display: none;
+            }
+            .features-grid,
+            .launch-list,
+            .platform-grid {
+                grid-template-columns: 1fr;
+            }
+            .spec-strip {
+                grid-template-columns: repeat(3, minmax(0, 1fr));
+                gap: 6px;
+            }
+            .spec-num {
+                font-size: 0.92rem;
+            }
+            #hero-3d-stage {
+                height: 260px;
+            }
+            .launch-banner {
+                padding: 24px 18px;
+            }
+        }
+
+        /* --- SUPABASE AUTH MODAL --- */
+        .auth-modal-backdrop {
+            position: fixed;
+            inset: 0;
+            z-index: 200;
+            background: rgba(15, 23, 42, 0.72);
+            backdrop-filter: blur(6px);
+            display: none;
+            align-items: center;
+            justify-content: center;
+            padding: 20px;
+            box-sizing: border-box;
+        }
+        .auth-modal-backdrop.open {
+            display: flex;
+        }
+        .auth-modal-card {
+            width: 100%;
+            max-width: 420px;
+            background: var(--bg-panel);
+            border: 1px solid var(--border-color);
+            border-radius: var(--radius-lg);
+            padding: 28px;
+            box-shadow: var(--shadow-lg);
+            position: relative;
+            box-sizing: border-box;
+        }
+        .auth-modal-close {
+            position: absolute;
+            top: 14px;
+            right: 14px;
+            width: 32px;
+            height: 32px;
+            border-radius: 8px;
+            border: 1px solid var(--border-color);
+            background: var(--bg-base);
+            color: var(--text-muted);
+            font-size: 1.1rem;
+            line-height: 1;
+            cursor: pointer;
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+        }
+        .auth-modal-close:hover {
+            color: var(--text-main);
+            border-color: var(--accent-primary);
+        }
+        .auth-modal-header {
+            display: flex;
+            align-items: center;
+            gap: 12px;
+            margin-bottom: 14px;
+        }
+        .auth-modal-header img {
+            width: 40px;
+            height: 40px;
+            border-radius: 9px;
+            display: block;
+            flex-shrink: 0;
+        }
+        .auth-modal-form {
+            display: flex;
+            flex-direction: column;
+            gap: 14px;
+            margin-top: 16px;
+        }
+        .auth-modal-footer {
+            margin-top: 16px;
+            padding-top: 14px;
+            border-top: 1px solid var(--border-color);
+            font-size: 0.82rem;
+            color: var(--text-muted);
+            text-align: center;
+            line-height: 1.5;
+        }
+    </style>
 </head>
 <body>
 
-    <header id="top-bar">
-        <button id="menuToggleBtn" class="icon-btn">
-            <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="3" y1="12" x2="21" y2="12"></line><line x1="3" y1="6" x2="21" y2="6"></line><line x1="3" y1="18" x2="21" y2="18"></line></svg>
-        </button>
-        <div class="brand flex items-center gap-2">
-            <svg width="26" height="26" viewBox="0 0 100 100">
-                <polyline points="25,20 25,80 75,80" fill="none" stroke="var(--accent-primary)" stroke-width="12" stroke-linecap="round" stroke-linejoin="round"/>
-                <line x1="45" y1="20" x2="75" y2="20" stroke="var(--accent-primary)" stroke-width="12" stroke-linecap="round"/>
-                <line x1="55" y1="50" x2="65" y2="50" stroke="var(--accent-primary)" stroke-width="12" stroke-linecap="round"/>
-            </svg>
-            <span class="brand-text">LevelEdge AI</span>
-        </div>
-        <div class="header-right">
-            <span id="device-name-display" class="hidden text-accent">--</span>
-            
-            <button id="powerOffBtn" class="icon-btn hidden" style="color: var(--danger);" title="Power Off Mallet">
-                <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-                    <path d="M18.36 6.64a9 9 0 1 1-12.73 0"></path>
-                    <line x1="12" y1="2" x2="12" y2="12"></line>
-                </svg>
-            </button>
-            <span id="battery-display" class="hidden">🔋 --%</span>
-            <button id="btToggleBtn" class="icon-btn bt-disconnected" title="Connect/Disconnect">
-                <svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-                    <line x1="2" y1="2" x2="22" y2="22"></line><polyline points="12 1 17.5 6.5 13.5 10.5"></polyline><polyline points="6.5 6.5 10.5 10.5"></polyline><polyline points="12 23 17.5 17.5 12 12"></polyline>
-                </svg>
-            </button>
+    <!-- TOP NAVIGATION -->
+    <header class="site-nav">
+        <a href="index.html" class="brand flex items-center gap-2" style="text-decoration: none;">
+            <img src="images/leveledge_logo.svg" alt="LevelEdge AI logo" width="26" height="26" style="display: block;">
+            <span>LevelEdge <span class="text-accent">AI</span></span>
+        </a>
 
-            <button id="topToggleAnalyticsBtn" class="icon-btn" title="Cloud Analytics & Matches">
-                <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-                    <line x1="18" y1="20" x2="18" y2="10"></line>
-                    <line x1="12" y1="20" x2="12" y2="4"></line>
-                    <line x1="6" y1="20" x2="6" y2="14"></line>
-                </svg>
-            </button>
+        <nav class="nav-links" aria-label="Primary">
+            <a href="#problem">The Problem</a>
+            <a href="#hardware">Hardware</a>
+            <a href="#what-we-do">What We Do</a>
+            <a href="#compatibility">Platforms</a>
+            <a href="#launch">LevelEdge 1.0</a>
+            <a href="#contact">Contact</a>
+        </nav>
 
-            <button id="topToggleHistoryBtn" class="icon-btn" title="Toggle Swing Log">
-                <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-                    <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"></path>
-                    <polyline points="14 2 14 8 20 8"></polyline>
-                    <line x1="16" y1="13" x2="8" y2="13"></line>
-                    <line x1="16" y1="17" x2="8" y2="17"></line>
-                    <line x1="10" y1="9" x2="8" y2="9"></line>
-                </svg>
-            </button>
+        <div class="nav-actions">
+            <a href="live.html" class="nav-pill" title="Watch Live Match Feeds">
+                <span class="live-dot"></span>
+                <span>Live Feed</span>
+            </a>
+            <a href="app.html" class="nav-pill nav-pill-primary" title="Launch Kinematics System">
+                <span>Kinematics</span>
+                <span class="nav-pill-text">System →</span>
+            </a>
+            <button id="themeToggleBtn" class="icon-btn" type="button" title="Toggle Light/Dark Theme" aria-label="Toggle Theme">🌙</button>
         </div>
     </header>
 
-    <aside id="menu-drawer">
-        <hr class="divider">
-        
-        <button id="openMalletBtn" class="drawer-btn">Mallet
-            <svg width="18" height="18" viewBox="0 0 100 100" fill="none" stroke="currentColor" stroke-width="6" stroke-linecap="round" stroke-linejoin="round">
-                <line x1="50" y1="10" x2="50" y2="70"></line>
-                <rect x="25" y="70" width="50" height="20" rx="4" fill="currentColor"></rect>
-            </svg>
-        </button>
-        <button id="openPlayerBtn" class="drawer-btn">Player <span>👤</span></button>
-        <button id="openSystemBtn" class="drawer-btn">System Config <span>⚙️</span></button>
-        <button id="openDisplayBtn" class="drawer-btn">Display & Audio <span>🖥️</span></button>
-        
-        <hr class="divider-sm">
-        
-        <button id="openAboutBtn" class="drawer-btn">About LevelEdge <span>ℹ️</span></button>
-        <button id="openAuthBtn" class="drawer-btn" style="margin-top: auto;">Cloud Login <span>☁️</span></button>
-    </aside>
-
-    <div id="toast-notification" popover="manual">Notification Text</div>
-
-    <div id="ui-layer">
-        <div class="instructions">`Version ${APP_VERSION}`</div>
-    </div>
-
-    <div id="game-mode-dashboard" class="hidden flex-col items-center justify-center w-full" style="position:fixed; top:60px; height:calc(100vh - 60px);">
-        <h1 class="gm-title text-accent font-800 uppercase text-center mb-2">Match in Progress</h1>
-        <div class="status-pulse" style="width: 30px; height: 30px; background: var(--success); border-radius: 50%; margin: 20px 0; animation: pulse 2s infinite;"></div>
-        <div class="gm-title text-muted font-bold uppercase mb-2">Total Strokes</div>
-        <div id="gm-stroke-count" class="gm-score font-mono text-main font-800" style="font-size: 6rem; line-height: 1;">0</div>
-        
-        <!-- --- Game Mode spin to arm INSTRUCTIONS HERE --- -->
-        <div id="gm-latest-stats" class="gm-stats text-warning font-mono text-center mt-5 mb-5" style="font-size: 1.1rem; min-height: 80px;">Awaiting Next Strike...<br><span style='font-size:0.75rem; color:var(--text-muted); font-weight:normal;'>Quickly spin mallet clockwise to arm mallet.</span></div>
-        
-        <button id="endGameModeBtn" class="btn-primary btn-danger mt-5" style="max-width: 300px;">END ON-COURSE MATCH</button>
-    </div>
-
-    <div id="playback-panel" class="hidden" style="position: fixed; bottom: 30px; left: 50%; transform: translateX(-50%); z-index: 50; width: 90%; max-width: 350px; background: var(--bg-panel); padding: 15px; border-radius: var(--radius-lg); box-shadow: var(--shadow-lg); border: 1px solid var(--accent-primary);">
-        <div class="text-accent font-800 mb-2" style="font-size: 0.85rem; text-align: center;">REPLAY MONITOR</div>
-        <div class="flex-col gap-2 mb-4">
-            <label id="scrubberLabel" for="replayScrubber" class="font-mono text-muted text-center w-full block" style="font-size: 0.75rem;">Frame: 0 / 0</label>
-            <input type="range" id="replayScrubber" min="0" value="0" step="1" class="w-full">
-        </div>
-        <div class="flex gap-2">
-            <button id="pauseBtn" class="drawer-btn flex-1 justify-center p-3">⏸ PAUSE</button>
-            <button id="slowMoBtn" class="drawer-btn flex-1 justify-center p-3">🐌 SLOW</button>
-            <button id="droneReplayBtn" class="drawer-btn flex-1 justify-center p-3">🛸 DRONE</button>
-            <button id="exitReplayBtn" class="btn-primary btn-danger flex-1 p-3">🛑 STOP</button>
-        </div>
-    </div>
-    <!-- ================================ -->
-
-    <div id="control-panel">
-        <div id="swing-state" class="text-accent text-center font-bold mb-4">MALLET DISCONNECTED<br><span class="small-help text-muted" style="font-size: 0.75rem; font-weight: normal; text-decoration: none;">Ensure Bluetooth is on.</span></div>
-        
-        <div id="connect-group" class="flex justify-center w-full mb-2">
-            <button id="connectMalletBtn" class="btn-primary flex-1" style="border-radius: 50px; font-size: 0.75rem; padding: 8px; box-shadow: 0 2px 6px rgba(0,0,0,0.15);">CONNECT MALLET</button>
-        </div>
-
-        <div id="ready-group" class="hidden flex justify-center gap-2 w-full">
-            <button id="openTrainerModalBtn" class="btn-primary flex-1" style="border-radius: 50px; font-size: 0.75rem; padding: 8px; box-shadow: 0 2px 6px rgba(0,0,0,0.15);">SWING TRAINER</button>
-            <button id="openMatchModalBtn" class="btn-primary flex-1" style="border-radius: 50px; font-size: 0.75rem; padding: 8px; box-shadow: 0 2px 6px rgba(0,0,0,0.15);">START MATCH</button>
-        </div>
-        
-        <div id="live-countdown" class="hidden">0s</div>
-        <div id="calibration-container" class="hidden"><div id="calibration-bar"></div></div>
-        <button id="cancelArmBtn" class="btn-primary btn-danger hidden mt-2" style="max-width: 200px; margin: 10px auto 0; border-radius: 50px;">CANCEL</button>
-    </div>
-
-    <div id="history-panel" class="desktop-closed">
-        <div id="training-tab-content">
-            <div class="feed-header">
-                <span>Swing Log</span>
-                <div class="flex gap-2">
-                    <button id="askAiCoachBtn" class="btn-primary" style="font-size: 0.75rem; padding: 6px 12px; width: auto; text-transform: uppercase;">Ask Nathaniel 🤖</button>
-                    <button id="resetMaxBtn" class="btn-primary btn-danger" style="font-size: 0.75rem; padding: 6px 12px; width: auto; text-transform: uppercase;">Clear Log 🗑️</button>
+    <!-- HERO + ANIMATED 3D SWING & METRICS SHOWCASE -->
+    <section class="hero">
+        <div class="container hero-grid">
+            <div>
+                <div class="launch-badge">
+                    <span>●</span>
+                    <span>PRE-ORDER FROM JANUARY 2027 &nbsp;·&nbsp; LAUNCHING 1.0 MARCH 2027</span>
                 </div>
-            </div>
-            
-            <!-- === ANCHORED TRACE TOGGLES === -->
-            <div id="trace-toggles-panel" class="hidden flex justify-around items-center p-2 mb-1 mt-3" style="background: var(--bg-base); border-radius: 8px; border: 1px solid var(--border-color);">
-                <button id="toggleBase" class="vis-toggle active" title="Base Path">
-                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M3 20c4-10 10-15 18-15"></path></svg>
-                </button>
-                <button id="toggleWobble" class="vis-toggle" title="Wobble (Roll)">
-                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M2 12h4l3-5 5 10 3-5h5"></path></svg>
-                </button>
-                <button id="toggleTwist" class="vis-toggle" title="Twist (Yaw)">
-                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" style="transform: rotate(-30deg) scaleY(0.6);"><path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/></svg>
-                </button>
-                <!-- <label class="trace-toggle-btn" style="display: flex; align-items: center; gap: 5px; cursor: pointer;">
-                    <input type="checkbox" id="toggleForwardOnly" checked>
-                    Hide Backswing
-                </label> -->
-            </div>
-
-            <div id="live-tracking-card" class="history-card hidden">
-                <div class="card-header" style="border-bottom:none; margin-bottom:0; padding-bottom:0;">
-                    <span class="swing-title text-warning">[ LIVE TRACKING ]</span>
-                    <span id="live-tempo" class="swing-time text-accent font-bold">-- BPM</span>
-                </div>
-                <div class="live-stat-row" style="display: grid; grid-template-columns: repeat(auto-fit, minmax(120px, 1fr)); gap: 10px;">
-                    <div class="stat-block"><span class="stat-lbl">Speed</span><span id="live-speed" class="stat-val">0 kph</span></div>
-                    <div class="stat-block"><span class="stat-lbl">Force (N)</span><span id="live-force" class="stat-val">0 N</span></div>
-                    <!-- <div class="stat-block"><span class="stat-lbl">Deviation</span><span id="live-dev" class="stat-val">-- cm</span></div> -->
-                    <div class="stat-block"><span class="stat-lbl">Lean</span><span id="live-lean" class="stat-val">--°</span></div>           
-                    <div class="stat-block"><span class="stat-lbl">Extension</span><span id="live-applied" class="stat-val">-- N</span></div>
-                </div>
-                <div id="live-tracking-list" class="mt-4"></div>
-            </div>
-
-            <div id="history-list" style="padding-bottom: 80px;">
-                <div class="text-muted italic text-center mt-5" style="font-size: 0.85rem;">No swings recorded yet. Arm and swing!</div>
-            </div>
-        </div>
-
-        <div id="cloud-training-tab-content" class="hidden">
-            <!-- NEW DASHBOARD BLOCK -->
-            <div id="performance-dashboard" class="history-card hidden" style="margin: 0 0 15px 0;">
-                <div class="card-header" style="border-bottom:none; padding-bottom: 0; margin-bottom: 8px;">
-                    <span class="swing-title text-accent">PERFORMANCE TRENDS</span>
-                    <span id="dash-sample-count" class="swing-time">--</span>
-                </div>
-
-                <!-- 3-Way Compact Filter Bar -->
-                <div class="dash-filter-grid">
-                    <select id="dashFilterMode" title="Filter by Pass Type">
-                        <option value="strikes" selected>Strikes</option>
-                        <option value="casts">Casts</option>
-                        <option value="all">All</option>
-                    </select>
-                    <select id="dashFilterWindow" title="Filter by Time / Swings">
-                        <option value="25">Last 25</option>
-                        <option value="100" selected>Last 100</option>
-                        <option value="7d">7 Days</option>
-                        <option value="30d">30 Days</option>
-                        <option value="all">All</option>
-                    </select>
-                    <select id="dashFilterMallet" title="Filter by Mallet">
-                        <option value="all" selected>All Mallets</option>
-                    </select>
-                </div>
-
-                <!-- 4-Card Progress KPI Strip (2x2 on Mobile) -->
-                <div class="dash-kpi-grid">
-                    <div class="stat-block">
-                        <span class="stat-lbl tooltip-trigger" onclick="this.classList.toggle('active-tooltip')" data-tooltip="Max Reliable Distance (MRD): the farthest distance at which 80% (4 of 5) of your shots stay inside the 9.2cm roquet target.">Max Reliable Distance (MRD)</span>
-                        <span id="dash-kpi-mrd" class="stat-val text-accent">--</span>
-                        <span id="dash-kpi-mrd-delta" class="dash-kpi-sub text-muted">--</span>
-                    </div>
-                    <div class="stat-block">
-                        <span class="stat-lbl tooltip-trigger" onclick="this.classList.toggle('active-tooltip')" data-tooltip="Average ball launch direction (+ Left / - Right) plus Standard Deviation (SD), which measures how tightly your shots cluster.">Launch Bias ± SD</span>
-                        <span id="dash-kpi-bias" class="stat-val text-main">--</span>
-                        <span id="dash-kpi-sd" class="dash-kpi-sub text-muted">--</span>
-                    </div>
-                    <div class="stat-block">
-                        <span class="stat-lbl tooltip-trigger" onclick="this.classList.toggle('active-tooltip')" data-tooltip="Percentage of strikes inside your sweet spot, plus average Deflection per mm off-center (lower = firmer grip through impact).">Sweet Spot</span>
-                        <span id="dash-kpi-sweet" class="stat-val text-warning">--</span>
-                        <span id="dash-kpi-grip" class="dash-kpi-sub text-muted">--</span>
-                    </div>
-                    <div class="stat-block">
-                        <span class="stat-lbl tooltip-trigger" onclick="this.classList.toggle('active-tooltip')" data-tooltip="Median pre-impact acceleration (0% = pure gravity pendulum) and Pendulum Delta (PΔ), the difference from a natural pendulum of your handle length.">Pendulum Purity</span>
-                        <span id="dash-kpi-accel" class="stat-val text-main">--</span>
-                        <span id="dash-kpi-pdelta" class="dash-kpi-sub text-muted">--</span>
-                    </div>
-                </div>
-
-                <!-- Compact Chart Switcher -->
-                <div class="dash-tab-bar" role="tablist">
-                    <button type="button" class="dash-tab-btn active" data-chart="distance">Dist</button>
-                    <button type="button" class="dash-tab-btn" data-chart="speed">Speed</button>
-                    <button type="button" class="dash-tab-btn" data-chart="trend">Trend</button>
-                    <button type="button" class="dash-tab-btn" data-chart="misses">Misses</button>
-                    <button type="button" class="dash-tab-btn" data-chart="flinch">Flinch</button>
-                </div>
-
-                <!-- Sub-toggle shown only on Distance tab -->
-                <div id="dash-dist-metric-row" style="margin-bottom: 8px;">
-                    <select id="dashChartMetric" style="padding: 4px 6px; font-size: 0.72rem;" title="Chart Calculation Mode">
-                        <option value="prob" selected>Roquet Probability (Angle Corridor)</option>
-                        <option value="actual">Actual Hit % (Selected Target)</option>
-                    </select>
-                </div>
-
-                <div style="position: relative; height: 220px; width: 100%;">
-                    <canvas id="performanceChart"></canvas>
-                </div>
-
-                <div id="dash-chart-insight" class="dash-insight">Loading analytics...</div>
-            </div>
-            <!-- END DASHBOARD BLOCK -->
-            <div id="cloud-training-container" class="flex-col gap-2" style="padding-bottom: 80px;">
-                <div class="text-muted text-center p-5">Please log in to view Cloud Sessions.</div>
-            </div>
-        </div>
-
-        <div id="match-tab-content" class="hidden">
-            <div id="cloud-matches-container" class="flex-col gap-2" style="padding-bottom: 80px;">
-                <div class="text-muted text-center p-5">Please log in to view Cloud Matches.</div>
-            </div>
-        </div>
-    </div>
-
-    <!-- ========================================== -->
-    <!-- NEW ACTIVITY SETUP DIALOGS                 -->
-    <!-- ========================================== -->
-    
-    <dialog id="trainer-setup-modal" class="modal" style="width: 95%; max-width: 280px; padding: 0;">
-        <!-- THE FIX: Added 'min-width: 0;' to override the CSS file -->
-        <div class="settings-container" style="min-width: 0; padding: 15px; margin: 0 auto; width: 100%;">
-            <div class="modal-header">
-                <h2 style="font-size: 1.1rem;">SWING TRAINER SETUP</h2>
-                <button id="closeTrainerSetupBtn" class="btn-primary btn-danger btn-small">CANCEL</button>
-            </div>
-            
-            <p class="text-accent text-center font-bold mb-2" style="font-size: 0.85rem; line-height: 1.2;">
-                PLACE MALLET BEHIND BALL<br>
-                <span class="small-help text-muted" style="font-size: 0.7rem; font-weight: normal;">Aim square to target line. Do not hold handle.</span>
-            </p>
-            
-            <div class="flex-col gap-2 mb-3">
-                <div class="setting-item" style="padding: 8px;">
-                    <label for="trainerDistSetup" class="flex justify-between" style="font-size: 0.85rem;">
-                        <span>Target Distance (m):</span>
-                        <span id="trainerDistLabel" class="text-accent font-bold">5</span>
-                    </label>
-                    <input type="range" id="trainerDistSetup" min="1" max="25" step="1" value="5" style="padding: 0; margin-top: 5px;">
-                </div>
-                
-                <div class="setting-item setting-checkbox" style="padding: 8px;">
-                    <label for="singleSwingCheck" style="font-size: 0.85rem;">Single Swing Pass</label>
-                    <input type="checkbox" id="singleSwingCheck">
-                </div>
-                
-                <div class="setting-item flex justify-between items-center" style="padding: 8px; display: flex; flex-direction: row;">
-                    <label for="practiceInput" style="font-size: 0.85rem; margin: 0;">Shot Clock (s)</label>
-                    <input type="number" id="practiceInput" value="10.0" step="1" style="padding: 4px; width: 70px; text-align: right; margin: 0;">
-                </div>
-                
-                <div class="setting-item setting-checkbox" style="padding: 8px;">
-                    <label for="metronomeCheck" style="font-size: 0.85rem;">Metronome Training</label>
-                    <input type="checkbox" id="metronomeCheck">
-                </div>
-                
-                <div class="setting-item hidden" id="metronomeBpmContainer" style="padding: 8px;">
-                    <label for="metronomeBpm" style="font-size: 0.85rem;">Target BPM</label>
-                    <input type="number" id="metronomeBpm" value="60" step="1" style="padding: 4px;">
-                </div>
-            </div>
-            
-            <input type="hidden" id="trainerTwistSetup" value="1.05">
-            
-            <button id="confirmStartTrainerBtn" class="btn-primary" style="border-radius: 50px; padding: 10px; font-size: 0.85rem;">START TRAINER</button>
-        </div>
-    </dialog>
-
-
-    <dialog id="match-setup-modal" class="modal">
-    <div class="settings-container">
-        <div class="modal-header">
-            <h2>MATCH MODE SETUP</h2>
-            <button id="closeMatchSetupBtn" class="btn-primary btn-danger btn-small">CANCEL</button>
-        </div>
-        <div class="flex-col gap-4 mb-5">
-            <div class="setting-item setting-checkbox">
-                <label for="matchLedToggle">Enable LED Coaching</label>
-                <input type="checkbox" id="matchLedToggle" checked>
-            </div>
-            
-            <div class="setting-item setting-checkbox">
-                <label for="matchAudioToggle">Enable Success Sound</label>
-                <input type="checkbox" id="matchAudioToggle" checked>
-            </div>
-            
-            <div id="matchToleranceGroup" class="flex-col gap-4" style="transition: 0.2s;">
-                <div class="setting-item">
-                    <label for="matchDistSetup" class="flex justify-between">
-                        <span>Target Distance (m):</span>
-                        <span id="matchDistLabel" class="text-accent">10.0</span>
-                    </label>
-                    <input type="range" id="matchDistSetup" min="1" max="40" step="0.5" value="10" style="padding: 0; margin-top: 5px;">
-                </div>
-                
-                <input type="hidden" id="matchTwistSetup" value="0.53">
-            </div>
-            
-            <div class="setting-item">
-                <label for="matchLawnSetup" class="flex justify-between">
-                    <span>Lawn Speed (Plummers):</span>
-                    <span id="matchLawnLabel" class="text-accent">10.0 (Medium)</span>
-                </label>
-                <input type="range" id="matchLawnSetup" min="5.0" max="15.0" step="0.5" value="10.0" style="padding: 0; margin-top: 5px;">
-                <div style="position: relative; height: 15px; font-size: 0.65rem; color: var(--text-muted); margin-top: 4px; font-weight: bold;">
-                    <span style="position: absolute; left: 0%;">5</span>
-                    <span style="position: absolute; left: 30%; transform: translateX(-50%);">8 (Slow)</span>
-                    <span style="position: absolute; left: 50%; transform: translateX(-50%);">10 (Med)</span>
-                    <span style="position: absolute; left: 70%; transform: translateX(-50%);">12 (Fast)</span>
-                    <span style="position: absolute; right: 0%;">15</span>
-                </div>
-            </div>
-        </div>
-        <button id="confirmStartMatchBtn" class="btn-primary">START MATCH</button>
-        </div>
-    </dialog>
-
-    <!-- LOGIN MODAL -->
-    <dialog id="auth-modal" class="modal">
-        <div class="settings-container">
-            <div class="modal-header justify-center">
-                <h2>LEVELEDGE CLOUD LOGIN</h2>
-            </div>
-            
-            <form id="authForm" onsubmit="event.preventDefault();">
-                <div class="flex-col gap-4 text-left mb-5">
-                    <div class="setting-item">
-                        <label for="authEmail">Email</label>
-                        <input type="email" id="authEmail" placeholder="player@example.com" autocomplete="username">
-                    </div>
-                    <div class="setting-item">
-                        <label for="authPassword">Password</label>
-                        <input type="password" id="authPassword" placeholder="••••••••" autocomplete="current-password">
-                    </div>
-                </div>
-
-                <div class="flex-col gap-3">
-                    <button id="btnLogin" class="btn-primary" type="submit">LOG IN</button>
-                    <button id="btnOpenSignup" class="drawer-btn justify-center" type="button">CREATE NEW ACCOUNT</button>
-                    <button id="btnForgotPassword" class="drawer-btn justify-center" type="button" style="border: none; text-decoration: underline; font-size: 0.85rem;">FORGOT PASSWORD?</button>
-                    <button id="btnCloseAuth" class="btn-primary btn-danger mt-2" type="button">CANCEL</button>
-                </div>
-            </form>
-        </div>
-    </dialog>
-
-    <!-- SIGN UP MODAL -->
-    <dialog id="signup-modal" class="modal">
-        <div class="settings-container">
-            <div class="modal-header justify-center">
-                <h2>CREATE ACCOUNT</h2>
-            </div>
-            <form id="signupForm" onsubmit="event.preventDefault();">
-                <div class="flex-col gap-4 text-left mb-5">
-                    <div class="setting-item">
-                        <label for="signupDisplayName">Player Name</label>
-                        <input type="text" id="signupDisplayName" placeholder="Croquet Champ" autocomplete="name">
-                    </div>
-                    <div class="setting-item">
-                        <label for="signupCountry">Country</label>
-                        <input type="text" id="signupCountry" placeholder="e.g. Ireland" autocomplete="country-name">
-                    </div>
-                    <div class="setting-item">
-                        <label for="signupEmail">Email</label>
-                        <input type="email" id="signupEmail" placeholder="player@example.com" autocomplete="username">
-                    </div>
-                    <div class="setting-item">
-                        <label for="signupPassword">Password</label>
-                        <input type="password" id="signupPassword" placeholder="••••••••" autocomplete="new-password">
-                    </div>
-                </div>
-                <div class="flex-col gap-3">
-                    <button id="btnConfirmSignup" class="btn-primary" type="submit">SIGN UP</button>
-                    <button id="btnBackToLogin" class="drawer-btn justify-center" type="button">BACK TO LOGIN</button>
-                </div>
-            </form>
-        </div>
-    </dialog>
-
-    <dialog id="update-password-modal" class="modal">
-        <div class="settings-container">
-            <div class="modal-header justify-center">
-                <h2>RESET PASSWORD</h2>
-            </div>
-            <form id="updatePasswordForm" onsubmit="event.preventDefault();">
-                <div class="flex-col gap-4 text-left mb-5">
-                    <input type="text" name="username" id="username" autocomplete="username" class="hidden" style="display:none;" aria-hidden="true">
-
-                    <div class="setting-item">
-                        <label for="newPassword">New Password</label>
-                        <input type="password" id="newPassword" placeholder="••••••••" autocomplete="new-password">
-                    </div>
-                </div>
-                <div class="flex-col gap-3">
-                    <button id="btnSaveNewPassword" class="btn-primary" type="submit">SAVE NEW PASSWORD</button>
-                    <button id="btnCloseUpdatePassword" class="btn-primary btn-danger mt-2" type="button">CANCEL</button>
-                </div>
-            </form>
-        </div>
-    </dialog>
-
-    <dialog id="match-edit-modal" class="modal">
-        <div class="settings-container">
-            <div class="modal-header">
-                <h2>EDIT MATCH DETAILS</h2>
-                <button id="btnCloseMatchEdit" class="btn-primary btn-danger btn-small">CANCEL</button>
-            </div>
-            
-            <div class="flex-col gap-4 mb-5">
-                <input type="hidden" id="editMatchId">
-                <div class="setting-item"><label for="editLocation">Location / Title</label><input type="text" id="editLocation" placeholder="Untitled Match"></div>
-                <div class="setting-item"><label for="editOpponent">Opponent</label><input type="text" id="editOpponent" placeholder="John Doe"></div>
-                <div class="setting-item"><label for="editEvent">Event / Tournament</label><input type="text" id="editEvent" placeholder="Club Championship"></div>
-                <div class="setting-item"><label for="editLawnSpeed">Lawn Speed (Plummers)</label><input type="number" id="editLawnSpeed" step="0.5" value="10.0"></div>
-                <div class="setting-item"><label for="editNotes">Notes & Weather</label><input type="text" id="editNotes" placeholder="Sunny, wet grass"></div>
-            </div>
-
-            <div class="flex-col gap-3">
-                <button id="btnSaveMatchEdit" class="btn-primary">SAVE DETAILS</button>
-                <button id="btnDeleteMatch" class="drawer-btn justify-center text-danger" style="border-color: var(--danger);">DELETE MATCH</button>
-            </div>
-        </div>
-    </dialog>
-
-    <dialog id="mallet-modal" class="modal">
-        <div class="settings-container">
-            <div class="modal-header">
-                <h2>MALLET</h2>
-                <button id="closeMalletBtn" class="btn-primary btn-danger btn-small">CLOSE</button>
-            </div>
-
-            <!-- Cloud Mallet Bag & Hardware Status -->
-            <div class="mb-4 p-4" style="background: var(--bg-base); border-radius: var(--radius-md); border: 1px solid var(--border-color);">
-                <div class="flex justify-between items-center mb-2">
-                    <span class="font-mono text-muted" style="font-size: 0.72rem;" id="malletMacDisplay">HW ID: Not Connected</span>
-                    <span id="malletCalibBadge" class="font-mono font-bold text-warning" style="font-size: 0.75rem;">● UNCALIBRATED</span>
-                </div>
-                <div class="setting-item">
-                    <label for="activeMalletSelect">Saved Mallets (Your Bag):</label>
-                    <select id="activeMalletSelect">
-                        <option value="">-- Connect Mallet or Log In --</option>
-                    </select>
-                </div>
-                <div id="sharedMalletActions" class="hidden mt-2 flex justify-between items-center">
-                    <span class="text-accent font-bold" style="font-size: 0.75rem;">Shared Mallet</span>
-                    <button id="removeMalletFromBagBtn" class="btn-primary btn-danger btn-small" style="font-size: 0.72rem; padding: 4px 10px;">Remove From Bag</button>
-                </div>
-                <div id="ownerMalletActions" class="hidden mt-2 flex justify-between items-center">
-                    <span class="text-muted font-bold" style="font-size: 0.75rem;">You Own This Mallet</span>
-                    <button id="releaseMalletBtn" class="btn-primary btn-danger btn-small" style="font-size: 0.72rem; padding: 4px 10px;">Release Mallet</button>
-                </div>
-            </div>
-
-            <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 15px;">
-                <div class="setting-item span-2"><label for="malletNameInput">Profile Name:</label><input type="text" id="malletNameInput" value="Primary Mallet"></div>
-                <div class="setting-item"><label for="handleLengthInput">Handle Length (cm):</label><input type="number" id="handleLengthInput" value="91.4" step="0.5"></div>
-                <div class="setting-item"><label for="malletLengthInput">Head Length (cm):</label><input type="number" id="malletLengthInput" value="27.6" step="0.1"></div>
-                <div class="setting-item"><label for="malletWidthInput">Face Width (cm):</label><input type="number" id="malletWidthInput" value="6.0" step="0.1"></div>
-                <div class="setting-item"><label for="massInput">Mallet Mass (g):</label><input type="number" id="massInput" value="1000" step="50"></div>
-                
-                <!-- These two are now 1 column each and will sit side-by-side -->
-                <div class="setting-item"><label for="offsetYInput">Sensor Offset Y (cm):</label><input type="number" id="offsetYInput" value="5.5" step="0.1"></div>
-                <div class="setting-item">
-                    <label for="offsetZInput">Sensor Offset Z (cm):</label>
-                    <input type="number" id="offsetZInput" value="10.0" step="0.1">
-                </div>
-
-                <div class="setting-item">
-                    <label for="sweetSpotInput">Sweet Spot (±cm):</label>
-                    <input type="number" id="sweetSpotInput" value="1.5" step="0.1">
-                </div>
-
-                <div class="setting-item setting-checkbox span-2">
-                    <label for="allowSharingCheck">Allow Other Players to Share:</label>
-                    <input type="checkbox" id="allowSharingCheck" checked>
-                </div>
-                
-                <div class="setting-item span-2 mt-2 flex-col gap-2">
-                    <button id="launchWizardBtn" class="btn-primary">TABLE CALIBRATION WIZARD</button>
-                </div>
-                
-                <div class="setting-item mt-4">
-                    <button id="exportProfileBtn" class="drawer-btn justify-center">↓ Export (.LVE)</button>
-                </div>
-                <div class="setting-item mt-4">
-                    <button id="importProfileBtn" class="drawer-btn justify-center">↑ Import (.LVE)</button>
-                    <input type="file" id="importFileInput" accept=".lve" class="hidden">
-                </div>
-            </div>
-        </div>
-    </dialog>
-
-    <dialog id="player-modal" class="modal">
-        <div class="settings-container">
-            <div class="modal-header">
-                <h2>PLAYER</h2>
-                <button id="closePlayerBtn" class="btn-primary btn-danger btn-small">CLOSE</button>
-            </div>
-            <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 15px;">
-               
-                <div class="setting-item span-2">
-                    <label for="playerEmailDisplay">Account Email:</label>
-                    <input type="text" id="playerEmailDisplay" placeholder="Not logged in" readonly style="opacity: 0.6; cursor: not-allowed; user-select: all;">
-                </div>
-
-                <div class="setting-item span-2">
-                    <label for="playerNameInput">Player Name:</label>
-                    <input type="text" id="playerNameInput" placeholder="Enter your name">
-                </div>
-                <div class="setting-item span-2">
-                    <label for="playerCountryInput">Country:</label>
-                    <input type="text" id="playerCountryInput" placeholder="Enter your country">
-                </div>
-
-                <div class="setting-item">
-                    <label for="radiusInput">Swing Radius (cm):</label>
-                    <input type="number" id="radiusInput" value="127" step="1">
-                </div>
-                
-                <div class="setting-item hidden">
-                    <label for="audioThreshInput">Buzzer Dev. (cm):</label>
-                    <input type="number" id="audioThreshInput" value="2.0" step="0.1">
-                </div>
-                
-                <div class="setting-item setting-checkbox span-2">
-                    <label for="subscribedCheck" class="text-accent font-bold">Pro Subscription Active</label>
-                    <input type="checkbox" id="subscribedCheck" checked>
-                </div>
-
-                <div class="setting-item span-2">
-                    <label for="difficultySelect">Skill Target Profile:</label>
-                    <select id="difficultySelect">
-                        <option value="novice">Novice (2m, 4m, 6m, 8m)</option>
-                        <option value="intermediate" selected>Intermediate (3m, 6m, 9m, 12m)</option>
-                        <option value="advanced">Advanced (4m, 8m, 12m, 16m)</option>
-                        <option value="expert">Expert (5m, 10m, 15m, 20m)</option>
-                    </select>
-                </div>
-
-                <div class="setting-item span-2">
-                    <label for="faultSensitivityInput" class="flex justify-between">
-                        <span>Fault Detection (LED):</span>
-                        <span id="faultSensitivityLabel" class="text-accent">Conservative</span>
-                    </label>
-                    <input type="range" id="faultSensitivityInput" min="0" max="2" step="1" value="0" style="padding: 0; margin-top: 5px;">
-                    <div style="position: relative; height: 15px; font-size: 0.65rem; color: var(--text-muted); margin-top: 4px; font-weight: bold;">
-                        <span style="position: absolute; left: 0%;">Off</span>
-                        <span style="position: absolute; left: 50%; transform: translateX(-50%);">Conservative</span>
-                        <span style="position: absolute; right: 0%;">Standard</span>
-                    </div>
-                </div>
-            </div>
-            
-            <input type="hidden" id="twistToleranceInput" value="1.0">
-        </div>
-    </dialog>
-
-    <dialog id="system-modal" class="modal">
-        <div class="settings-container">
-            <div class="modal-header">
-                <h2>SYSTEM CONFIG</h2>
-                <button id="closeSystemBtn" class="btn-primary btn-danger btn-small">CLOSE</button>
-            </div>
-            <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 15px;">
-                <div class="setting-item setting-checkbox span-2"><label for="ledGuidanceCheck">Real-Time LED Guidance:</label><input type="checkbox" id="ledGuidanceCheck" checked></div>
-                
-                <div class="setting-item span-2">
-                    <label for="lawnSpeedInput" class="flex justify-between">
-                        <span>Lawn Speed (Plummers):</span>
-                        <span id="lawnSpeedLabel" class="text-accent">10.0 (Medium)</span>
-                    </label>
-                    <input type="range" id="lawnSpeedInput" min="5.0" max="15.0" step="0.5" value="10.0" style="padding: 0; margin-top: 5px;">
-                    <div style="position: relative; height: 15px; font-size: 0.65rem; color: var(--text-muted); margin-top: 4px; font-weight: bold;">
-                        <span style="position: absolute; left: 0%;">5</span>
-                        <span style="position: absolute; left: 30%; transform: translateX(-50%);">8 (Slow)</span>
-                        <span style="position: absolute; left: 50%; transform: translateX(-50%);">10 (Med)</span>
-                        <span style="position: absolute; left: 70%; transform: translateX(-50%);">12 (Fast)</span>
-                        <span style="position: absolute; right: 0%;">15</span>
-                    </div>
-                </div>
-
-                <div class="setting-item"><label for="timeoutInput">Sleep Timeout (mins):</label><input type="number" id="timeoutInput" value="5" step="1"></div>
-                <div class="setting-item setting-checkbox span-2"><label for="showTraceCheck">Render 3D Trace:</label><input type="checkbox" id="showTraceCheck" checked></div>
-                
-                <div class="setting-item mt-2"><button id="btnUpdateFW" class="btn-primary">Sync FW</button></div>
-                <div class="setting-item mt-2"><button id="btnResetFW" class="btn-primary">Reboot HW</button></div>
-                <div class="setting-item mt-2"><button id="btnWipeData" class="btn-primary btn-danger">Wipe Mallet</button></div>
-            </div>
-        </div>
-    </dialog>
-
-    <dialog id="display-modal" class="modal">
-        <div class="settings-container">
-            <div class="modal-header">
-                <h2>DISPLAY & AUDIO</h2>
-                <button id="closeDisplayBtn" class="btn-primary btn-danger btn-small">CLOSE</button>
-            </div>
-            <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 15px;">
-                <div class="setting-item setting-checkbox span-2">
-                    <label for="darkThemeCheck">Dark Theme</label>
-                    <input type="checkbox" id="darkThemeCheck">
-                </div>
-                <div class="setting-item setting-checkbox span-2">
-                    <label for="droneCamCheck">Drone Follow Ball Animation</label>
-                    <input type="checkbox" id="droneCamCheck" checked>
-                </div>
-                <div class="setting-item setting-checkbox span-2">
-                    <label for="soundCheck">App Audio (Success Chime & Metronome)</label>
-                    <input type="checkbox" id="soundCheck" checked>
-                </div>
-                <div class="setting-item setting-checkbox span-2">
-                    <label for="flipViewCheck">Flip Camera View</label>
-                    <input type="checkbox" id="flipViewCheck">
-                </div>
-                <div class="setting-item setting-checkbox span-2">
-                    <label for="floorGridToggle">Show Floor Grid</label>
-                    <input type="checkbox" id="floorGridToggle">
-                </div>
-                <div class="setting-item setting-checkbox span-2">
-                    <label for="verticalGridToggle">Show Swing Plane Grid</label>
-                    <input type="checkbox" id="verticalGridToggle">
-                </div>
-                <div class="setting-item setting-checkbox span-2">
-                    <label for="optimumArcToggle">Show Optimum Swing Arc</label>
-                    <input type="checkbox" id="optimumArcToggle">
-                </div>
-                <div class="setting-item setting-checkbox span-2">
-                    <label for="hideBackswingCheck">Hide Backswing Trace</label>
-                    <input type="checkbox" id="hideBackswingCheck" checked>
-                </div>
-            </div>
-        </div>
-    </dialog>
-
-
-    <dialog id="wizard-modal" class="wizard-overlay">
-        <div class="settings-container text-center">
-            <div class="modal-header" style="padding-bottom: 10px; margin-bottom: 12px;">
-                <h2 style="font-size: 1rem;">LAB CALIBRATION</h2>
-                <button id="closeWizardBtn" class="btn-primary btn-danger btn-small">CANCEL</button>
-            </div>
-            
-            <div id="wizard-step-title" class="text-accent font-800 mb-2" style="font-size: 1.05rem;">Step 1: Bottom Face & Setup</div>
-            <div id="wizard-instruction" class="text-muted mb-4" style="font-size: 0.85rem; line-height: 1.4;">Remove the mallet shaft and set a 'True North' heading line on a flat table. Place the BOTTOM face flat on the table with the Front striking face pointing at 'True North'.</div>
-            <div id="wizard-progress" class="font-mono font-bold mb-2" style="font-size: 0.8rem;">Step 1 of 8</div>
-            <div class="text-muted mb-4" style="font-size: 0.72rem;">Drag 3D view to inspect required orientation</div>
-            <button id="wizardCaptureBtn" class="btn-primary" style="padding: 10px 16px; font-size: 0.9rem;">CAPTURE BOTTOM</button>
-        </div>
-    </dialog>
-
-    <dialog id="about-modal" class="modal">
-        <div class="settings-container text-center">
-            <div class="modal-header">
-                <h2>ABOUT</h2>
-                <button id="closeAboutBtn" class="btn-primary btn-danger btn-small">CLOSE</button>
-            </div>
-            <div class="font-800 text-accent mb-4" style="font-size: 1.2rem;">LevelEdge Kinematics</div>
-            <div class="font-mono mb-2" style="font-size: 0.9rem;">
-                HTML Version: <span id="version-text" style="cursor: pointer; user-select: none;">`Version ${APP_VERSION}`</span>
-            </div>
-            <div class="font-mono mb-4" style="font-size: 0.9rem;">
-                Firmware: <span id="about-fw-display" class="text-accent">Not Connected</span><br>
-                Offline Strokes: <span id="about-storage-display" class="text-accent">--</span><br>
-                <span class="text-muted" style="font-size: 0.75rem;">Min Supported FW: 9.10.04</span>
-            </div>
-
-            <div class="mb-5 flex-col gap-2">
-                <button id="checkUpdatesBtn" class="btn-primary">CHECK FOR FIRMWARE UPDATES</button>
-                <div id="update-check-status" class="font-mono text-muted" style="font-size: 0.8rem;"></div>
-            </div>
-
-            <div class="text-muted line-height-15" style="font-size: 0.8rem;">
-                &copy; Duncan Styles<br>
-                Leveledge AI Kinematics 2026<br>
-                <a href="https://www.leveledge.ai" target="_blank" class="text-accent" style="text-decoration: none;">www.leveledge.ai</a>
-            </div>
-        </div>
-    </dialog>
-
-    <dialog id="firmware-modal" class="modal">
-        <div class="settings-container">
-            <div class="modal-header">
-                <h2>FIRMWARE UPDATE</h2>
-                <button id="closeFirmwareModalBtn" class="btn-primary btn-danger btn-small">CLOSE</button>
-            </div>
-
-            <div class="p-4 mb-4" style="background: var(--bg-base); border-radius: var(--radius-md); border: 1px solid var(--border-color);">
-                <div class="flex justify-between mb-2 font-mono" style="font-size: 0.85rem;">
-                    <span class="text-muted">Installed Firmware:</span>
-                    <strong id="fwModalCurrent" class="text-main">--</strong>
-                </div>
-                <div class="flex justify-between mb-2 font-mono" style="font-size: 0.85rem;">
-                    <span class="text-muted">Latest Release:</span>
-                    <strong id="fwModalLatest" class="text-accent">--</strong>
-                </div>
-                <div id="fwModalNotes" class="text-muted mt-3" style="font-size: 0.8rem; line-height: 1.4; white-space: pre-wrap;">
-                    Loading release notes...
-                </div>
-            </div>
-
-           <div class="p-4 mb-4" style="background: var(--bg-base); border-radius: var(--radius-md); border: 1px solid var(--border-color);">
-                <div class="flex justify-between items-center mb-2">
-                    <span class="font-bold" style="font-size: 0.88rem;">Install Firmware Over USB</span>
-                    <span id="fwBootloaderStatus" class="font-mono text-muted" style="font-size: 0.72rem;">● Checking USB...</span>
-                </div>
-                <p class="text-muted mb-3" style="font-size: 0.78rem; line-height: 1.4;">
-                    Plug the USB-C cable into your mallet and computer, then click below. The app will connect via Bluetooth to prepare the mallet automatically (or you can <strong>double-tap the Reset button</strong> on the mallet instead). Select <strong>XIAO nRF52840</strong> if prompted.
+                <h1>See Every Millisecond of Your Croquet Stroke.</h1>
+                <p class="hero-sub">
+                    LevelEdge AI brings embedded 3D mallet kinematics, real-time match telemetry, and croquet-native AI coaching to the lawn. Built from first principles for Association &amp; Golf Croquet—no cameras, no tripods, no guesswork.
                 </p>
-                <div style="display: flex; flex-direction: column; gap: 8px;">
-                    <button id="btnModalStartFlash" type="button" class="btn-primary" style="cursor: pointer;">
-                        ⚡ UPDATE FIRMWARE
-                    </button>
-                    <button id="btnModalFactoryReset" type="button" class="drawer-btn justify-center w-full text-warning" style="border-color: var(--warning); font-size: 0.78rem; cursor: pointer; pointer-events: auto;">
-                        ↺ FACTORY RESET (v9.9.01)
-                    </button>
+
+                <div class="hero-cta-row">
+                    <a href="app.html" class="cta-btn cta-primary">
+                        Open Kinematics System →
+                    </a>
+                    <a href="live.html" class="cta-btn cta-secondary">
+                        <span class="live-dot"></span>
+                        Watch Live Match Feed
+                    </a>
                 </div>
 
-                <div id="fwModalProgressWrap" class="hidden mt-4">
-                    <div class="flex justify-between font-mono mb-1" style="font-size: 0.75rem;">
-                        <span id="fwModalStage">Preparing...</span>
-                        <span id="fwModalPct">0%</span>
+                <div class="spec-strip">
+                    <div class="spec-item">
+                        <span class="spec-num">0.1°</span>
+                        <span class="spec-lbl">Face, path &amp; launch resolution</span>
                     </div>
-                    <div style="width: 100%; height: 10px; background: var(--canvas-bg); border-radius: 5px; overflow: hidden;">
-                        <div id="fwModalBar" style="width: 0%; height: 100%; background: var(--success); transition: width 0.15s;"></div>
+                    <div class="spec-item">
+                        <span class="spec-num">~2 ms</span>
+                        <span class="spec-lbl">Hertzian impact &amp; recoil modeling</span>
+                    </div>
+                    <div class="spec-item">
+                        <span class="spec-num">816</span>
+                        <span class="spec-lbl">Offline on-course strokes buffered</span>
                     </div>
                 </div>
             </div>
 
-            <pre id="fwModalLog" class="font-mono text-muted p-4" style="background: var(--bg-base); border-radius: var(--radius-md); border: 1px solid var(--border-color); font-size: 0.72rem; max-height: 130px; overflow-y: auto; white-space: pre-wrap;">Ready.</pre>
-        </div>
-    </dialog>
+            <!-- ANIMATED 3D SWING + LIVE METRICS CARD -->
+            <div class="demo-shell" id="demo-showcase">
+                <div class="demo-toolbar">
+                    <span id="demo-phase-pill" class="demo-phase-pill">● ADDRESSING BALL</span>
+                    <div class="scenario-tabs" role="tablist" aria-label="Demo Shots">
+                        <button type="button" class="scenario-btn active" data-shot="0">10m Roquet</button>
+                        <button type="button" class="scenario-btn" data-shot="1">14m Firm Rush</button>
+                    </div>
+                </div>
 
-    <dialog id="dev-options-modal" class="modal">
-        <div class="settings-container">
-            <div class="modal-header">
-                <h2>DEVELOPER OPTIONS</h2>
-                <button id="closeDevOptionsBtn" class="btn-primary btn-danger btn-small">CLOSE</button>
+                <div id="hero-3d-stage">
+                    <div class="stage-overlay-top">
+                        <span id="stage-shot-caption" class="stage-tag">10m Roquet · Clean Pendulum</span>
+                        <span class="stage-tag">Drag to Orbit 3D</span>
+                    </div>
+                    <div class="stage-controls">
+                        <button type="button" id="demoDroneBtn" class="stage-mini-btn active" title="Toggle Tracking Drone View">🚁 Drone</button>
+                        <button type="button" id="demoPauseBtn" class="stage-mini-btn">⏸ Pause</button>
+                        <button type="button" id="demoReplayBtn" class="stage-mini-btn">↻ Replay</button>
+                    </div>
+                </div>
+
+                <!-- ANIMATED METRICS CARD -->
+                <div id="demo-metrics-wrap" class="demo-metrics-wrap">
+                    <div class="demo-card-head">
+                        <div>
+                            <span id="demo-card-title" class="swing-title">STROKE TELEMETRY</span>
+                            <span id="demo-card-badge" style="font-size: 0.75rem; margin-left: 8px;"></span>
+                        </div>
+                        <span id="demo-card-dist" class="swing-time">Target: 10m</span>
+                    </div>
+
+                    <div class="card-basic-stats" style="margin-bottom: 6px;">
+                        <div class="stat-block metric-cell" data-step="0">
+                            <span class="stat-lbl">Speed</span>
+                            <span id="m-speed" class="stat-val">--</span>
+                        </div>
+                        <div class="stat-block metric-cell" data-step="1">
+                            <span id="m-target-lbl" class="stat-lbl">Target: 10m</span>
+                            <span id="m-target" class="stat-val">--</span>
+                        </div>
+                        <div class="stat-block metric-cell" data-step="2">
+                            <span class="stat-lbl">Impact</span>
+                            <span id="m-impact" class="stat-val text-warning">--</span>
+                        </div>
+                    </div>
+
+                    <div class="card-basic-stats" style="margin-bottom: 0;">
+                        <div class="stat-block metric-cell" data-step="3">
+                            <span class="stat-lbl">Face Angle</span>
+                            <span id="m-face" class="stat-val">--</span>
+                        </div>
+                        <div class="stat-block metric-cell" data-step="4">
+                            <span class="stat-lbl">Swing Path</span>
+                            <span id="m-path" class="stat-val">--</span>
+                        </div>
+                        <div class="stat-block metric-cell" data-step="5">
+                            <span class="stat-lbl">Twist</span>
+                            <span id="m-twist" class="stat-val">--</span>
+                        </div>
+                        <div class="stat-block metric-cell" data-step="6">
+                            <span class="stat-lbl">Strike Angle</span>
+                            <span id="m-aoa" class="stat-val text-accent">--</span>
+                        </div>
+                        <div class="stat-block metric-cell" data-step="7">
+                            <span class="stat-lbl">Deflection</span>
+                            <span id="m-defl" class="stat-val text-warning">--</span>
+                        </div>
+                        <div class="stat-block metric-cell" data-step="8">
+                            <span class="stat-lbl">Pre-Impact Accel</span>
+                            <span id="m-accel" class="stat-val">--</span>
+                        </div>
+                    </div>
+
+                    <div id="demo-coach-note" class="coach-snippet">
+                        <strong>Nathaniel AI:</strong> Awaiting ball strike...
+                    </div>
+                </div>
             </div>
-            <div class="flex-col gap-3 mt-4">
-                <!-- NEW EXPERIMENTAL CHECKBOX -->
-                <div class="setting-item setting-checkbox" style="background: rgba(0,0,0,0.05); padding: 10px; border-radius: 8px;">
-                    <label for="experimentalCheck" class="text-danger font-bold">Enable Experimental Features</label>
-                    <input type="checkbox" id="experimentalCheck">
-                </div>
+        </div>
+    </section>
 
-                <!-- NEW: Show Cloud Data Checkbox -->
-                <div class="setting-item setting-checkbox" style="background: rgba(0,0,0,0.05); padding: 10px; border-radius: 8px;">
-                    <label for="showCloudDataCheck" class="text-warning font-bold">Show Raw Cloud Data</label>
-                    <input type="checkbox" id="showCloudDataCheck">
-                </div>
+    <!-- THE PROBLEM SECTION -->
+    <section class="page-section" id="problem">
+        <div class="container">
+            <div class="section-kicker">The Problem in Croquet</div>
+            <h2 class="section-title">Croquet Demands Sub-Degree Precision—Yet Players Have Always Practiced Blind.</h2>
+            <p class="section-lead">
+                While golf, tennis, and rowing have spent two decades instrumenting every millimetre of motion, croquet players have been left with chalk lines, phone video, and trial-and-error feel. When a long roquet slips past the ball, the human eye cannot tell you <em>why</em>.
+            </p>
 
-                <div style="display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; margin: 5px 0;">
-                    <div class="setting-item"><label for="impactInput">Impact Jerk (ΔG):</label><input type="number" id="impactInput" value="1.5" step="0.5"></div>
-                    <div class="setting-item"><label for="durationInput">Follow-Thru Rec (s):</label><input type="number" id="durationInput" value="1.0" step="0.1"></div>
-                    <div class="setting-item"><label for="flatMagInput">Visual Delta Mag (x):</label><input type="number" id="flatMagInput" value="1.0" step="0.5"></div>
+            <div class="problem-grid">
+                <div class="info-card">
+                    <div class="info-card-stat">±0.53°</div>
+                    <h3>Razor-Thin Roquet Margins</h3>
+                    <p>
+                        At 10 metres, two croquet balls collide only inside a 9.2 cm corridor. Less than six-tenths of a degree of combined face error and collision twist is the difference between a crisp hit and walking off the lawn.
+                    </p>
                 </div>
+                <div class="info-card">
+                    <div class="info-card-stat">2 ms</div>
+                    <h3>Invisible Contact Physics</h3>
+                    <p>
+                        Mallet-to-ball contact lasts roughly two milliseconds. Even a square mallet face struck 6 mm off-center twists through impact, deflecting the ball off-line faster than video or feel can isolate.
+                    </p>
+                </div>
+                <div class="info-card">
+                    <div class="info-card-stat">Cast ≠ Strike</div>
+                    <h3>The Practice-to-Ball Flinch</h3>
+                    <p>
+                        Most players swing smoothly on practice casts, then subtly tighten their grip, decelerate, or steer the mallet face the instant a real ball sits in front of them—especially under match pressure.
+                    </p>
+                </div>
+            </div>
 
-                <button id="toggleDiagnosticHudBtn" class="btn-primary">TOGGLE KINEMATIC HUD</button>
-                <button id="devResetCalibrationBtn" class="btn-primary" style="margin-top: 15px;">WIPE CALIBRATION (ZERO MATRIX)</button>
+            <div class="pioneer-callout">
+                <h3>The First Comprehensive Solution Built Exclusively for Croquet</h3>
+                <p>
+                    <strong>LevelEdge AI is the first system to comprehensively solve croquet stroke measurement from end to end.</strong> Rather than adapting golf gadgets or relying on external cameras, we engineered a dedicated embedded mallet sensor, a croquet-specific Hertzian impact and pendulum kinematics model, passive full-match recording, live spectator telemetry, and an AI biomechanics coach—all speaking authentic croquet language and working straight from your browser over Bluetooth.
+                </p>
             </div>
         </div>
-    </dialog>
+    </section>
 
-    <dialog id="ai-coach-modal" class="modal">
-    <div class="settings-container">
-        <div class="modal-header">
-            <h2 class="text-warning">Nathaniel Says ...</h2>
-            <button id="closeAiCoachBtn" class="btn-primary btn-danger btn-small">CLOSE</button>
+    <!-- ================= REMOVABLE HARDWARE SPOTLIGHT ================= -->
+    <section class="page-section" id="hardware">
+        <div class="container">
+            <div class="info-card" style="padding: clamp(22px, 4vw, 36px); position: relative; overflow: hidden;">
+                <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(290px, 1fr)); gap: 36px; align-items: center;">
+
+                    <!-- Left Column: Positioning, Kits & Competition Compliance -->
+                    <div>
+                        <div class="section-kicker">Removable Telemetry Hardware</div>
+                        <h2 style="margin: 0 0 14px; font-size: clamp(1.45rem, 2.6vw, 1.9rem); line-height: 1.2; color: var(--text-main);">
+                            Bring LevelEdge AI to the Mallet You Already Trust
+                        </h2>
+                        <p class="text-muted" style="margin: 0 0 14px; font-size: 0.97rem; line-height: 1.65;">
+                            Serious players spend years dialing in the weight, head balance, and feel of their mallet—you shouldn't have to give that up to access pro-grade swing and match kinematics. Any player will be able to purchase a <strong>standalone, removable LevelEdge device</strong> and attach it securely to their own mallet, with <strong>dedicated mounting kits in development for all major croquet mallets in use</strong> alongside our factory-integrated smart mallet partnerships.
+                        </p>
+                        <p class="text-muted" style="margin: 0 0 22px; font-size: 0.97rem; line-height: 1.65;">
+                            At under 20 grams, the device is remarkably light and makes no discernible difference to your stroke. Even so, international croquet rules require a mallet to deliver identical playing characteristics regardless of which end face strikes the ball. While the effect of fitting a pod to one side of the head is minuscule and imperceptible in play, any addition to a single side technically introduces a difference—so, out of an abundance of caution, we can also supply an <strong>optional matched-weight counterbalance pod</strong> for the opposite side of the head, ensuring international competition standards are maintained completely beyond dispute.
+                        </p>
+
+                        <div style="display: flex; flex-wrap: wrap; gap: 12px; align-items: center;">
+                            <a href="#contact"
+                               onclick="prefillMalletInquiry()"
+                               class="cta-btn cta-primary">
+                                Ask About Your Mallet &amp; Pre-Order Updates &rarr;
+                            </a>
+                            <span class="text-muted" style="font-size: 0.84rem;">
+                                Available for pre-order from January 2027 — tell us what mallet you play so we can prioritize kits.
+                            </span>
+                        </div>
+                    </div>
+
+                    <!-- Right Column: Studio Render & Player-Focused Callouts -->
+                    <div style="display: flex; flex-direction: column; gap: 14px;">
+
+                        <div style="border-radius: 12px; overflow: hidden; border: 1px solid var(--border-color); background: #0f172a; text-align: center;">
+                            <img src="images/leveledge-pod.png"
+                                 alt="LevelEdge AI removable croquet telemetry pod in safety orange (58 x 28 x 13.5 mm)"
+                                 style="width: 100%; height: auto; display: block; object-fit: cover;">
+                            <div class="font-mono" style="padding: 10px 14px; font-size: 0.74rem; letter-spacing: 0.04em; color: #94a3b8; border-top: 1px solid rgba(148, 163, 184, 0.16);">
+                                58 &times; 28 &times; 13.5 mm &nbsp;&middot;&nbsp; UNDER 20g &nbsp;&middot;&nbsp; REMOVABLE
+                            </div>
+                        </div>
+
+                        <!-- 4 Player-Focused Feature Tiles (Zero IP Exposed) -->
+                        <div style="display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px;">
+                            <div style="padding: 14px; border-radius: 10px; border: 1px solid var(--border-color); background: var(--bg-base);">
+                                <div class="font-bold" style="font-size: 0.88rem; color: var(--text-main); margin-bottom: 4px;">Featherweight Feel</div>
+                                <div class="text-muted" style="font-size: 0.8rem; line-height: 1.45;">Under 20 grams in a compact, flat-top profile that preserves your mallet's natural balance and sighting line.</div>
+                            </div>
+                            <div style="padding: 14px; border-radius: 10px; border: 1px solid var(--border-color); background: var(--bg-base);">
+                                <div class="font-bold" style="font-size: 0.88rem; color: var(--text-main); margin-bottom: 4px;">Rigid &amp; Removable</div>
+                                <div class="text-muted" style="font-size: 0.8rem; line-height: 1.45;">Locks down securely for clean impact telemetry and detaches cleanly whenever you want to switch mallets.</div>
+                            </div>
+                            <div style="padding: 14px; border-radius: 10px; border: 1px solid var(--border-color); background: var(--bg-base);">
+                                <div class="font-bold" style="font-size: 0.88rem; color: var(--text-main); margin-bottom: 4px;">Lawn-Ready Build</div>
+                                <div class="text-muted" style="font-size: 0.8rem; line-height: 1.45;">Weather-resistant shell with flush mounting, at-a-glance status LED, and side USB-C recharging.</div>
+                            </div>
+                            <div style="padding: 14px; border-radius: 10px; border: 1px solid var(--border-color); background: var(--bg-base);">
+                                <div class="font-bold" style="font-size: 0.88rem; color: var(--text-main); margin-bottom: 4px;">Major-Mallet Kits</div>
+                                <div class="text-muted" style="font-size: 0.8rem; line-height: 1.45;">Dedicated fitting kits—plus optional matched counterbalance pods—for all leading croquet mallets.</div>
+                            </div>
+                        </div>
+
+                    </div>
+                </div>
+            </div>
         </div>
-        <div id="ai-coach-content" class="text-main" style="min-height: 100px;">
-            <!-- AI response injects here -->
+    </section>
+
+    <!-- WHAT WE DO SECTION -->
+    <section class="page-section" id="what-we-do">
+        <div class="container">
+            <div class="section-kicker">What We Do</div>
+            <h2 class="section-title">One Complete Platform—From Lawn Practice to Championship Broadcasts.</h2>
+            <p class="section-lead">
+                Every stroke is captured directly inside the mallet and turned into clear, actionable feedback on your phone or laptop—and streamed live to spectators anywhere in the world.
+            </p>
+
+            <div class="features-grid">
+                <div class="feature-card">
+                    <div>
+                        <span class="feature-tag">Practice &amp; Diagnostics</span>
+                        <h3>3D Swing Trainer</h3>
+                        <p>
+                            Inspect every cast and strike in interactive 3D with swing-path tubes, wobble and twist ribbons, virtual target-ball roll, and instant LED/audio feedback. Compare practice casts against your actual ball strike to eliminate flinching at the root.
+                        </p>
+                    </div>
+                    <a href="app.html" class="feature-link">Launch Swing Trainer →</a>
+                </div>
+
+                <div class="feature-card">
+                    <div>
+                        <span class="feature-tag">On-Course Play</span>
+                        <h3>Passive Match Mode</h3>
+                        <p>
+                            Play full Association or Golf Croquet matches naturally without taring a target line. The mallet records every stroke passively—buffering up to 816 strikes offline if you walk out of phone range—and syncs your entire match automatically to the cloud.
+                        </p>
+                    </div>
+                    <a href="app.html" class="feature-link">Explore Match Mode →</a>
+                </div>
+
+                <div class="feature-card">
+                    <div>
+                        <span class="feature-tag">Spectators &amp; Clubs</span>
+                        <h3>Live Match Observer Feed</h3>
+                        <p>
+                            Share an unlisted link or broadcast publicly on leveledge.ai. Spectators, coaches, and club members follow real-time stroke speed, estimated distance, sweet-spot rate, twist, and on-demand 3D impact poses within a second of each shot.
+                        </p>
+                    </div>
+                    <a href="live.html" class="feature-link">Open Live Match Feed →</a>
+                </div>
+
+                <div class="feature-card">
+                    <div>
+                        <span class="feature-tag">Analytics &amp; Coaching</span>
+                        <h3>Nathaniel AI &amp; Performance Trends</h3>
+                        <p>
+                            Track your 80% Max Reliable Distance (MRD), launch bias, grip stability (°/mm deflection), pendulum purity, and late-match fatigue. Ask Nathaniel—our croquet biomechanics coach—for focused post-session or post-match debriefs backed by your exact numbers.
+                        </p>
+                    </div>
+                    <a href="app.html" class="feature-link">View Analytics in App →</a>
+                </div>
+            </div>
+        </div>
+    </section>
+
+    <!-- PLATFORMS & DEVICES SECTION -->
+    <section class="page-section" id="compatibility">
+        <div class="container">
+            <div class="section-kicker">Works Across Your Devices</div>
+            <h2 class="section-title">iPhone, Android, iPad, Tablet &amp; Browser.</h2>
+            <p class="section-lead">
+                Run LevelEdge AI on the screen that fits the moment—from a phone in your pocket on the lawn, to a tablet for courtside coaching, to a full desktop browser for deep post-match analysis.
+            </p>
+
+            <div class="platform-grid">
+                <!-- iPhone -->
+                <div class="platform-card">
+                    <div class="platform-card-top">
+                        <div class="platform-icon" aria-hidden="true">
+                            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                                <rect x="6" y="2" width="12" height="20" rx="2.5"></rect>
+                                <line x1="10" y1="5" x2="14" y2="5"></line>
+                                <line x1="11" y1="19" x2="13" y2="19"></line>
+                            </svg>
+                        </div>
+                        <span class="platform-badge">iOS</span>
+                    </div>
+                    <h3>iPhone</h3>
+                    <p>
+                        Pocket-ready swing training, real-time audio feedback, and passive match recording built for bright-sunlight lawn readability.
+                    </p>
+                </div>
+
+                <!-- Android Phones -->
+                <div class="platform-card">
+                    <div class="platform-card-top">
+                        <div class="platform-icon" aria-hidden="true">
+                            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                                <rect x="6" y="2" width="12" height="20" rx="2"></rect>
+                                <circle cx="12" cy="5.5" r="0.6" fill="currentColor"></circle>
+                                <line x1="9.5" y1="19" x2="14.5" y2="19"></line>
+                            </svg>
+                        </div>
+                        <span class="platform-badge">Android</span>
+                    </div>
+                    <h3>Android Phones</h3>
+                    <p>
+                        Fast Bluetooth pairing straight from your phone with responsive 3D stroke playback and automatic cloud upload once back in signal.
+                    </p>
+                </div>
+
+                <!-- iPad & Android Tablets -->
+                <div class="platform-card">
+                    <div class="platform-card-top">
+                        <div class="platform-icon" aria-hidden="true">
+                            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                                <rect x="3" y="4" width="18" height="16" rx="2"></rect>
+                                <line x1="18" y1="10" x2="18" y2="14"></line>
+                            </svg>
+                        </div>
+                        <span class="platform-badge">iPad · Tablet</span>
+                    </div>
+                    <h3>iPad &amp; Android Tablets</h3>
+                    <p>
+                        An expansive courtside canvas for coaches, clubs, and players inspecting 3D swing paths, twist ribbons, and live match stats between turns.
+                    </p>
+                </div>
+
+                <!-- Desktop & Laptop Browsers -->
+                <div class="platform-card">
+                    <div class="platform-card-top">
+                        <div class="platform-icon" aria-hidden="true">
+                            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                                <rect x="3" y="4" width="18" height="12" rx="2"></rect>
+                                <path d="M2 20h20"></path>
+                                <path d="M8 20l1-4h6l1 4"></path>
+                            </svg>
+                        </div>
+                        <span class="platform-badge">Web Browser</span>
+                    </div>
+                    <h3>Desktop &amp; Laptop Browsers</h3>
+                    <p>
+                        No software installs required. Open LevelEdge AI on Mac, Windows, or Chromebook for full-screen 3D replays, trend charts, and Nathaniel AI debriefs.
+                    </p>
+                </div>
+            </div>
+
+            <div class="platform-sync-bar">
+                <strong>Seamless Cloud Sync Across Every Screen:</strong> Record a session or match on your iPhone, Android phone, iPad, or tablet at the club, then review every 3D stroke, long-term trend, and Nathaniel AI debrief on your laptop at home—everything stays in sync automatically.
+            </div>
+        </div>
+    </section>
+
+    <!-- LAUNCHING MARCH 2027 SECTION -->
+    <section class="page-section" id="launch">
+        <div class="container">
+            <div class="launch-banner">
+                <div>
+                    <div class="section-kicker">Release Roadmap</div>
+                    <h2 class="section-title" style="margin-bottom: 10px;">Launching LevelEdge 1.0 in March 2027.</h2>
+                    <p class="text-muted" style="margin: 0; font-size: 0.96rem; line-height: 1.6;">
+                        After extensive on-lawn testing and firmware refinement, <strong>LevelEdge 1.0</strong> arrives in <strong>March 2027</strong> as a complete hardware-and-software ecosystem for players, coaches, and clubs—<strong>available for pre-order from January 2027</strong>.
+                    </p>
+                    <div class="partner-banner">
+                        <div class="partner-banner-kicker">Global Hardware Partnerships</div>
+                        <p>
+                            We are working directly with <strong>leading mallet manufacturers across the world</strong> to deliver <strong>LevelEdge AI-enabled mallets</strong>—factory-integrated, calibrated, and ready for the lawn.
+                        </p>
+                    </div>
+
+                    <div class="partner-banner" style="margin-top: 14px; border-left-color: var(--accent-primary);">
+                        <div class="partner-banner-kicker" style="color: var(--accent-primary);">Beta Programme · Wait List Open</div>
+                        <p>
+                            Interested in early on-lawn access ahead of LevelEdge 1.0? We invite applications to our <strong>Beta Programme</strong>. Our Beta Programme is currently full, but get in touch and we will add you to our wait list as new places become available.
+                        </p>
+                        <div style="margin-top: 10px;">
+                            <a href="#contact" onclick="prefillBetaApplication()" class="feature-link">
+                                Apply for the Beta Wait List &rarr;
+                            </a>
+                        </div>
+                    </div>
+
+                    <ul class="launch-list">
+                        <li>Removable Pod &amp; Major-Mallet Kits</li>
+                        <li>Factory-Integrated Smart Mallets</li>
+                        <li>3D Web Bluetooth Kinematics App</li>
+                        <li>Passive On-Course Match Mode</li>
+                        <li>Live Public &amp; Unlisted Broadcasts</li>
+                        <li>Nathaniel AI &amp; Cloud Trend Archive</li>
+                    </ul>
+                </div>
+
+                <div class="launch-cta-box">
+                    <div class="font-mono text-accent font-bold" style="font-size: 0.76rem; text-transform: uppercase;">Experience the Platform Today</div>
+                    <p class="text-muted" style="margin: 0 0 6px; font-size: 0.85rem; line-height: 1.5;">
+                        Connect your LevelEdge mallet to the live kinematics app or browse live public match feeds right now.
+                    </p>
+                    <a href="app.html" class="cta-btn cta-primary" style="width: 100%; box-sizing: border-box;">
+                        Open Kinematics System →
+                    </a>
+                    <a href="live.html" class="cta-btn cta-secondary" style="width: 100%; box-sizing: border-box;">
+                        <span class="live-dot"></span>
+                        View Live Match Feed
+                    </a>
+                </div>
+            </div>
+        </div>
+    </section>
+
+    <!-- CONTACT ME SECTION -->
+    <section class="page-section" id="contact">
+        <div class="container contact-grid">
+            <div>
+                <div class="section-kicker">Contact Me</div>
+                <h2 class="section-title">Get in Touch Ahead of LevelEdge 1.0.</h2>
+                <p class="text-muted" style="margin: 0 0 18px; font-size: 0.96rem; line-height: 1.65;">
+                    Whether you're a player interested in January 2027 pre-orders and March 2027 release updates, a club interested in live tournament broadcasts, or a mallet manufacturer exploring LevelEdge AI integration, drop us a message using the form.
+                </p>
+
+                <div class="info-card" style="padding: 18px;">
+                    <div class="font-mono text-accent font-bold mb-2" style="font-size: 0.74rem; text-transform: uppercase;">Direct Contact</div>
+                    <div class="text-muted" style="font-size: 0.85rem; line-height: 1.5;">
+                        Prefer email? Reach out to
+                        <a href="mailto:info@leveledge.ai" class="text-accent font-bold" style="text-decoration: none;">info@leveledge.ai</a>
+                    </div>
+                </div>
+            </div>
+
+            <div class="contact-card">
+                <form id="contactForm" class="contact-form">
+                    <!-- Hidden anti-spam honeypot -->
+                    <input type="text" id="contactCompanyHp" name="company" tabindex="-1" autocomplete="off" style="display: none;" aria-hidden="true">
+
+                    <div class="contact-row-2">
+                        <div class="setting-item">
+                            <label for="contactName">Your Name</label>
+                            <input type="text" id="contactName" placeholder="Full name" required>
+                        </div>
+                        <div class="setting-item">
+                            <label for="contactEmail">Email Address</label>
+                            <input type="email" id="contactEmail" placeholder="you@example.com" required>
+                        </div>
+                    </div>
+
+                    <div class="setting-item">
+                        <label for="contactType">I'm reaching out as a...</label>
+                        <select id="contactType">
+                            <option value="player">Player — January 2027 Pre-Order / LevelEdge 1.0 Updates</option>
+                            <option value="beta">Beta Programme — Wait List Application</option>
+                            <option value="manufacturer">Mallet Manufacturer — Integration Partnership</option>
+                            <option value="club">Croquet Club / Tournament — Live Broadcasts</option>
+                            <option value="coach">Coach / High Performance</option>
+                            <option value="general">General Inquiry</option>
+                        </select>
+                    </div>
+
+                    <div class="setting-item">
+                        <label for="contactMessage">Message</label>
+                        <textarea id="contactMessage" placeholder="Tell me about your game, club, or mallet inquiry..." required></textarea>
+                    </div>
+
+                    <button id="contactSubmitBtn" type="submit" class="btn-primary">SEND MESSAGE</button>
+                    <div id="contactStatus" class="contact-status text-muted" aria-live="polite"></div>
+                </form>
+            </div>
+        </div>
+    </section>
+
+    <!-- FOOTER -->
+    <footer class="site-footer">
+        <div class="container footer-inner">
+            <div class="flex items-center gap-2">
+                <img src="images/leveledge_logo.svg" alt="LevelEdge AI logo" width="18" height="18" style="display: block;">
+                <span>&copy; <strong style="color: var(--text-main);">LevelEdge AI Kinematics</strong> 2026–2027</span>
+            </div>
+            <div class="footer-links">
+                <a href="app.html">Kinematics System</a>
+                <a href="live.html">Live Match Feed</a>
+                <a href="#problem">The Problem</a>
+                <a href="#hardware">Hardware</a>
+                <a href="#compatibility">Platforms</a>
+                <a href="#launch">LevelEdge 1.0</a>
+                <a href="#contact">Contact</a>
+            </div>
+        </div>
+    </footer>
+
+    <!-- SUPABASE LOGIN MODAL (Kinematics System Gate) -->
+    <div id="authModal" class="auth-modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="authModalTitle" aria-hidden="true">
+        <div class="auth-modal-card">
+            <button type="button" id="authModalCloseBtn" class="auth-modal-close" aria-label="Close sign in dialog">&times;</button>
+
+            <div class="auth-modal-header">
+                <img src="images/leveledge_icon.svg" alt="LevelEdge AI icon">
+                <div>
+                    <div class="font-mono text-accent font-bold" style="font-size: 0.7rem; text-transform: uppercase; letter-spacing: 0.06em;">Kinematics System</div>
+                    <h3 id="authModalTitle" style="margin: 2px 0 0; font-size: 1.15rem; color: var(--text-main);">Sign in to LevelEdge AI</h3>
+                </div>
+            </div>
+
+            <p class="text-muted" style="margin: 0; font-size: 0.86rem; line-height: 1.5;">
+                Sign in with your LevelEdge account to launch the 3D Web Bluetooth Kinematics System.
+            </p>
+
+            <form id="landingAuthForm" class="auth-modal-form">
+                <div class="setting-item">
+                    <label for="authEmail">Email Address</label>
+                    <input type="email" id="authEmail" placeholder="you@example.com" autocomplete="email" required>
+                </div>
+                <div class="setting-item">
+                    <label for="authPassword">Password</label>
+                    <input type="password" id="authPassword" placeholder="Enter your password" autocomplete="current-password" required>
+                </div>
+
+                <button id="authSubmitBtn" type="submit" class="btn-primary">SIGN IN &amp; OPEN SYSTEM</button>
+                <div id="authStatus" class="contact-status text-muted" aria-live="polite"></div>
+            </form>
+
+            <div class="auth-modal-footer">
+                Don't have an account yet?
+                <a href="#contact" id="authWaitlistLink" class="text-accent font-bold" style="text-decoration: none;">Apply for the Beta wait list &rarr;</a>
+            </div>
         </div>
     </div>
-</dialog>
 
+    <script>
+        (function () {
+            // --- THEME TOGGLE ---
+            const themeBtn = document.getElementById('themeToggleBtn');
+            let threeSceneRef = null;
+
+            function applyTheme(theme) {
+                document.documentElement.setAttribute('data-theme', theme);
+                localStorage.setItem('LVE_LandingTheme', theme);
+                if (themeBtn) themeBtn.innerText = theme === 'dark' ? '☀️' : '🌙';
+                if (threeSceneRef) {
+                    threeSceneRef.background = new THREE.Color(theme === 'dark' ? 0x0f172a : 0xe2e8f0);
+                }
+            }
+            applyTheme(localStorage.getItem('LVE_LandingTheme') || 'light');
+            themeBtn?.addEventListener('click', () => {
+                const next = document.documentElement.getAttribute('data-theme') === 'dark' ? 'light' : 'dark';
+                applyTheme(next);
+            });
+
+            // --- SHARED SUPABASE CLIENT & KINEMATICS LOGIN GATE ---
+            const SUPABASE_URL = 'https://ymqqthvgfsrdmairukfi.supabase.co';
+            const SUPABASE_ANON_KEY = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InltcXF0aHZnZnNyZG1haXJ1a2ZpIiwicm9sZSI6ImFub24iLCJpYXQiOjE3ODM3NjIxMjQsImV4cCI6MjA5OTMzODEyNH0.IXf5VkCCVgBBRzmfD4BLOq_xNEcyhcySmDySq677E-E';
+            const sb = window.supabase ? window.supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY) : null;
+
+            const authModal = document.getElementById('authModal');
+            const authForm = document.getElementById('landingAuthForm');
+            const authEmail = document.getElementById('authEmail');
+            const authPassword = document.getElementById('authPassword');
+            const authSubmitBtn = document.getElementById('authSubmitBtn');
+            const authStatus = document.getElementById('authStatus');
+            const authCloseBtn = document.getElementById('authModalCloseBtn');
+            const authWaitlistLink = document.getElementById('authWaitlistLink');
+            let pendingAppDestination = 'app.html';
+
+            function openAuthModal(dest) {
+                pendingAppDestination = dest || 'app.html';
+                if (!authModal) return;
+                authStatus.className = 'contact-status text-muted';
+                authStatus.innerText = '';
+                authModal.classList.add('open');
+                authModal.setAttribute('aria-hidden', 'false');
+                setTimeout(() => authEmail?.focus(), 60);
+            }
+
+            function closeAuthModal() {
+                if (!authModal) return;
+                authModal.classList.remove('open');
+                authModal.setAttribute('aria-hidden', 'true');
+            }
+
+            authCloseBtn?.addEventListener('click', closeAuthModal);
+            authModal?.addEventListener('click', (e) => {
+                if (e.target === authModal) closeAuthModal();
+            });
+            document.addEventListener('keydown', (e) => {
+                if (e.key === 'Escape' && authModal?.classList.contains('open')) {
+                    closeAuthModal();
+                }
+            });
+            authWaitlistLink?.addEventListener('click', () => {
+                closeAuthModal();
+                if (typeof window.prefillBetaApplication === 'function') {
+                    window.prefillBetaApplication();
+                }
+            });
+
+            // Intercept every link to app.html and verify Supabase session first
+            document.querySelectorAll('a[href="app.html"]').forEach((link) => {
+                link.addEventListener('click', async (e) => {
+                    if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) return;
+                    if (!sb) return;
+                    e.preventDefault();
+                    const dest = link.getAttribute('href') || 'app.html';
+                    try {
+                        const { data: { session } } = await sb.auth.getSession();
+                        if (session) {
+                            window.location.href = dest;
+                            return;
+                        }
+                    } catch (err) {
+                        console.error('Session check failed:', err);
+                    }
+                    openAuthModal(dest);
+                });
+            });
+
+            authForm?.addEventListener('submit', async (e) => {
+                e.preventDefault();
+                if (!sb) return;
+                const email = authEmail.value.trim();
+                const password = authPassword.value;
+                if (!email || !password) return;
+
+                authSubmitBtn.disabled = true;
+                authSubmitBtn.innerText = 'SIGNING IN...';
+                authStatus.className = 'contact-status text-muted';
+                authStatus.innerText = 'Verifying credentials...';
+
+                try {
+                    const { error } = await sb.auth.signInWithPassword({ email, password });
+                    if (error) throw error;
+                    authStatus.className = 'contact-status text-success';
+                    authStatus.innerText = 'Signed in — opening Kinematics System...';
+                    window.location.href = pendingAppDestination;
+                } catch (err) {
+                    console.error('Login error:', err);
+                    authStatus.className = 'contact-status text-danger';
+                    authStatus.innerText = err?.message || 'Invalid email or password.';
+                    authSubmitBtn.disabled = false;
+                    authSubmitBtn.innerText = 'SIGN IN & OPEN SYSTEM';
+                }
+            });
+
+            // --- DEMO SHOT SCENARIOS ---
+            const SHOTS = [
+                {
+                    caption: '10m Roquet · Clean Pendulum',
+                    targetDistM: 10,
+                    badgeHtml: '<span class="text-success font-800">● CLEAN ROQUET HIT</span>',
+                    targetResultHtml: '<span class="text-success">Hit 1cm L</span>',
+                    isHit: true,
+                    speedKph: 14.8,
+                    impactLabel: 'Center',
+                    offMm: 0.8,
+                    offDir: 'C',
+                    faceDeg: 0.1,
+                    pathDeg: 0.0,
+                    twistDeg: 0.1,
+                    aoaDeg: 0.8,
+                    deflDeg: 0.0,
+                    accelPct: 2,
+                    backAngleRad: 0.56,
+                    followAngleRad: -0.62,
+                    launchDeg: 0.1,
+                    coach: '<strong>Nathaniel AI:</strong> Pure gravity pendulum (+2% accel) with a square 0.1° face and center contact—holding the 9.2 cm corridor cleanly out past 15 m.'
+                },
+                {
+                    caption: '14m Firm Rush · 6mm Right Impact',
+                    targetDistM: 14,
+                    badgeHtml: '<span class="text-warning font-800">● OFF-CENTER RECOIL</span>',
+                    targetResultHtml: '<span class="text-danger">Miss 4cm R</span>',
+                    isHit: false,
+                    speedKph: 18.6,
+                    impactLabel: '6mm R',
+                    offMm: 6.0,
+                    offDir: 'R',
+                    faceDeg: -0.2,
+                    pathDeg: 0.1,
+                    twistDeg: -0.3,
+                    aoaDeg: -0.4,
+                    deflDeg: -1.4,
+                    accelPct: 9,
+                    backAngleRad: 0.68,
+                    followAngleRad: -0.74,
+                    launchDeg: -0.7,
+                    coach: '<strong>Nathaniel AI:</strong> Your face arrived nearly square (-0.2°), but striking 6 mm right twisted the face -1.4° during the 1.8 ms contact window—pulling the rush right.'
+                }
+            ];
+
+            // --- METRICS CARD ANIMATION ---
+            const metricCells = Array.from(document.querySelectorAll('.metric-cell'));
+            const metricsWrap = document.getElementById('demo-metrics-wrap');
+            const phasePill = document.getElementById('demo-phase-pill');
+            const coachNote = document.getElementById('demo-coach-note');
+
+            let activeShotIdx = 0;
+            let metricsFilledForCycle = false;
+            let cardAnimTimers = [];
+            let countAnimFrame = null;
+
+            function clearCardAnimations() {
+                cardAnimTimers.forEach(id => clearTimeout(id));
+                cardAnimTimers = [];
+                if (countAnimFrame) {
+                    cancelAnimationFrame(countAnimFrame);
+                    countAnimFrame = null;
+                }
+            }
+
+            function fmtSigned(val, decimals = 1, suffix = '°') {
+                const clean = Math.abs(val) < 0.05 ? 0 : val;
+                return `${clean > 0 ? '+' : ''}${clean.toFixed(decimals)}${suffix}`;
+            }
+
+            function resetMetricsCard(shot) {
+                clearCardAnimations();
+                metricsFilledForCycle = false;
+                metricsWrap.classList.remove('card-pulse');
+                document.getElementById('stage-shot-caption').innerText = shot.caption;
+                document.getElementById('demo-card-dist').innerText = `Target: ${shot.targetDistM}m`;
+                document.getElementById('m-target-lbl').innerText = `Target: ${shot.targetDistM}m`;
+                document.getElementById('demo-card-badge').innerHTML = '';
+
+                ['m-speed', 'm-target', 'm-impact', 'm-face', 'm-path', 'm-twist', 'm-aoa', 'm-defl', 'm-accel']
+                    .forEach(id => { document.getElementById(id).innerText = '--'; });
+
+                metricCells.forEach(c => c.classList.remove('filled'));
+                coachNote.classList.remove('filled');
+                coachNote.innerHTML = '<strong>Nathaniel AI:</strong> Tracking live pendulum kinematics...';
+            }
+
+            function animateMetricsFill(shot) {
+                if (metricsFilledForCycle) return;
+                metricsFilledForCycle = true;
+                clearCardAnimations();
+
+                metricsWrap.classList.add('card-pulse');
+                cardAnimTimers.push(setTimeout(() => metricsWrap.classList.remove('card-pulse'), 650));
+
+                document.getElementById('demo-card-badge').innerHTML = shot.badgeHtml;
+
+                // Staggered reveal of each metric tile
+                metricCells.forEach((cell, idx) => {
+                    cardAnimTimers.push(setTimeout(() => {
+                        cell.classList.add('filled');
+                    }, idx * 55));
+                });
+
+                // Smooth numerical count-up over 650ms
+                const startT = performance.now();
+                const dur = 650;
+                const elSpeed = document.getElementById('m-speed');
+                const elTarget = document.getElementById('m-target');
+                const elImpact = document.getElementById('m-impact');
+                const elFace = document.getElementById('m-face');
+                const elPath = document.getElementById('m-path');
+                const elTwist = document.getElementById('m-twist');
+                const elAoa = document.getElementById('m-aoa');
+                const elDefl = document.getElementById('m-defl');
+                const elAccel = document.getElementById('m-accel');
+
+                elTarget.innerHTML = shot.targetResultHtml;
+
+                function step(now) {
+                    const p = Math.min(1, (now - startT) / dur);
+                    const e = 1 - Math.pow(1 - p, 3);
+
+                    elSpeed.innerText = `${(shot.speedKph * e).toFixed(1)} kph`;
+                    elImpact.innerText = shot.offDir === 'C'
+                        ? (p < 0.7 ? `${(shot.offMm * e).toFixed(1)}mm` : 'Center')
+                        : `${Math.max(1, Math.round(shot.offMm * e))}mm ${shot.offDir}`;
+                    elFace.innerText = fmtSigned(shot.faceDeg * e, 1, '°');
+                    elPath.innerText = fmtSigned(shot.pathDeg * e, 1, '°');
+                    elTwist.innerText = fmtSigned(shot.twistDeg * e, 1, '°');
+
+                    const aoaCur = shot.aoaDeg * e;
+                    const aoaDir = Math.abs(aoaCur) < 0.15 ? 'Lvl' : (aoaCur > 0 ? 'Up' : 'Dn');
+                    elAoa.innerText = `${Math.abs(aoaCur).toFixed(1)}° ${aoaDir}`;
+
+                    elDefl.innerText = fmtSigned(shot.deflDeg * e, 1, '°');
+                    const accCur = Math.round(shot.accelPct * e);
+                    elAccel.innerText = `${accCur > 0 ? '+' : ''}${accCur}%`;
+
+                    if (p < 1) {
+                        countAnimFrame = requestAnimationFrame(step);
+                    }
+                }
+                countAnimFrame = requestAnimationFrame(step);
+
+                // Reveal Nathaniel AI takeaway shortly after metrics lock in
+                cardAnimTimers.push(setTimeout(() => {
+                    coachNote.innerHTML = shot.coach;
+                    coachNote.classList.add('filled');
+                }, 480));
+            }
+
+            // --- 3D ANIMATED SWING SCENE (Three.js) ---
+            const stage = document.getElementById('hero-3d-stage');
+            const THREE_NS = window.THREE;
+            if (!stage || !THREE_NS) return;
+
+            const scene = new THREE_NS.Scene();
+            threeSceneRef = scene;
+            const isDarkInit = document.documentElement.getAttribute('data-theme') === 'dark';
+            scene.background = new THREE_NS.Color(isDarkInit ? 0x0f172a : 0xe2e8f0);
+
+            const w0 = stage.clientWidth || 520;
+            const h0 = stage.clientHeight || 310;
+            const camera = new THREE_NS.PerspectiveCamera(46, w0 / h0, 0.5, 1000);
+            camera.position.set(62, 34, 48);
+
+            const renderer = new THREE_NS.WebGLRenderer({ antialias: true });
+            renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+            renderer.setSize(w0, h0);
+            stage.insertBefore(renderer.domElement, stage.firstChild);
+
+            const DEFAULT_CAM_POS = new THREE_NS.Vector3(62, 34, 48);
+            const DEFAULT_CAM_TARGET = new THREE_NS.Vector3(0, 12, 24);
+            const droneCamPos = new THREE_NS.Vector3();
+            const droneCamTarget = new THREE_NS.Vector3();
+            let isDroneView = true;
+            let returningToOrbit = false;
+
+            const controls = new THREE_NS.OrbitControls(camera, renderer.domElement);
+            controls.enableDamping = true;
+            controls.enablePan = false;
+            controls.minDistance = 42;
+            controls.maxDistance = 210;
+            controls.target.copy(DEFAULT_CAM_TARGET);
+            controls.update();
+
+            function setDroneView(enabled, returnToDefault = false) {
+                isDroneView = enabled;
+                returningToOrbit = !enabled && returnToDefault;
+                const droneBtn = document.getElementById('demoDroneBtn');
+                if (droneBtn) {
+                    droneBtn.classList.toggle('active', enabled);
+                    droneBtn.innerText = enabled ? '🚁 Drone' : '🎥 Orbit';
+                }
+            }
+
+            // Release drone tracking immediately if the user manually orbits
+            controls.addEventListener('start', () => {
+                returningToOrbit = false;
+                if (isDroneView) setDroneView(false, false);
+            });
+
+            // Lighting
+            const hemi = new THREE_NS.HemisphereLight(0xffffff, 0x475569, 1.25);
+            hemi.position.set(0, 80, 0);
+            scene.add(hemi);
+            scene.add(new THREE_NS.AmbientLight(0xffffff, 0.5));
+            const keyLight = new THREE_NS.DirectionalLight(0xffffff, 0.85);
+            keyLight.position.set(45, 70, 30);
+            scene.add(keyLight);
+
+            // Lawn Floor Grid (y = 0)
+            const floorGrid = new THREE_NS.GridHelper(220, 44, 0x38bdf8, 0x94a3b8);
+            floorGrid.material.transparent = true;
+            floorGrid.material.opacity = 0.32;
+            floorGrid.position.set(0, 0, 35);
+            scene.add(floorGrid);
+
+            // Geometry constants (cm)
+            const PENDULUM_R = 76;
+            const HEAD_LEN = 27.6;
+            const HALF_LEN = HEAD_LEN / 2;
+            const FACE_WID = 6.0;
+            const BALL_R = 4.6;
+            const HEAD_Y = FACE_WID / 2 + 0.6;
+            const PIVOT_Y = HEAD_Y + PENDULUM_R;
+            const BALL_START_Z = HALF_LEN + BALL_R;
+            const TARGET_VISUAL_Z = BALL_START_Z + 88; // Visual scale for target ball in viewport
+
+            // Pendulum Pivot & Mallet Head
+            const pivotGroup = new THREE_NS.Group();
+            pivotGroup.position.set(0, PIVOT_Y, 0);
+            scene.add(pivotGroup);
+
+            const malletMount = new THREE_NS.Group();
+            malletMount.position.set(0, -PENDULUM_R, 0);
+            pivotGroup.add(malletMount);
+
+            // Ghost square reference mallet at address
+            const ghostGroup = new THREE_NS.Group();
+            ghostGroup.position.set(0, HEAD_Y, 0);
+            scene.add(ghostGroup);
+
+            function buildMalletMeshes(geometry, isStl) {
+                const bodyMat = new THREE_NS.MeshStandardMaterial({
+                    color: 0x94a3b8,
+                    metalness: 0.55,
+                    roughness: 0.3
+                });
+                const headMesh = new THREE_NS.Mesh(geometry, bodyMat);
+                const ghostMat = new THREE_NS.LineBasicMaterial({
+                    color: 0x38bdf8,
+                    transparent: true,
+                    opacity: 0.28
+                });
+                const ghostMesh = new THREE_NS.LineSegments(new THREE_NS.EdgesGeometry(geometry, 15), ghostMat);
+
+                if (isStl) {
+                    geometry.computeBoundingBox();
+                    const sz = new THREE_NS.Vector3();
+                    geometry.boundingBox.getSize(sz);
+                    const sx = HEAD_LEN / sz.x;
+                    const sy = FACE_WID / sz.y;
+                    const szScale = FACE_WID / sz.z;
+                    headMesh.scale.set(sx, sy, szScale);
+                    headMesh.rotation.set(-Math.PI / 2, 0, -Math.PI / 2);
+                    ghostMesh.scale.set(sx, sy, szScale);
+                    ghostMesh.rotation.set(-Math.PI / 2, 0, -Math.PI / 2);
+                }
+
+                const handleGeo = new THREE_NS.CylinderGeometry(1.1, 1.1, 56, 16);
+                handleGeo.translate(0, 28, 0);
+                const handleMesh = new THREE_NS.Mesh(handleGeo, bodyMat);
+                const ghostHandle = new THREE_NS.LineSegments(new THREE_NS.EdgesGeometry(handleGeo), ghostMat);
+
+                malletMount.add(headMesh, handleMesh);
+                ghostGroup.add(ghostMesh, ghostHandle);
+            }
+
+            const stlLoader = new THREE_NS.STLLoader();
+            stlLoader.load(
+                './model.stl',
+                (geo) => {
+                    geo.center();
+                    geo.computeVertexNormals();
+                    buildMalletMeshes(geo, true);
+                },
+                undefined,
+                () => {
+                    buildMalletMeshes(new THREE_NS.BoxGeometry(FACE_WID, FACE_WID, HEAD_LEN), false);
+                }
+            );
+
+            // Green Perfect Target Line + Green Target Ball
+            const targetLineGeo = new THREE_NS.BufferGeometry().setFromPoints([
+                new THREE_NS.Vector3(0, BALL_R, BALL_START_Z),
+                new THREE_NS.Vector3(0, BALL_R, TARGET_VISUAL_Z)
+            ]);
+            const targetLine = new THREE_NS.Line(
+                targetLineGeo,
+                new THREE_NS.LineDashedMaterial({ color: 0x10b981, dashSize: 3.5, gapSize: 2, transparent: true, opacity: 0.8 })
+            );
+            targetLine.computeLineDistances();
+            scene.add(targetLine);
+
+            const targetBall = new THREE_NS.Mesh(
+                new THREE_NS.SphereGeometry(BALL_R, 16, 12),
+                new THREE_NS.MeshBasicMaterial({ color: 0x10b981, wireframe: true, transparent: true, opacity: 0.82 })
+            );
+            targetBall.position.set(0, BALL_R, TARGET_VISUAL_Z);
+            scene.add(targetBall);
+
+            // Blue Wireframe Address Ball + Rolling Red Striker Ball
+            const addressBall = new THREE_NS.Mesh(
+                new THREE_NS.SphereGeometry(BALL_R, 14, 10),
+                new THREE_NS.MeshBasicMaterial({ color: 0x0284c7, wireframe: true, transparent: true, opacity: 0.65 })
+            );
+            addressBall.position.set(0, BALL_R, BALL_START_Z);
+            scene.add(addressBall);
+
+            const rollingBall = new THREE_NS.Mesh(
+                new THREE_NS.SphereGeometry(BALL_R, 18, 14),
+                new THREE_NS.MeshStandardMaterial({ color: 0xef4444, roughness: 0.35, metalness: 0.1 })
+            );
+            rollingBall.position.set(0, BALL_R, BALL_START_Z);
+            rollingBall.visible = false;
+            scene.add(rollingBall);
+
+            // Red Actual Launch Line (shown on impact)
+            const launchLineGeo = new THREE_NS.BufferGeometry().setFromPoints([
+                new THREE_NS.Vector3(0, BALL_R, BALL_START_Z),
+                new THREE_NS.Vector3(0, BALL_R, TARGET_VISUAL_Z + 12)
+            ]);
+            const launchLine = new THREE_NS.Line(
+                launchLineGeo,
+                new THREE_NS.LineDashedMaterial({ color: 0xef4444, dashSize: 3, gapSize: 2, transparent: true, opacity: 0.85 })
+            );
+            launchLine.visible = false;
+            scene.add(launchLine);
+
+            // Impact Flash Marker
+            const impactFlash = new THREE_NS.Mesh(
+                new THREE_NS.SphereGeometry(1.4, 12, 12),
+                new THREE_NS.MeshBasicMaterial({ color: 0xf59e0b, transparent: true, opacity: 0 })
+            );
+            impactFlash.position.set(0, HEAD_Y, HALF_LEN);
+            scene.add(impactFlash);
+
+            // Dynamic Swing Arc Trace Lines (Backswing yellow + Forward green)
+            const MAX_ARC_PTS = 120;
+            const backArcPositions = new Float32Array(MAX_ARC_PTS * 3);
+            const backArcGeo = new THREE_NS.BufferGeometry();
+            backArcGeo.setAttribute('position', new THREE_NS.BufferAttribute(backArcPositions, 3));
+            backArcGeo.setDrawRange(0, 0);
+            const backArcLine = new THREE_NS.Line(
+                backArcGeo,
+                new THREE_NS.LineBasicMaterial({ color: 0xf59e0b, transparent: true, opacity: 0.55 })
+            );
+            scene.add(backArcLine);
+
+            const fwdArcPositions = new Float32Array(MAX_ARC_PTS * 3);
+            const fwdArcGeo = new THREE_NS.BufferGeometry();
+            fwdArcGeo.setAttribute('position', new THREE_NS.BufferAttribute(fwdArcPositions, 3));
+            fwdArcGeo.setDrawRange(0, 0);
+            const fwdArcLine = new THREE_NS.Line(
+                fwdArcGeo,
+                new THREE_NS.LineBasicMaterial({ color: 0x10b981, transparent: true, opacity: 0.95 })
+            );
+            scene.add(fwdArcLine);
+
+            // Roquet Hit Particles
+            let particles = [];
+            function clearParticles() {
+                particles.forEach(p => {
+                    scene.remove(p.mesh);
+                    p.mesh.geometry.dispose();
+                    p.mesh.material.dispose();
+                });
+                particles = [];
+            }
+            function spawnHitBurst(centerPos) {
+                clearParticles();
+                const palette = [0x10b981, 0x38bdf8, 0xf59e0b, 0xef4444];
+                for (let i = 0; i < 26; i++) {
+                    const m = new THREE_NS.Mesh(
+                        new THREE_NS.SphereGeometry(0.65 + Math.random() * 0.65, 6, 6),
+                        new THREE_NS.MeshBasicMaterial({ color: palette[i % palette.length], transparent: true, opacity: 1 })
+                    );
+                    m.position.copy(centerPos);
+                    const th = Math.random() * Math.PI * 2;
+                    const sp = 28 + Math.random() * 60;
+                    particles.push({
+                        mesh: m,
+                        vel: new THREE_NS.Vector3(Math.cos(th) * sp, 18 + Math.random() * 48, Math.sin(th) * sp),
+                        life: 1.0
+                    });
+                    scene.add(m);
+                }
+            }
+
+            // --- ANIMATION CYCLE TIMELINE (seconds) ---
+            // 0.00 - 0.65 : Address behind ball
+            // 0.65 - 1.55 : Backswing
+            // 1.55 - 2.05 : Downswing to impact (t = 2.05)
+            // 2.05 - 2.65 : Follow-through + ball launches & metrics fill in
+            // 2.65 - 5.60 : Ball finishes roll / hit burst, user reads filled metrics
+            const T_BACK_START = 0.65;
+            const T_DOWN_START = 1.55;
+            const T_IMPACT = 2.05;
+            const T_FOLLOW_END = 2.68;
+            const T_CYCLE_END = 5.75;
+
+            let cycleElapsed = 0;
+            let isPaused = false;
+            let isVisible = true;
+            let lastTime = performance.now();
+            let backPtsCount = 0;
+            let fwdPtsCount = 0;
+            let hitBurstSpawned = false;
+            let droneBallX = 0;
+            let droneBallZ = BALL_START_Z;
+
+            function getFaceWorldPos(pitchX, yawY, offsetX) {
+                const q = new THREE_NS.Quaternion().setFromEuler(new THREE_NS.Euler(pitchX, yawY, 0, 'YXZ'));
+                return new THREE_NS.Vector3(0, -PENDULUM_R, HALF_LEN)
+                    .applyQuaternion(q)
+                    .add(new THREE_NS.Vector3(offsetX, PIVOT_Y, 0));
+            }
+
+            function appendArcPt(arr, geo, count, vec) {
+                if (count >= MAX_ARC_PTS) return count;
+                arr[count * 3] = vec.x;
+                arr[count * 3 + 1] = vec.y;
+                arr[count * 3 + 2] = vec.z;
+                geo.attributes.position.needsUpdate = true;
+                geo.setDrawRange(0, count + 1);
+                return count + 1;
+            }
+
+            function selectShot(idx, resetClock = true) {
+                activeShotIdx = idx % SHOTS.length;
+                document.querySelectorAll('.scenario-btn').forEach(btn => {
+                    btn.classList.toggle('active', Number(btn.dataset.shot) === activeShotIdx);
+                });
+                const shot = SHOTS[activeShotIdx];
+                if (resetClock) {
+                    cycleElapsed = 0;
+                    backPtsCount = 0;
+                    fwdPtsCount = 0;
+                    hitBurstSpawned = false;
+                    droneBallX = 0;
+                    droneBallZ = BALL_START_Z;
+                    backArcGeo.setDrawRange(0, 0);
+                    fwdArcGeo.setDrawRange(0, 0);
+                    rollingBall.visible = false;
+                    targetBall.visible = true;
+                    launchLine.visible = false;
+                    impactFlash.material.opacity = 0;
+                    clearParticles();
+                    resetMetricsCard(shot);
+                }
+            }
+
+            selectShot(0, true);
+
+            document.querySelectorAll('.scenario-btn').forEach(btn => {
+                btn.addEventListener('click', () => {
+                    isPaused = false;
+                    document.getElementById('demoPauseBtn').innerText = '⏸ Pause';
+                    selectShot(Number(btn.dataset.shot), true);
+                });
+            });
+
+            document.getElementById('demoDroneBtn')?.addEventListener('click', () => {
+                setDroneView(!isDroneView, true);
+            });
+
+            document.getElementById('demoPauseBtn').addEventListener('click', () => {
+                isPaused = !isPaused;
+                document.getElementById('demoPauseBtn').innerText = isPaused ? '▶ Play' : '⏸ Pause';
+            });
+
+            document.getElementById('demoReplayBtn').addEventListener('click', () => {
+                isPaused = false;
+                document.getElementById('demoPauseBtn').innerText = '⏸ Pause';
+                selectShot(activeShotIdx, true);
+            });
+
+            // Pause GPU work when hero scrolls off screen
+            if ('IntersectionObserver' in window) {
+                const observer = new IntersectionObserver(entries => {
+                    isVisible = entries[0]?.isIntersecting ?? true;
+                }, { threshold: 0.05 });
+                observer.observe(stage);
+            }
+
+            window.addEventListener('resize', () => {
+                const nw = stage.clientWidth;
+                const nh = stage.clientHeight;
+                if (nw > 0 && nh > 0) {
+                    camera.aspect = nw / nh;
+                    camera.updateProjectionMatrix();
+                    renderer.setSize(nw, nh);
+                }
+            });
+
+            function easeInOutSine(x) {
+                return -(Math.cos(Math.PI * x) - 1) / 2;
+            }
+            function easeInQuad(x) {
+                return x * x;
+            }
+            function easeOutCubic(x) {
+                return 1 - Math.pow(1 - x, 3);
+            }
+
+            function animate(now) {
+                requestAnimationFrame(animate);
+                const dt = Math.min(0.05, Math.max(0.001, (now - lastTime) / 1000));
+                lastTime = now;
+
+                if (!isVisible) return;
+                controls.update();
+
+                if (!isPaused) {
+                    cycleElapsed += dt;
+                    if (cycleElapsed >= T_CYCLE_END) {
+                        selectShot((activeShotIdx + 1) % SHOTS.length, true);
+                    }
+
+                    const shot = SHOTS[activeShotIdx];
+                    // Visual exaggeration for readability while keeping true metrics exact
+                    const visualYaw = THREE_NS.MathUtils.degToRad(shot.faceDeg * 3.5);
+                    const visualOffsetX = shot.offDir === 'R' ? 1.4 : (shot.offDir === 'L' ? -1.4 : 0);
+
+                    let pitchX = 0;
+                    let yawY = 0;
+                    let curOffsetX = 0;
+
+                    if (cycleElapsed < T_BACK_START) {
+                        phasePill.innerText = '● ADDRESSING BALL';
+                        phasePill.className = 'demo-phase-pill';
+                        pitchX = 0;
+                        yawY = 0;
+                    } else if (cycleElapsed < T_DOWN_START) {
+                        phasePill.innerText = '● BACKSWING';
+                        phasePill.className = 'demo-phase-pill phase-swing';
+                        const u = (cycleElapsed - T_BACK_START) / (T_DOWN_START - T_BACK_START);
+                        pitchX = shot.backAngleRad * easeInOutSine(u);
+                        yawY = visualYaw * 0.4 * u;
+                        curOffsetX = visualOffsetX * u;
+                        backPtsCount = appendArcPt(backArcPositions, backArcGeo, backPtsCount, getFaceWorldPos(pitchX, yawY, curOffsetX));
+                    } else if (cycleElapsed < T_IMPACT) {
+                        phasePill.innerText = '● DOWNSWING';
+                        phasePill.className = 'demo-phase-pill phase-swing';
+                        const u = (cycleElapsed - T_DOWN_START) / (T_IMPACT - T_DOWN_START);
+                        pitchX = shot.backAngleRad * (1 - easeInQuad(u));
+                        yawY = visualYaw * (0.4 + 0.6 * u);
+                        curOffsetX = visualOffsetX;
+                        fwdPtsCount = appendArcPt(fwdArcPositions, fwdArcGeo, fwdPtsCount, getFaceWorldPos(pitchX, yawY, curOffsetX));
+                    } else {
+                        // Impact & Follow-Through
+                        if (!metricsFilledForCycle) {
+                            phasePill.innerText = '● IMPACT CAPTURED';
+                            phasePill.className = 'demo-phase-pill phase-impact';
+                            animateMetricsFill(shot);
+
+                            // Draw red launch trajectory (slightly exaggerated visual angle on misses so spectators see it clearly)
+                            const visLaunchRad = THREE_NS.MathUtils.degToRad(shot.isHit ? shot.launchDeg * 2.0 : shot.launchDeg * 8.5);
+                            const dir = new THREE_NS.Vector3(Math.sin(visLaunchRad), 0, Math.cos(visLaunchRad));
+                            const endPt = new THREE_NS.Vector3(0, BALL_R, BALL_START_Z).addScaledVector(dir, 102);
+                            launchLine.geometry.setFromPoints([new THREE_NS.Vector3(0, BALL_R, BALL_START_Z), endPt]);
+                            launchLine.computeLineDistances();
+                            launchLine.visible = true;
+                        }
+
+                        const postT = cycleElapsed - T_IMPACT;
+                        const followU = Math.min(1, postT / (T_FOLLOW_END - T_IMPACT));
+                        pitchX = shot.followAngleRad * easeOutCubic(followU);
+                        const recoilYaw = THREE_NS.MathUtils.degToRad(shot.deflDeg * 4.0) * easeOutCubic(followU);
+                        yawY = visualYaw + recoilYaw;
+                        curOffsetX = visualOffsetX;
+
+                        if (followU < 0.99) {
+                            fwdPtsCount = appendArcPt(fwdArcPositions, fwdArcGeo, fwdPtsCount, getFaceWorldPos(pitchX, yawY, curOffsetX));
+                        }
+
+                        // Impact flash fade
+                        impactFlash.position.set(curOffsetX * 0.5, HEAD_Y, HALF_LEN);
+                        impactFlash.material.opacity = Math.max(0, 1 - postT * 3.0);
+                        impactFlash.scale.setScalar(1 + postT * 2.5);
+
+                        // Rolling Red Ball
+                        const rollDur = 1.45;
+                        const rollU = Math.min(1, postT / rollDur);
+                        const distTraveled = (shot.isHit ? 88 : 102) * (2 * rollU - rollU * rollU);
+                        const visLaunchRad = THREE_NS.MathUtils.degToRad(shot.isHit ? shot.launchDeg * 2.0 : shot.launchDeg * 8.5);
+                        const bx = Math.sin(visLaunchRad) * distTraveled;
+                        const bz = BALL_START_Z + Math.cos(visLaunchRad) * distTraveled;
+
+                        if (shot.isHit && distTraveled >= 80 && !hitBurstSpawned) {
+                            hitBurstSpawned = true;
+                            rollingBall.visible = false;
+                            targetBall.visible = false;
+                            droneBallX = 0;
+                            droneBallZ = TARGET_VISUAL_Z;
+                            spawnHitBurst(new THREE_NS.Vector3(0, BALL_R, TARGET_VISUAL_Z));
+                        } else if (!hitBurstSpawned) {
+                            rollingBall.visible = true;
+                            rollingBall.position.set(bx, BALL_R, bz);
+                            droneBallX = bx;
+                            droneBallZ = bz;
+                        }
+                    }
+
+                    pivotGroup.position.set(curOffsetX, PIVOT_Y, 0);
+                    pivotGroup.rotation.set(pitchX, yawY, 0, 'YXZ');
+
+                    // Smooth Drone Camera Tracking
+                    if (isDroneView) {
+                        if (cycleElapsed < T_DOWN_START) {
+                            const u = Math.max(0, (cycleElapsed - T_BACK_START) / (T_DOWN_START - T_BACK_START));
+                            droneCamPos.set(22 - 8 * u, 44, -46);
+                            droneCamTarget.set(0, 10, 32);
+                        } else if (cycleElapsed < T_IMPACT + 0.25) {
+                            droneCamPos.set(16, 58, -16);
+                            droneCamTarget.set(0, 6, 36);
+                        } else {
+                            const trackZ = Math.min(TARGET_VISUAL_Z, droneBallZ);
+                            droneCamPos.set(droneBallX * 0.45 + 14, 62, trackZ - 48);
+                            droneCamTarget.set(droneBallX * 0.35, 5, Math.min(TARGET_VISUAL_Z + 4, trackZ + 18));
+                        }
+                        const dk = 1 - Math.exp(-4.2 * dt);
+                        camera.position.lerp(droneCamPos, dk);
+                        controls.target.lerp(droneCamTarget, dk);
+                    }
+
+                    // Update particles
+                    for (let i = particles.length - 1; i >= 0; i--) {
+                        const p = particles[i];
+                        p.life -= dt * 1.1;
+                        if (p.life <= 0) {
+                            scene.remove(p.mesh);
+                            p.mesh.geometry.dispose();
+                            p.mesh.material.dispose();
+                            particles.splice(i, 1);
+                            continue;
+                        }
+                        p.vel.y -= 120 * dt;
+                        p.mesh.position.addScaledVector(p.vel, dt);
+                        if (p.mesh.position.y < 0.8) {
+                            p.mesh.position.y = 0.8;
+                            p.vel.y = Math.abs(p.vel.y) * 0.4;
+                        }
+                        p.mesh.material.opacity = Math.max(0, p.life);
+                    }
+                }
+
+                if (returningToOrbit) {
+                    const rk = 1 - Math.exp(-6.0 * dt);
+                    camera.position.lerp(DEFAULT_CAM_POS, rk);
+                    controls.target.lerp(DEFAULT_CAM_TARGET, rk);
+                    if (camera.position.distanceTo(DEFAULT_CAM_POS) < 0.4 && controls.target.distanceTo(DEFAULT_CAM_TARGET) < 0.4) {
+                        camera.position.copy(DEFAULT_CAM_POS);
+                        controls.target.copy(DEFAULT_CAM_TARGET);
+                        returningToOrbit = false;
+                    }
+                }
+
+                renderer.render(scene, camera);
+            }
+
+            requestAnimationFrame(animate);
+
+            // --- CONTACT FORM SUBMISSION (Supabase) ---
+            const contactForm = document.getElementById('contactForm');
+            if (contactForm && sb) {
+                contactForm.addEventListener('submit', async (e) => {
+                    e.preventDefault();
+                    const hp = document.getElementById('contactCompanyHp')?.value;
+                    if (hp) return; // Ignore bots
+
+                    const btn = document.getElementById('contactSubmitBtn');
+                    const statusEl = document.getElementById('contactStatus');
+                    const name = document.getElementById('contactName').value.trim();
+                    const email = document.getElementById('contactEmail').value.trim();
+                    const inquiryType = document.getElementById('contactType').value;
+                    const message = document.getElementById('contactMessage').value.trim();
+
+                    if (!name || !email || !message) {
+                        statusEl.className = 'contact-status text-danger';
+                        statusEl.innerText = 'Please complete your name, email, and message.';
+                        return;
+                    }
+
+                    btn.disabled = true;
+                    btn.innerText = 'SENDING...';
+                    statusEl.className = 'contact-status text-muted';
+                    statusEl.innerText = 'Sending message...';
+
+                    try {
+                        const { error } = await sb.from('contact_inquiries').insert([{
+                            name,
+                            email,
+                            inquiry_type: inquiryType,
+                            message
+                        }]);
+
+                        if (error) throw error;
+
+                        contactForm.reset();
+                        statusEl.className = 'contact-status text-success';
+                        statusEl.innerText = 'Thanks — your message has been received. I will get back to you shortly.';
+                    } catch (err) {
+                        console.error('Contact submit error:', err);
+                        statusEl.className = 'contact-status text-danger';
+                        statusEl.innerText = 'Could not send right now. Please email info@leveledge.ai directly.';
+                    } finally {
+                        btn.disabled = false;
+                        btn.innerText = 'SEND MESSAGE';
+                    }
+                });
+            }
+
+            window.prefillMalletInquiry = function () {
+                const typeSelect = document.getElementById('contactType');
+                const msgBox = document.getElementById('contactMessage');
+                if (typeSelect) typeSelect.value = 'player';
+                if (msgBox) {
+                    if (!msgBox.value.trim()) {
+                        msgBox.placeholder = 'Tell us which mallet brand/model you play with, and whether you are interested in the removable pod, mounting kits, or the matched counterbalance pod...';
+                    }
+                    setTimeout(() => msgBox.focus(), 350);
+                }
+            };
+
+            window.prefillBetaApplication = function () {
+                const typeSelect = document.getElementById('contactType');
+                const msgBox = document.getElementById('contactMessage');
+                if (typeSelect) typeSelect.value = 'beta';
+                if (msgBox) {
+                    if (!msgBox.value.trim()) {
+                        msgBox.placeholder = 'Apply for the Beta Programme wait list — tell us your discipline (AC/GC), club, handicap, and what mallet you currently play...';
+                    }
+                    setTimeout(() => msgBox.focus(), 350);
+                }
+            };
+        })();
+    </script>
 </body>
 </html>

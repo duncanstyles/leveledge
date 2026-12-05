@@ -1,5 +1,5 @@
 // cloud.js
-import { difficultyMatrix, getStarRating, getShaftTwist, calculateImpactForce, calculateTrueDwell, calculatePendulumDelta } from './kinematics.js';
+import { difficultyMatrix, getStarRating, getShaftTwist, calculateImpactForce, calculateTrueDwell, calculatePendulumDelta, calculateEstimatedDistance, calculateOffCenterImpact } from './kinematics.js';
 import { showToast, formatOffset, buildCastRowHTML, formatTargetHitMissHTML } from './utils.js';
 import { updateDashboardData, clearDashboardData } from './dashboard.js';
 
@@ -126,13 +126,18 @@ export async function loadPlayerProfile() {
         document.getElementById('radiusInput').value = data.swing_radius_cm ?? 127;
         document.getElementById('difficultySelect').value = data.skill_tier || 'intermediate';
         document.getElementById('subscribedCheck').checked = data.is_subscribed ?? true;
+        const expEl = document.getElementById('experimentalCheck');
+        if (expEl) expEl.checked = Boolean(data.experimental_features);
 
         applyPreferencesToDOM(data.preferences);
         if (window.onPlayerPreferencesApplied) window.onPlayerPreferencesApplied();
     } else {
         document.getElementById('playerNameInput').value = authMeta.display_name || '';
         document.getElementById('playerCountryInput').value = authMeta.country || '';
+        const expEl = document.getElementById('experimentalCheck');
+        if (expEl) expEl.checked = false;
         await savePlayerProfile();
+        if (window.onPlayerPreferencesApplied) window.onPlayerPreferencesApplied();
     }
 
     await fetchPlayerMallets();
@@ -492,6 +497,51 @@ export async function syncConnectedMallet(bleMac, bleName, flashProfile) {
     return cloudMallet;
 }
 
+export async function saveActiveMalletFirmwareVersion(versionStr, bleMac = null) {
+    if (!versionStr) return null;
+    const cleanVer = String(versionStr).trim();
+    if (!cleanVer) return null;
+
+    const targetMac = (bleMac || activeMallet?.ble_mac || window.bleManager?.deviceMac || '')
+        .trim()
+        .toUpperCase();
+
+    if (!activeMallet || (targetMac && activeMallet.ble_mac && activeMallet.ble_mac !== targetMac)) {
+        return null;
+    }
+
+    if (activeMallet.firmware_version === cleanVer) return activeMallet;
+
+    activeMallet = { ...activeMallet, firmware_version: cleanVer };
+
+    const cacheMac = activeMallet.ble_mac || 'OFFLINE-DEFAULT';
+    localStorage.setItem(`LVE_Mallet_${cacheMac}`, JSON.stringify(activeMallet));
+
+    const bagEntry = playerMallets.find(pm => pm.mallet?.id && pm.mallet.id === activeMallet.id);
+    if (bagEntry) bagEntry.mallet.firmware_version = cleanVer;
+
+    if (currentUser && activeMallet.id) {
+        const { data, error } = await supabaseClient
+            .from('mallets')
+            .update({
+                firmware_version: cleanVer,
+                updated_at: new Date().toISOString()
+            })
+            .eq('id', activeMallet.id)
+            .select()
+            .maybeSingle();
+
+        if (!error && data) {
+            activeMallet = data;
+            localStorage.setItem(`LVE_Mallet_${cacheMac}`, JSON.stringify(activeMallet));
+        } else if (error) {
+            console.warn('Could not update mallet firmware_version:', error.message);
+        }
+    }
+
+    return activeMallet;
+}
+
 /**
  * Saves physical mallet specs (dimensions, mass, sensor offsets, sharing) to Cloud, Local Cache & Xiao Flash.
  */
@@ -717,6 +767,102 @@ export async function releaseMalletOwnership(malletId) {
 // ============================================================================
 // 3. MATCHES, TRAINING & AI COACH
 // ============================================================================
+function generateMatchShareSlug(len = 8) {
+    const alphabet = 'abcdefghjkmnpqrstuvwxyz23456789';
+    const bytes = new Uint8Array(len);
+    crypto.getRandomValues(bytes);
+    return Array.from(bytes, b => alphabet[b % alphabet.length]).join('');
+}
+
+export function getMatchLiveUrl(shareSlug) {
+    if (!shareSlug) return '';
+    return `https://www.leveledge.ai/live.html?match=${encodeURIComponent(shareSlug)}`;
+}
+
+export async function createCloudMatch({
+    matchTimeId,
+    lawnSpeed = 10.0,
+    massG = 1000,
+    targetDistM = 10.0,
+    visibility = 'private',
+    location = '',
+    opponent = '',
+    eventType = '',
+    isLive = true
+}) {
+    if (!currentUser) return { data: null, error: new Error('Not logged in') };
+
+    const playerName =
+        document.getElementById('playerNameInput')?.value?.trim() ||
+        playerProfile?.display_name ||
+        currentUser.user_metadata?.display_name ||
+        'Player';
+
+    const payload = {
+        user_id: currentUser.id,
+        mallet_id: activeMallet?.id || null,
+        match_time_id: Math.floor(matchTimeId),
+        lawn_speed: parseFloat(lawnSpeed) || 10.0,
+        mallet_mass: Math.round(massG || 1000),
+        target_dist_m: parseFloat(targetDistM) || 10.0,
+        visibility: ['private', 'unlisted', 'public'].includes(visibility) ? visibility : 'private',
+        is_live: !!isLive,
+        share_slug: generateMatchShareSlug(8),
+        player_name: playerName,
+        location: location?.trim() || null,
+        opponent: opponent?.trim() || null,
+        event_type: eventType?.trim() || null
+    };
+
+    const { data, error } = await supabaseClient
+        .from('matches')
+        .insert([payload])
+        .select()
+        .single();
+
+    if (error) {
+        console.error('Error creating cloud match:', error.message);
+        return { data: null, error };
+    }
+    return { data, error: null };
+}
+
+export async function updateCloudMatchLiveState(matchId, updates = {}) {
+    if (!currentUser || !matchId) return { error: null };
+    const { error } = await supabaseClient
+        .from('matches')
+        .update(updates)
+        .eq('id', matchId)
+        .eq('user_id', currentUser.id);
+
+    if (error) console.error('Error updating cloud match:', error.message);
+    return { error };
+}
+
+export async function upsertMatchStrikeToCloud(matchId, strikePayload) {
+    if (!currentUser || !matchId || !strikePayload) {
+        return { ok: false, error: new Error('Missing auth or match ID') };
+    }
+
+    const row = {
+        ...strikePayload,
+        match_id: matchId,
+        user_id: currentUser.id
+    };
+
+    const { error } = await supabaseClient
+        .from('strikes')
+        .upsert([row], { onConflict: 'match_id,strike_epoch' });
+
+    if (error) {
+        console.error('Error upserting match strike:', error.message);
+        return { ok: false, error };
+    }
+    return { ok: true, error: null };
+}
+
+const loadedCloudMatches = new Map();
+
 export async function fetchCloudMatches() {
     let container = document.getElementById('cloud-matches-container');
     if (!currentUser) {
@@ -724,16 +870,33 @@ export async function fetchCloudMatches() {
         return;
     }
     container.innerHTML = '<div class="text-muted text-center p-5">Fetching matches...</div>';
-    
-    const { data: matches, error } = await supabaseClient.from('matches').select('*').eq('user_id', currentUser.id).order('match_time_id', { ascending: false });
-    if (error || !matches || matches.length === 0) { container.innerHTML = '<div class="text-muted text-center p-5">No cloud matches found.</div>'; return; }
 
+    const { data: matches, error } = await supabaseClient
+        .from('matches')
+        .select('*')
+        .eq('user_id', currentUser.id)
+        .order('match_time_id', { ascending: false });
+
+    if (error || !matches || matches.length === 0) {
+        container.innerHTML = '<div class="text-muted text-center p-5">No cloud matches found.</div>';
+        return;
+    }
+
+    loadedCloudMatches.clear();
     container.innerHTML = '';
     matches.forEach(m => {
+        loadedCloudMatches.set(m.id, m);
         let matchDate = new Date(m.match_time_id * 1000).toLocaleString([], { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' });
         let locStr = m.location ? m.location : 'Untitled Match';
         let oppStr = m.opponent ? `<br><span class="text-muted small-help">vs. ${m.opponent}</span>` : '';
-        
+
+        const vis = m.visibility || 'private';
+        const visLabel = vis === 'public' ? '🌐 Public' : (vis === 'unlisted' ? '🔗 Unlisted' : '🔒 Private');
+        const livePill = m.is_live ? `<span class="text-danger font-bold" style="font-size:0.7rem; margin-left:6px;">● LIVE</span>` : '';
+        const copyBtn = (vis !== 'private' && m.share_slug)
+            ? `<button class="icon-btn" style="display:inline-block; padding:2px; margin-left:4px; opacity:0.8;" title="Copy Live Link" onclick="event.stopPropagation(); window.copyMatchLiveLink('${m.share_slug}')">🔗</button>`
+            : '';
+
         const escAttr = (str) => String(str || '')
             .replace(/\\/g, '\\\\')
             .replace(/'/g, "\\'")
@@ -745,9 +908,10 @@ export async function fetchCloudMatches() {
             <div class="history-card" style="cursor: pointer; transition: 0.2s;" onclick="fetchCloudStrikes('${m.id}', ${m.mallet_mass}, ${m.lawn_speed}, '${matchDate}')">
                 <div class="card-header" style="border-bottom: none; margin-bottom: 0; padding-bottom: 0;">
                     <div>
-                        <span class="swing-title">${locStr}</span>
-                        <button class="icon-btn" style="display:inline-block; padding: 2px; margin-left: 5px; opacity:0.7;" onclick="event.stopPropagation(); openMatchEdit(${editArgs})">✏️</button>
+                        <span class="swing-title">${locStr}</span>${livePill}
+                        <button class="icon-btn" style="display:inline-block; padding: 2px; margin-left: 5px; opacity:0.7;" onclick="event.stopPropagation(); openMatchEdit(${editArgs})">✏️</button>${copyBtn}
                         ${oppStr}
+                        <div class="text-muted" style="font-size: 0.7rem; margin-top: 2px;">${visLabel}</div>
                     </div>
                     <div class="text-right">
                         <span class="swing-time">${matchDate}</span><br>
@@ -761,90 +925,197 @@ export async function fetchCloudMatches() {
 export async function fetchCloudStrikes(matchUUID, mMass, mSpeed, mDate) {
     let container = document.getElementById('cloud-matches-container');
     container.innerHTML = '<div class="text-muted text-center p-5">Loading strokes...</div>';
-    
-    const { data: strikes, error } = await supabaseClient.from('strikes').select('*').eq('match_id', matchUUID).order('seconds_into_match', { ascending: true });
-    if (error || !strikes) { container.innerHTML = '<div class="text-danger text-center p-5">Error loading strokes.</div>'; return; }
 
-    let massKg = (mMass || 1000) / 1000.0; let lawnVal = mSpeed || 10.0; let lawnMult = 0.50 + (lawnVal - 10) * 0.075;
+    const { data: strikes, error } = await supabaseClient
+        .from('strikes')
+        .select('*')
+        .eq('match_id', matchUUID)
+        .order('seconds_into_match', { ascending: true });
 
-    let detailsHTML = `<details class="advanced-metrics active-match" open>
-        <summary class="match-summary">
-            <span onclick="fetchCloudMatches()" class="text-muted mr-3">← ${strikes.length} Strokes</span>
-            ${mDate}
-        </summary>
-        <div class="match-details">`;
+    if (error || !strikes) {
+        container.innerHTML = '<div class="text-danger text-center p-5">Error loading strokes.</div>';
+        return;
+    }
+
+    let massG = mMass || 1000;
+    let massKg = massG / 1000.0;
+    let lawnVal = mSpeed || 10.0;
+
+    const fmtSignedDeg = (v) => {
+        if (v === undefined || v === null || isNaN(v)) return 'N/A';
+        const clean = Math.abs(v) < 0.05 ? 0 : Number(v);
+        return `${clean > 0 ? '+' : ''}${clean.toFixed(1)}°`;
+    };
+
+    const escHtml = (str) => String(str || '')
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;');
+    const matchInfo = loadedCloudMatches.get(matchUUID) || {};
+    const matchTitle = escHtml(matchInfo.location || 'Untitled Match');
+    const matchOpponent = matchInfo.opponent ? escHtml(matchInfo.opponent) : '';
+
+    let detailsHTML = `<div style="background: var(--bg-panel); border: 1px solid var(--accent-primary); border-radius: 6px; margin-bottom: 10px; overflow: hidden;">
+        <div style="padding: 10px; border-bottom: 1px solid var(--border-subtle, rgba(255,255,255,0.08));">
+            <div class="flex justify-between items-center gap-2" style="margin-bottom: 8px;">
+                <button type="button" onclick="fetchCloudMatches()" class="drawer-btn" style="padding: 6px 12px; font-size: 0.85rem; gap: 6px;">← Back</button>
+                <div class="text-right">
+                    <div class="swing-time">${mDate}</div>
+                    <div class="swing-time">${strikes.length} Strokes</div>
+                </div>
+            </div>
+            <div class="swing-title" style="font-size: 1rem; font-weight: 700;">${matchTitle}</div>
+            ${matchOpponent ? `<div class="text-muted" style="font-size: 0.85rem; margin-top: 2px;">vs. ${matchOpponent}</div>` : ''}
+        </div>
+        <div class="match-details">
+            <button id="askNathanielMatchBtn" type="button" class="btn-primary" style="font-size: 0.78rem; padding: 8px 12px; text-transform: uppercase;">Ask Nathaniel About This Match 🤖</button>`;
 
     strikes.forEach((s, idx) => {
-        let speedStr = (s.z_vel !== null && s.z_vel !== undefined) ? `${(s.z_vel * 3.6).toFixed(1)} kph` : '--';
-        let forceN = massKg * (s.peak_g || 0) * 9.81;
-        let forceStr = forceN.toFixed(0) + " N";
-        
-        let ballSpeedMPS = (s.z_vel || 0) * (massKg * 1.8) / (massKg + 0.454); let estDist = (ballSpeedMPS * ballSpeedMPS) * lawnMult;
+        const speedMps = Number(s.z_vel) || 0;
+        const speedStr = speedMps > 0 ? `${(speedMps * 3.6).toFixed(1)} kph` : '--';
+        const estDist = (s.est_dist_m !== null && s.est_dist_m !== undefined)
+            ? Number(s.est_dist_m)
+            : calculateEstimatedDistance(speedMps, massKg, lawnVal);
 
-        let cleanDwell = calculateTrueDwell(s.z_vel || 0, s.peak_g || 0, massKg);
-        let deflectionVal = Math.abs(s.peak_twist || 0) * (cleanDwell / 1000.0);
-        let estAccRange = 35.0; if (deflectionVal > 0.0001) estAccRange = Math.min(35.0, 0.092 / Math.abs(Math.sin(deflectionVal * Math.PI / 180.0)));
-        
-        let ratingData = getStarRating(0, deflectionVal);
-        let starHtml = ratingData.string !== "" ? `<span style="color: ${ratingData.color};" class="font-bold">${ratingData.string}</span>` : `<span class="text-muted">-</span>`;
-        let extColor = (s.applied_force || 0) > 2 ? 'var(--success)' : ((s.applied_force || 0) < -2 ? 'var(--danger)' : 'var(--text-main)');
-        let extStr = ((s.applied_force || 0) > 0 ? '+' : '') + (s.applied_force || 0).toFixed(0) + " N";
-        
-        let decelVal = s.decel_factor !== undefined ? s.decel_factor : 0;
-        let downVal = s.downward_swing_time || 0;
-        let decelColor = decelVal > 0 ? 'var(--success)' : (decelVal < 0 ? 'var(--danger)' : 'var(--text-main)');
-        let decelHtml = `<span style="color:${decelColor};">${decelVal > 0 ? '+' : ''}${decelVal}%</span>`;
-        let downHtml = `${downVal} ms`;
+        const cleanDwell = (s.dwell_ms !== null && s.dwell_ms !== undefined)
+            ? Number(s.dwell_ms)
+            : calculateTrueDwell(speedMps, s.peak_g || 0, massKg);
 
-        let handleLen = parseFloat(document.getElementById('handleLengthInput')?.value) || activeMallet?.handle_length_cm || 91.4;
-        let dsPDelta = downVal > 0 ? calculatePendulumDelta(4.0 * (downVal / 1000.0), handleLen) : null;
-        let dsPDeltaHtml = dsPDelta !== null ? formatOffset(dsPDelta) : 'N/A';
+        const offMm = (s.off_center_mm !== null && s.off_center_mm !== undefined)
+            ? Math.abs(Number(s.off_center_mm))
+            : Math.abs(calculateOffCenterImpact(Math.abs(s.peak_twist || 0), speedMps, massG));
+        const offDir = s.off_center_dir || (offMm < 2.0 ? 'C' : ((s.peak_twist || 0) > 0 ? 'R' : 'L'));
+        const impactStr = offMm < 2.0 ? 'Center' : `${Math.round(offMm)}mm ${offDir}`;
 
-        const qSensorToThreeOut = new THREE.Quaternion(0.5, 0.5, 0.5, -0.5);
-        const qSensorToThreeIn  = new THREE.Quaternion(0.5, 0.5, -0.5, -0.5);
-        let impactRawQuat = qSensorToThreeOut.clone()
-            .multiply(new THREE.Quaternion(s.q1, s.q2, s.q3, s.q0).normalize())
-            .multiply(qSensorToThreeIn)
-            .normalize();
+        const deflVal = (s.deflection_deg !== null && s.deflection_deg !== undefined)
+            ? Number(s.deflection_deg)
+            : Math.abs(s.peak_twist || 0) * (cleanDwell / 1000.0);
 
-        // Calculate AoA matching main.js (YXZ Euler X-axis)
-        let impactEuler = new THREE.Euler().setFromQuaternion(impactRawQuat, 'YXZ');
-        let strokeAoA = -THREE.MathUtils.radToDeg(impactEuler.x);
-        
-        let dbFaceAngle = parseFloat(s.face_angle);
-        let locTwist = !isNaN(dbFaceAngle) ? dbFaceAngle : getShaftTwist(impactRawQuat);
-        let faceAngleHtml = `${(locTwist > 0 ? '+' : '')}${locTwist.toFixed(1)}°`;
+        const twistVal = (s.face_to_path_deg !== null && s.face_to_path_deg !== undefined)
+            ? Number(s.face_to_path_deg)
+            : (s.face_angle !== null && s.face_angle !== undefined ? Number(s.face_angle) : null);
+
+        let strokeAoA = (s.aoa_deg !== null && s.aoa_deg !== undefined) ? Number(s.aoa_deg) : null;
+        let leanStr = 'N/A';
+
+        if (s.lean_deg !== null && s.lean_deg !== undefined) {
+            leanStr = `${Number(s.lean_deg).toFixed(1)}° ${s.lean_dir || ''}`.trim();
+        } else if (s.q0 != null && s.q1 != null && s.q2 != null && s.q3 != null) {
+            const qSensorToThreeOut = new THREE.Quaternion(0.5, 0.5, 0.5, -0.5);
+            const qSensorToThreeIn  = new THREE.Quaternion(0.5, 0.5, -0.5, -0.5);
+            const impactRawQuat = qSensorToThreeOut.clone()
+                .multiply(new THREE.Quaternion(s.q1, s.q2, s.q3, s.q0).normalize())
+                .multiply(qSensorToThreeIn)
+                .normalize();
+            const impactEuler = new THREE.Euler().setFromQuaternion(impactRawQuat, 'YXZ');
+            if (strokeAoA === null) strokeAoA = -THREE.MathUtils.radToDeg(impactEuler.x);
+            const rawLean = THREE.MathUtils.radToDeg(impactEuler.z);
+            leanStr = `${Math.abs(rawLean).toFixed(1)}° ${rawLean > 0.1 ? 'L' : (rawLean < -0.1 ? 'R' : '')}`.trim();
+        }
+
+        const aoaStr = strokeAoA !== null
+            ? `${Math.abs(strokeAoA).toFixed(1)}° ${Math.abs(strokeAoA) < 0.2 ? 'Level' : (strokeAoA > 0 ? 'Up' : 'Dn')}`
+            : 'N/A';
+
+        const decelVal = s.decel_factor !== undefined && s.decel_factor !== null ? Number(s.decel_factor) : null;
+        const decelColor = decelVal > 0 ? 'var(--success)' : (decelVal < 0 ? 'var(--danger)' : 'var(--text-main)');
+        const decelHtml = decelVal !== null
+            ? `<span style="color:${decelColor};">${decelVal > 0 ? '+' : ''}${Math.round(decelVal)}%</span>`
+            : 'N/A';
+
+        const downVal = s.downward_swing_time || 0;
+        const handleLen = parseFloat(document.getElementById('handleLengthInput')?.value) || activeMallet?.handle_length_cm || 91.4;
+        const dsPDelta = downVal > 0 ? calculatePendulumDelta(4.0 * (downVal / 1000.0), handleLen) : null;
+        const dsPDeltaHtml = dsPDelta !== null ? formatOffset(dsPDelta) : 'N/A';
+
+        const forceN = calculateImpactForce(speedMps, massKg);
+        const forceStr = `${(forceN / 1000).toFixed(2)} kN`;
+        const radStr = s.dyn_radius_cm ? `${Math.round(s.dyn_radius_cm)} cm` : '--';
+        const backArcStr = s.back_arc_cm ? `${Math.round(s.back_arc_cm)} cm` : '--';
+
+        const gradeBadge = s.fault_detected
+            ? `<span class="text-danger font-bold">⚠️ FAULT</span>`
+            : (s.is_good_strike === true
+                ? `<span class="text-success font-bold">● GOOD</span>`
+                : '');
+
+        const mins = Math.floor((s.seconds_into_match || 0) / 60);
+        const secs = Math.floor((s.seconds_into_match || 0) % 60);
+        const offsetStr = `+${mins}:${String(secs).padStart(2, '0')}`;
 
         detailsHTML += `
             <div class="history-card flat-card">
                 <div class="card-header">
-                    <div><span class="swing-title">STROKE ${idx + 1}</span> &nbsp;${starHtml}</div>
+                    <div><span class="swing-title">STROKE ${idx + 1}</span> &nbsp;${gradeBadge}</div>
                     <div class="text-right">
-                        <span class="swing-time">+${s.seconds_into_match}s</span><br>
+                        <span class="swing-time">${offsetStr}</span>
                     </div>
                 </div>
                 <div class="card-basic-stats">
                     <div class="stat-block"><span class="stat-lbl">Speed</span><span class="stat-val">${speedStr}</span></div>
-                    <div class="stat-block"><span class="stat-lbl">Deflection</span><span class="stat-val text-warning">${deflectionVal.toFixed(1)}&deg;</span></div>
-                    <div class="stat-block"><span class="stat-lbl">Est Dist</span><span class="stat-val text-accent">${estDist.toFixed(0)} m</span></div>
-                    <div class="stat-block"><span class="stat-lbl">Target Acc</span><span class="stat-val">${estAccRange >= 35.0 ? "Center" : estAccRange.toFixed(0) + " m"}</span></div>
+                    <div class="stat-block"><span class="stat-lbl">Est Dist</span><span class="stat-val text-accent">${estDist.toFixed(1)} m</span></div>
+                    <div class="stat-block"><span class="stat-lbl">Impact</span><span class="stat-val text-warning">${impactStr}</span></div>
                 </div>
                 <details class="advanced-metrics" style="margin-bottom: 0;">
-                    <summary>Advanced Kinematics</summary>
+                    <summary>Strike Kinematics</summary>
                     <div class="mt-4">
-                        <div class="adv-row"><span>Impact Force</span><span class="adv-val">${forceStr}</span></div>
-                        <div class="adv-row"><span>Face Angle</span><span class="adv-val">${faceAngleHtml}</span></div>
-                        <div class="adv-row"><span>Angle of Attack</span><span class="adv-val">${strokeAoA.toFixed(1)}°</span></div>
-                        <div class="adv-row"><span>Downswing Time</span><span class="adv-val">${downHtml}</span></div>
+                        <div class="adv-row"><span>Twist (Face-to-Path)</span><span class="adv-val">${fmtSignedDeg(twistVal)}</span></div>
+                        <div class="adv-row"><span>Deflection</span><span class="adv-val text-warning">${fmtSignedDeg(deflVal)}</span></div>
+                        <div class="adv-row"><span>Strike Angle (AoA)</span><span class="adv-val">${aoaStr}</span></div>
+                        <div class="adv-row"><span>Shaft Lean</span><span class="adv-val">${leanStr}</span></div>
+                        <div class="adv-row"><span>Pre-Impact Accel</span><span class="adv-val">${decelHtml}</span></div>
+                        <div class="adv-row"><span>Backswing Arc</span><span class="adv-val">${backArcStr}</span></div>
+                        <div class="adv-row"><span>Downswing Time</span><span class="adv-val">${downVal ? downVal + ' ms' : '--'}</span></div>
                         <div class="adv-row"><span>Strike PΔ</span><span class="adv-val">${dsPDeltaHtml}</span></div>
-                        <div class="adv-row"><span>Boost</span><span class="adv-val">${decelHtml}</span></div>
-                        <div class="adv-row"><span>Impact Dwell</span><span class="adv-val">${cleanDwell.toFixed(2)} ms</span></div>
-                        <div class="adv-row"><span>Extension</span><span class="adv-val" style="color:${extColor};">${extStr}</span></div>
+                        <div class="adv-row"><span>Swing Radius</span><span class="adv-val">${radStr}</span></div>
+                        <div class="adv-row"><span>Impact Force</span><span class="adv-val">${forceStr}</span></div>
                     </div>
                 </details>
             </div>`;
     });
-    detailsHTML += `</div></details>`; container.innerHTML = detailsHTML;
+    detailsHTML += `</div></div>`;
+    container.innerHTML = detailsHTML;
+
+    const askMatchBtn = document.getElementById('askNathanielMatchBtn');
+    if (askMatchBtn) {
+        askMatchBtn.onclick = async () => {
+            if (!strikes || strikes.length === 0) {
+                showToast("No strokes recorded in this match yet.");
+                return;
+            }
+
+            const modal = document.getElementById('ai-coach-modal');
+            const content = document.getElementById('ai-coach-content');
+            if (!modal || !content) return;
+
+            content.innerHTML = '<div class="text-center p-5 text-accent font-bold syncing">🤖 Reviewing your match strokes...</div>';
+            modal.showModal();
+
+            const cachedMatch = loadedCloudMatches.get(matchUUID) || {};
+            const matchMeta = {
+                date: mDate,
+                location: cachedMatch.location || 'Untitled Match',
+                opponent: cachedMatch.opponent || null,
+                eventType: cachedMatch.event_type || null,
+                lawnSpeedPlummers: lawnVal,
+                malletMassG: massG,
+                targetDistM: cachedMatch.target_dist_m || 10.0,
+                sweetSpotCm: parseFloat(document.getElementById('sweetSpotInput')?.value) || activeMallet?.sweet_spot_cm || 1.5,
+                handleLengthCm: parseFloat(document.getElementById('handleLengthInput')?.value) || activeMallet?.handle_length_cm || 91.4,
+                skillTier: document.getElementById('difficultySelect')?.value || 'intermediate'
+            };
+
+            const advice = await getAiMatchCoachFeedback(strikes, matchMeta);
+            const safeHtml = String(advice || '')
+                .replace(/&/g, '&amp;')
+                .replace(/</g, '&lt;')
+                .replace(/>/g, '&gt;')
+                .replace(/\*\*(.+?)\*\*/g, '<strong>$1</strong>');
+
+            content.innerHTML = `<div class="p-2" style="line-height: 1.6; font-size: 0.95rem; white-space: pre-wrap;">${safeHtml}</div>`;
+        };
+    }
 }
 
 function buildCloudCastPayload(c, index, swingId, isoTimestamp, currentTempo, ctx = {}) {
@@ -1333,5 +1604,183 @@ export async function getAiCoachFeedback(recentCasts, targetDist, context = {}) 
         return "Unable to reach AI Coach right now.";
     }
     
+    return data.advice;
+}
+
+function buildMatchSummaryForCoach(strikes, meta = {}) {
+    const massG = meta.malletMassG || 1000;
+    const massKg = massG / 1000.0;
+    const lawnSpeed = meta.lawnSpeedPlummers || 10.0;
+    const sweetSpotMm = (meta.sweetSpotCm || 1.5) * 10.0;
+    const handleLenCm = meta.handleLengthCm || 91.4;
+
+    const avg = (arr) => arr.length ? arr.reduce((a, b) => a + b, 0) / arr.length : null;
+    const med = (arr) => {
+        if (!arr.length) return null;
+        const s = [...arr].sort((a, b) => a - b);
+        const mid = Math.floor(s.length / 2);
+        return s.length % 2 ? s[mid] : (s[mid - 1] + s[mid]) / 2;
+    };
+    const r1 = (v) => (v === null || v === undefined || isNaN(v)) ? null : parseFloat(Number(v).toFixed(1));
+    const r2 = (v) => (v === null || v === undefined || isNaN(v)) ? null : parseFloat(Number(v).toFixed(2));
+
+    const parsed = strikes.map((s, idx) => {
+        const speedMps = Number(s.z_vel) || 0;
+        const estDistM = (s.est_dist_m != null) ? Number(s.est_dist_m) : calculateEstimatedDistance(speedMps, massKg, lawnSpeed);
+        const dwellMs = (s.dwell_ms != null) ? Number(s.dwell_ms) : calculateTrueDwell(speedMps, s.peak_g || 0, massKg);
+        const offMm = (s.off_center_mm != null)
+            ? Math.abs(Number(s.off_center_mm))
+            : Math.abs(calculateOffCenterImpact(Math.abs(s.peak_twist || 0), speedMps, massG));
+        const offDir = s.off_center_dir || (offMm < 2.0 ? 'C' : ((s.peak_twist || 0) > 0 ? 'R' : 'L'));
+        const deflDeg = (s.deflection_deg != null)
+            ? Number(s.deflection_deg)
+            : Math.abs(s.peak_twist || 0) * (dwellMs / 1000.0);
+        const twistDeg = (s.face_to_path_deg != null)
+            ? Number(s.face_to_path_deg)
+            : (s.face_angle != null ? Number(s.face_angle) : null);
+        const aoaDeg = (s.aoa_deg != null) ? Number(s.aoa_deg) : null;
+        const leanDeg = (s.lean_deg != null) ? Number(s.lean_deg) : null;
+        const accelPct = (s.decel_factor != null) ? Number(s.decel_factor) : null;
+        const radiusCm = (s.dyn_radius_cm != null) ? Number(s.dyn_radius_cm) : null;
+        const downMs = Number(s.downward_swing_time) || 0;
+        const pDeltaCm = downMs > 0 ? calculatePendulumDelta(4.0 * (downMs / 1000.0), handleLenCm) : null;
+        const errorBudgetDeg = (0.80 * Math.abs(twistDeg || 0)) + (0.40 * Math.abs(deflDeg || 0));
+
+        return {
+            strokeNum: idx + 1,
+            elapsedSec: s.seconds_into_match || 0,
+            speedKph: speedMps * 3.6,
+            estDistM,
+            offMm,
+            offDir,
+            inSweetSpot: offMm <= sweetSpotMm,
+            deflDeg,
+            twistDeg,
+            aoaDeg,
+            leanDeg,
+            leanDir: s.lean_dir || '',
+            accelPct,
+            radiusCm,
+            pDeltaCm,
+            faultDetected: !!s.fault_detected,
+            isGood: s.is_good_strike === true,
+            errorBudgetDeg
+        };
+    });
+
+    const summarizeGroup = (arr) => {
+        if (!arr.length) return null;
+        const twists = arr.map(x => x.twistDeg).filter(v => v !== null);
+        const defls = arr.map(x => Math.abs(x.deflDeg));
+        const gripRatios = arr.filter(x => x.offMm >= 2.0).map(x => Math.abs(x.deflDeg) / x.offMm);
+        const aoas = arr.map(x => x.aoaDeg).filter(v => v !== null);
+        const leans = arr.map(x => x.leanDeg).filter(v => v !== null);
+        const accels = arr.map(x => x.accelPct).filter(v => v !== null);
+        const radii = arr.map(x => x.radiusCm).filter(v => v !== null);
+        const pDeltas = arr.map(x => x.pDeltaCm).filter(v => v !== null);
+
+        const leftMisses = arr.filter(x => x.offDir === 'L').length;
+        const rightMisses = arr.filter(x => x.offDir === 'R').length;
+
+        return {
+            count: arr.length,
+            cleanStrikePct: Math.round((arr.filter(x => x.isGood).length / arr.length) * 100),
+            sweetSpotPct: Math.round((arr.filter(x => x.inSweetSpot).length / arr.length) * 100),
+            avgSpeedKph: r1(avg(arr.map(x => x.speedKph))),
+            avgEstDistM: r1(avg(arr.map(x => x.estDistM))),
+            avgAbsTwistDeg: r2(avg(twists.map(Math.abs))),
+            signedTwistBiasDeg: r2(avg(twists)),
+            avgOffCenterMm: r1(avg(arr.map(x => x.offMm))),
+            offCenterCounts: { left: leftMisses, right: rightMisses, center: arr.length - leftMisses - rightMisses },
+            avgAbsDeflectionDeg: r2(avg(defls)),
+            deflectionPerMm: r2(avg(gripRatios)),
+            avgAoaDeg: r1(avg(aoas)),
+            avgLeanDeg: r1(avg(leans)),
+            medianAccelPct: med(accels) !== null ? Math.round(med(accels)) : null,
+            avgSwingRadiusCm: radii.length ? Math.round(avg(radii)) : null,
+            avgPDeltaCm: pDeltas.length ? Math.round(avg(pDeltas)) : null
+        };
+    };
+
+    // Pace split: soft/touch vs. firm/power shots (when >= 6 strokes)
+    let paceComparison = null;
+    if (parsed.length >= 6) {
+        const medSpeed = med(parsed.map(x => x.speedKph));
+        const soft = parsed.filter(x => x.speedKph < medSpeed);
+        const firm = parsed.filter(x => x.speedKph >= medSpeed);
+        if (soft.length >= 2 && firm.length >= 2) {
+            paceComparison = {
+                splitThresholdKph: r1(medSpeed),
+                softShots: summarizeGroup(soft),
+                firmShots: summarizeGroup(firm)
+            };
+        }
+    }
+
+    // Fatigue / drift split: first third vs. final third (when >= 9 strokes)
+    let fatigueTrend = null;
+    if (parsed.length >= 9) {
+        const third = Math.floor(parsed.length / 3);
+        fatigueTrend = {
+            earlyThird: summarizeGroup(parsed.slice(0, third)),
+            lateThird: summarizeGroup(parsed.slice(-third))
+        };
+    }
+
+    const faultStrokes = parsed
+        .filter(x => x.faultDetected)
+        .slice(0, 5)
+        .map(x => ({
+            stroke: x.strokeNum,
+            speedKph: r1(x.speedKph),
+            estDistM: r1(x.estDistM),
+            impact: x.offMm < 2.0 ? 'Center' : `${Math.round(x.offMm)}mm ${x.offDir}`,
+            aoaDeg: r1(x.aoaDeg),
+            accelPct: x.accelPct !== null ? Math.round(x.accelPct) : null
+        }));
+
+    const notableOutliers = [...parsed]
+        .sort((a, b) => b.errorBudgetDeg - a.errorBudgetDeg)
+        .slice(0, 4)
+        .map(x => ({
+            stroke: x.strokeNum,
+            speedKph: r1(x.speedKph),
+            estDistM: r1(x.estDistM),
+            twistDeg: r1(x.twistDeg),
+            impact: x.offMm < 2.0 ? 'Center' : `${Math.round(x.offMm)}mm ${x.offDir}`,
+            deflectionDeg: r1(x.deflDeg),
+            aoaDeg: r1(x.aoaDeg),
+            accelPct: x.accelPct !== null ? Math.round(x.accelPct) : null
+        }));
+
+    return {
+        matchInfo: {
+            ...meta,
+            totalStrokes: parsed.length,
+            faultCount: parsed.filter(x => x.faultDetected).length
+        },
+        overall: summarizeGroup(parsed),
+        paceComparison,
+        fatigueTrend,
+        faultStrokes,
+        notableOutliers
+    };
+}
+
+export async function getAiMatchCoachFeedback(strikes, matchMeta = {}) {
+    if (!currentUser) return "Please log in to consult the AI Coach.";
+    if (!strikes || strikes.length === 0) return "No strokes recorded in this match yet.";
+
+    const matchSummary = buildMatchSummaryForCoach(strikes, matchMeta);
+
+    const { data, error } = await supabaseClient.functions.invoke('swift-function', {
+        body: { mode: 'match', matchSummary }
+    });
+
+    if (error) {
+        console.error("AI Match Coach error:", error);
+        return "Unable to reach AI Coach right now.";
+    }
+
     return data.advice;
 }
