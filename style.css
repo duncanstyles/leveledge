@@ -178,6 +178,12 @@ dialog.wizard-overlay .settings-container {
     backdrop-filter: blur(8px);
     border: 2px solid var(--accent-primary);
 }
+dialog.wizard-overlay .modal-header {
+    position: static;
+    background: transparent;
+    margin: 0 0 12px 0;
+    padding: 0 0 10px 0;
+}
 
 /* --- HISTORY PANEL STYLES --- */
 #history-panel { position: fixed; right: 0; top: 60px; width: 420px; height: calc(100dvh - 60px); background: var(--bg-base); border-left: 1px solid var(--border-color); overflow-y: auto; padding: 20px; box-sizing: border-box; z-index: 15; pointer-events: auto; visibility: visible; box-shadow: var(--shadow-lg); transition: right 0.3s cubic-bezier(0.25, 0.46, 0.45, 0.94), visibility 0s linear 0s; }
@@ -226,22 +232,76 @@ dialog.modal {
     padding: 0;
     border: none;
     background: transparent;
-    overflow: visible;
+    width: min(calc(100vw - 24px), 520px);
+    max-width: calc(100vw - 24px);
+    max-height: calc(100dvh - 24px - env(safe-area-inset-top) - env(safe-area-inset-bottom));
+    overflow: hidden;
+    border-radius: var(--radius-lg);
+    box-shadow: var(--shadow-lg);
     font-family: var(--font-sans);
     color: var(--text-main);
+    box-sizing: border-box;
 }
 dialog.modal::backdrop {
     background: var(--bg-overlay);
     backdrop-filter: blur(4px);
 }
-    .settings-container { 
-    background: var(--bg-panel); border: 1px solid var(--border-color); border-radius: var(--radius-lg); 
-    padding: 25px; width: 100%; min-width: 320px; max-width: 600px; max-height: 90vh; overflow-y: auto; 
-    box-shadow: var(--shadow-lg); color: var(--text-main); box-sizing: border-box; 
+.settings-container {
+    background: var(--bg-panel);
+    border: 1px solid var(--border-color);
+    border-radius: var(--radius-lg);
+    padding: 20px;
+    width: 100%;
+    min-width: 0;
+    max-width: 100%;
+    max-height: calc(100dvh - 24px - env(safe-area-inset-top) - env(safe-area-inset-bottom));
+    overflow-y: auto;
+    overflow-x: hidden;
+    overscroll-behavior: contain;
+    -webkit-overflow-scrolling: touch;
+    color: var(--text-main);
+    box-sizing: border-box;
 }
-.modal-header { display: flex; justify-content: space-between; align-items: center; border-bottom: 1px solid var(--border-color); padding-bottom: 15px; margin-bottom: 20px; }
-.modal-header h2 { margin: 0; font-size: 1.2rem; font-weight: 800; text-transform: uppercase; }
-
+.modal-header {
+    position: sticky;
+    top: -20px;
+    z-index: 2;
+    background: var(--bg-panel);
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 10px;
+    border-bottom: 1px solid var(--border-color);
+    margin: -20px -20px 16px -20px;
+    padding: 16px 20px 12px 20px;
+}
+.modal-header h2 {
+    margin: 0;
+    font-size: 1.05rem;
+    font-weight: 800;
+    text-transform: uppercase;
+    min-width: 0;
+    overflow-wrap: break-word;
+}
+dialog.modal select,
+dialog.modal pre,
+#ai-coach-content {
+    max-width: 100%;
+    min-width: 0;
+    overflow-wrap: anywhere;
+    word-break: break-word;
+}
+.modal-grid-2 {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 10px;
+}
+.modal-grid-3 {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 10px;
+    margin: 5px 0;
+}
 .setting-item { display: flex; flex-direction: column; }
 .setting-item label { font-size: 0.75rem; font-weight: 600; color: var(--text-muted); margin-bottom: 5px; text-transform: uppercase; }
 input[type=number], input[type=text], input[type=email], input[type=password], select { padding: 10px; border-radius: 6px; border: 1px solid var(--border-color); background: var(--bg-base); color: var(--text-main); font-size: 1rem; font-family: var(--font-mono); width: 100%; box-sizing: border-box; }
@@ -506,8 +566,9 @@ details.more-metrics .card-basic-stats { margin-top: 6px; margin-bottom: 0; }
     padding: 18px;
 }
 #mallet-modal .modal-header {
-    padding-bottom: 10px;
-    margin-bottom: 12px;
+    top: -18px;
+    margin: -18px -18px 12px -18px;
+    padding: 14px 18px 10px 18px;
 }
 
 .mallet-specs-grid {
@@ -539,3 +600,104 @@ details.more-metrics .card-basic-stats { margin-top: 6px; margin-bottom: 0; }
     padding: 9px 8px;
     font-size: 0.82rem;
 }
+
+/* --- FULL-SCREEN APP AUTH GATE (app.html) --- */
+#app-auth-gate {
+    position: fixed;
+    inset: 0;
+    z-index: 9999;
+    background: var(--bg-base, #0f172a);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 20px;
+    box-sizing: border-box;
+}
+#app-auth-gate.unlocked {
+    display: none;
+}
+.gate-card {
+    width: 100%;
+    max-width: 400px;
+    max-height: calc(100dvh - 32px);
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    background: var(--bg-panel, #1e293b);
+    border: 1px solid var(--border-color, rgba(148, 163, 184, 0.25));
+    border-radius: var(--radius-lg, 14px);
+    padding: 28px;
+    box-shadow: var(--shadow-lg, 0 20px 40px rgba(0, 0, 0, 0.25));
+    box-sizing: border-box;
+}
+.gate-header {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    margin-bottom: 14px;
+}
+.gate-header img {
+    width: 40px;
+    height: 40px;
+    border-radius: 9px;
+    display: block;
+    flex-shrink: 0;
+}
+.gate-form {
+    display: flex;
+    flex-direction: column;
+    gap: 14px;
+    margin-top: 16px;
+}
+.gate-status {
+    font-family: var(--font-mono, monospace);
+    font-size: 0.8rem;
+    min-height: 20px;
+    text-align: center;
+}
+
+/* --- MOBILE MODAL OVERRIDES --- */
+@media (max-width: 768px) {
+    dialog.modal {
+        width: calc(100vw - 16px);
+        max-width: calc(100vw - 16px);
+        max-height: calc(100dvh - 16px - env(safe-area-inset-top) - env(safe-area-inset-bottom));
+    }
+    .settings-container {
+        padding: 16px;
+        max-height: calc(100dvh - 16px - env(safe-area-inset-top) - env(safe-area-inset-bottom));
+    }
+    .modal-header {
+        top: -16px;
+        margin: -16px -16px 14px -16px;
+        padding: 14px 16px 10px 16px;
+    }
+    #mallet-modal .settings-container {
+        padding: 14px;
+    }
+    #mallet-modal .modal-header {
+        top: -14px;
+        margin: -14px -14px 12px -14px;
+        padding: 12px 14px 10px 14px;
+    }
+    dialog.modal input[type="number"],
+    dialog.modal input[type="text"],
+    dialog.modal input[type="email"],
+    dialog.modal input[type="password"],
+    dialog.modal select {
+        font-size: 16px;
+    }
+    .mallet-specs-grid {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+    dialog.wizard-overlay .settings-container {
+        max-height: 45dvh;
+    }
+}
+
+@media (max-width: 480px) {
+    .modal-grid-2,
+    .modal-grid-3 {
+        grid-template-columns: 1fr;
+    }
+}
+
