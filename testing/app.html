@@ -2,7 +2,7 @@
 <html lang="en" data-theme="light">
 <head>
     <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
     <title>LevelEdge AI</title>
     <script>
         // UPDATE THE VERSION HERE
@@ -19,10 +19,8 @@
         });
     </script>
 
-    <div class="brand flex items-center gap-2">
-            <img src="images/leveledge_logo.svg" alt="LevelEdge AI logo" width="26" height="26" style="display: block;">
-            <span class="brand-text">LevelEdge AI</span>
-        </div>
+    <link rel="icon" href="images/leveledge_icon.svg" type="image/svg+xml">
+    <link rel="apple-touch-icon" href="images/leveledge_icon.svg">
     
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -37,57 +35,6 @@
     <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
     <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
     <script src="https://cdn.jsdelivr.net/npm/jszip@3.10.1/dist/jszip.min.js"></script>
-    <style>
-        #app-auth-gate {
-            position: fixed;
-            inset: 0;
-            z-index: 9999;
-            background: var(--bg-base, #0f172a);
-            display: flex;
-            align-items: center;
-            justify-content: center;
-            padding: 20px;
-            box-sizing: border-box;
-        }
-        #app-auth-gate.unlocked {
-            display: none;
-        }
-        .gate-card {
-            width: 100%;
-            max-width: 400px;
-            background: var(--bg-panel, #1e293b);
-            border: 1px solid var(--border-color, rgba(148, 163, 184, 0.25));
-            border-radius: var(--radius-lg, 14px);
-            padding: 28px;
-            box-shadow: var(--shadow-lg, 0 20px 40px rgba(0, 0, 0, 0.25));
-            box-sizing: border-box;
-        }
-        .gate-header {
-            display: flex;
-            align-items: center;
-            gap: 12px;
-            margin-bottom: 14px;
-        }
-        .gate-header img {
-            width: 40px;
-            height: 40px;
-            border-radius: 9px;
-            display: block;
-            flex-shrink: 0;
-        }
-        .gate-form {
-            display: flex;
-            flex-direction: column;
-            gap: 14px;
-            margin-top: 16px;
-        }
-        .gate-status {
-            font-family: var(--font-mono, monospace);
-            font-size: 0.8rem;
-            min-height: 20px;
-            text-align: center;
-        }
-    </style>
 </head>
 <body>
 
@@ -134,11 +81,7 @@
             <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="3" y1="12" x2="21" y2="12"></line><line x1="3" y1="6" x2="21" y2="6"></line><line x1="3" y1="18" x2="21" y2="18"></line></svg>
         </button>
         <div class="brand flex items-center gap-2">
-            <svg width="26" height="26" viewBox="0 0 100 100">
-                <polyline points="25,20 25,80 75,80" fill="none" stroke="var(--accent-primary)" stroke-width="12" stroke-linecap="round" stroke-linejoin="round"/>
-                <line x1="45" y1="20" x2="75" y2="20" stroke="var(--accent-primary)" stroke-width="12" stroke-linecap="round"/>
-                <line x1="55" y1="50" x2="65" y2="50" stroke="var(--accent-primary)" stroke-width="12" stroke-linecap="round"/>
-            </svg>
+            <img src="images/leveledge_logo.svg" alt="LevelEdge AI logo" width="26" height="26" style="display: block;">
             <span class="brand-text">LevelEdge AI</span>
         </div>
         <div class="header-right">
@@ -433,9 +376,8 @@
     <!-- NEW ACTIVITY SETUP DIALOGS                 -->
     <!-- ========================================== -->
     
-    <dialog id="trainer-setup-modal" class="modal" style="width: 95%; max-width: 340px; padding: 0;">
-        <!-- THE FIX: Added 'min-width: 0;' to override the CSS file -->
-        <div class="settings-container" style="min-width: 0; padding: 15px; margin: 0 auto; width: 100%;">
+    <dialog id="trainer-setup-modal" class="modal">
+        <div class="settings-container">
             <div class="modal-header">
                 <h2 style="font-size: 1.1rem;">SWING TRAINER SETUP</h2>
                 <button id="closeTrainerSetupBtn" class="btn-primary btn-danger btn-small">CANCEL</button>
@@ -461,12 +403,10 @@
                         <span id="lawnSpeedLabel" class="text-accent font-bold">10.0 (Medium)</span>
                     </label>
                     <input type="range" id="lawnSpeedInput" min="5.0" max="15.0" step="0.5" value="10.0" style="padding: 0; margin-top: 5px;">
-                    <div style="position: relative; height: 15px; font-size: 0.65rem; color: var(--text-muted); margin-top: 4px; font-weight: bold;">
-                        <span style="position: absolute; left: 0%;">5</span>
-                        <span style="position: absolute; left: 30%; transform: translateX(-50%);">8 (Slow)</span>
-                        <span style="position: absolute; left: 50%; transform: translateX(-50%);">10 (Med)</span>
-                        <span style="position: absolute; left: 70%; transform: translateX(-50%);">12 (Fast)</span>
-                        <span style="position: absolute; right: 0%;">15</span>
+                    <div style="display: flex; justify-content: space-between; font-size: 0.65rem; color: var(--text-muted); margin-top: 4px; font-weight: bold;">
+                        <span>5 (Slow)</span>
+                        <span>10 (Med)</span>
+                        <span>15 (Fast)</span>
                     </div>
                 </div>
                 
@@ -519,7 +459,7 @@
                     </select>
                 </div>
 
-                <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 10px;">
+                <div class="modal-grid-2">
                     <div class="setting-item">
                         <label for="matchOpponentSetup">Opponent (Optional)</label>
                         <input type="text" id="matchOpponentSetup" placeholder="Opponent name">
@@ -748,7 +688,7 @@
                 <h2>PLAYER</h2>
                 <button id="closePlayerBtn" class="btn-primary btn-danger btn-small">CLOSE</button>
             </div>
-            <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 15px;">
+            <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(min(200px, 100%), 1fr)); gap: 15px;">
                
                 <div class="setting-item span-2">
                     <label for="playerEmailDisplay">Account Email:</label>
@@ -975,7 +915,7 @@
                     <input type="checkbox" id="showCloudDataCheck">
                 </div>
 
-                <div style="display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; margin: 5px 0;">
+                <div class="modal-grid-3">
                     <div class="setting-item"><label for="impactInput">Impact Jerk (ΔG):</label><input type="number" id="impactInput" value="1.5" step="0.5"></div>
                     <div class="setting-item"><label for="durationInput">Follow-Thru Rec (s):</label><input type="number" id="durationInput" value="1.0" step="0.1"></div>
                     <div class="setting-item"><label for="flatMagInput">Visual Delta Mag (x):</label><input type="number" id="flatMagInput" value="1.0" step="0.5"></div>
