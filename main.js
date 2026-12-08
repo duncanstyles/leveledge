@@ -1849,6 +1849,45 @@ if (modalStartFlashBtn) {
     };
 }
 
+const modalBootloaderBtn = document.getElementById('btnModalBootloader');
+if (modalBootloaderBtn) {
+    modalBootloaderBtn.onclick = async () => {
+        modalBootloaderBtn.disabled = true;
+        modalBootloaderBtn.innerText = "REBOOTING...";
+
+        try {
+            if (!window.bleManager?.isConnected()) {
+                if (!navigator.bluetooth) {
+                    throw new Error("Web Bluetooth is not supported on this browser.");
+                }
+                fwLog("Connecting via Bluetooth to reboot into bootloader...");
+                await window.bleManager.connect();
+            }
+
+            if (!window.bleManager?.isConnected()) {
+                throw new Error("Mallet not connected over Bluetooth.");
+            }
+
+            fwLog(`Sending bootloader command ('U') to ${window.bleManager.deviceName}...`);
+            const sent = await window.bleManager.sendCommand([0x55], true);
+            if (!sent) {
+                throw new Error("Failed to send 'U' command over BLE.");
+            }
+
+            fwLog("Command sent! Waiting for USB bootloader...");
+            showToast("Rebooting mallet into bootloader...");
+            await waitForDfuPort(3500);
+            refreshBootloaderStatus();
+        } catch (err) {
+            fwLog(`BOOTLOADER REBOOT FAILED: ${err.message}`);
+            showToast("Could not reboot into bootloader.");
+        } finally {
+            modalBootloaderBtn.disabled = false;
+            modalBootloaderBtn.innerText = "🔄 REBOOT INTO BOOTLOADER";
+        }
+    };
+}
+
 const modalFactoryResetBtn = document.getElementById('btnModalFactoryReset');
 if (modalFactoryResetBtn) {
     modalFactoryResetBtn.onclick = async () => {
