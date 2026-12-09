@@ -455,13 +455,19 @@ class LevelEdgeBLEManager {
         if (header !== 72 && header !== 83) return;
 
         const rawDwellByte = data.getUint8(5);
+        const rawFaceInt16 = data.getInt16(8, true);
+        const tareLocked   = (rawFaceInt16 !== -32768);
+        const rawByte27Deg = data.getInt8(27) / 4.0;
+
         const parsedStrike = {
             peakG: data.getInt16(1, true) / 100.0,
             peakTwist: data.getInt16(3, true) / 10.0,
-            dwell: rawDwellByte & 0x7F,
+            dwell: rawDwellByte & 0x3F,
+            isGuided: (rawDwellByte & 0x40) !== 0,
             faultDetected: (rawDwellByte & 0x80) !== 0,
-            backArc: data.getInt16(6, true) / 10.0,   
-            faceAngle: data.getInt16(8, true) / 10.0,
+            tareLocked: tareLocked,
+            backArc: data.getInt16(6, true) / 10.0,
+            faceAngle: tareLocked ? (rawFaceInt16 / 10.0) : null,
             zVel: data.getInt16(10, true) / 100.0,
             dynRadius: data.getUint8(12) / 100.0,
             backswingTime: data.getUint16(13, true),
@@ -471,7 +477,8 @@ class LevelEdgeBLEManager {
             q3: data.getInt16(21, true) / 10000.0,
             matchID: data.getUint32(23, true),
             secondsIntoMatch: 0,
-            pathAngle: data.getInt8(27) / 4.0,
+            pathAngle: rawByte27Deg,
+            downswingTwist: rawByte27Deg,
             aoaAngle: data.getInt8(28) / 4.0,
             downwardSwingTime: data.getUint16(29, true),
             decelFactor: data.getInt8(31),

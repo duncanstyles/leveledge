@@ -6,7 +6,7 @@
     <title>LevelEdge AI</title>
     <script>
         // UPDATE THE VERSION HERE
-        const APP_VERSION = "9.11.01"; // Change this single variable to update the version everywhere
+        const APP_VERSION = "9.12.01"; // Change this single variable to update the version everywhere
         
         document.addEventListener("DOMContentLoaded", () => {
             document.title = `LevelEdge v${APP_VERSION}`;
@@ -471,8 +471,8 @@
                 </div>
 
                 <div class="setting-item setting-checkbox">
-                    <label for="matchLedToggle">Enable LED Coaching</label>
-                    <input type="checkbox" id="matchLedToggle" checked>
+                    <label for="matchLedToggle">Practice Game (Spin 300°+ to Guide)</label>
+                    <input type="checkbox" id="matchLedToggle">
                 </div>
                 
                 <div class="setting-item setting-checkbox">
@@ -480,10 +480,10 @@
                     <input type="checkbox" id="matchAudioToggle" checked>
                 </div>
                 
-                <div id="matchToleranceGroup" class="flex-col gap-3" style="transition: 0.2s;">
+                <div id="matchToleranceGroup" class="flex-col gap-3 hidden" style="transition: 0.2s;">
                     <div class="setting-item">
                         <label for="matchDistSetup" class="flex justify-between">
-                            <span>Target Distance (m):</span>
+                            <span>Guided Target Distance (m):</span>
                             <span id="matchDistLabel" class="text-accent">10.0</span>
                         </label>
                         <input type="range" id="matchDistSetup" min="1" max="40" step="0.5" value="10" style="padding: 0; margin-top: 5px;">
@@ -833,7 +833,7 @@
             <div class="font-mono mb-4" style="font-size: 0.9rem;">
                 Firmware: <span id="about-fw-display" class="text-accent">Not Connected</span><br>
                 Offline Strokes: <span id="about-storage-display" class="text-accent">--</span><br>
-                <span class="text-muted" style="font-size: 0.75rem;">Min Supported FW: 9.11.01</span>
+                <span class="text-muted" style="font-size: 0.75rem;">Min Supported FW: 9.12.01</span>
             </div>
 
             <div class="mb-5 flex-col gap-2">

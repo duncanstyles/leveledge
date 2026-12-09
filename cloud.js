@@ -82,6 +82,7 @@ function readPreferencesFromDOM() {
             const v = parseInt(document.getElementById('faultSensitivityInput')?.value, 10);
             return isNaN(v) ? 1 : v;
         })(),
+        experimentalFeatures: !!document.getElementById('experimentalCheck')?.checked,
     };
 }
 
@@ -127,7 +128,7 @@ export async function loadPlayerProfile() {
         document.getElementById('difficultySelect').value = data.skill_tier || 'intermediate';
         document.getElementById('subscribedCheck').checked = data.is_subscribed ?? true;
         const expEl = document.getElementById('experimentalCheck');
-        if (expEl) expEl.checked = Boolean(data.experimental_features);
+        if (expEl) expEl.checked = Boolean(data.experimental_features ?? data.preferences?.experimentalFeatures);
 
         applyPreferencesToDOM(data.preferences);
         if (window.onPlayerPreferencesApplied) window.onPlayerPreferencesApplied();
@@ -172,6 +173,7 @@ export async function savePlayerProfile() {
         swing_radius_cm: parseFloat(document.getElementById('radiusInput')?.value) || 127,
         skill_tier: document.getElementById('difficultySelect')?.value || 'intermediate',
         is_subscribed: document.getElementById('subscribedCheck')?.checked ?? true,
+        experimental_features: !!document.getElementById('experimentalCheck')?.checked,
         active_mallet_id: activeMallet?.id || playerProfile?.active_mallet_id || null,
         preferences: prefs,
         updated_at: new Date().toISOString()
@@ -183,7 +185,10 @@ export async function savePlayerProfile() {
         .select()
         .single();
 
-    if (!error && data) {
+    if (error) {
+        console.error('Error saving player profile:', error.message);
+        showToast('Could not save settings: ' + error.message);
+    } else if (data) {
         playerProfile = data;
     }
 
@@ -788,6 +793,7 @@ export async function createCloudMatch({
     location = '',
     opponent = '',
     eventType = '',
+    isPracticeGame = false,
     isLive = true
 }) {
     if (!currentUser) return { data: null, error: new Error('Not logged in') };
@@ -806,6 +812,7 @@ export async function createCloudMatch({
         mallet_mass: Math.round(massG || 1000),
         target_dist_m: parseFloat(targetDistM) || 10.0,
         visibility: ['private', 'unlisted', 'public'].includes(visibility) ? visibility : 'private',
+        is_practice_game: !!isPracticeGame,
         is_live: !!isLive,
         share_slug: generateMatchShareSlug(8),
         player_name: playerName,
@@ -982,19 +989,26 @@ export async function fetchCloudStrikes(matchUUID, mMass, mSpeed, mDate) {
             ? Number(s.dwell_ms)
             : calculateTrueDwell(speedMps, s.peak_g || 0, massKg);
 
-        const offMm = (s.off_center_mm !== null && s.off_center_mm !== undefined)
-            ? Math.abs(Number(s.off_center_mm))
-            : Math.abs(calculateOffCenterImpact(Math.abs(s.peak_twist || 0), speedMps, massG));
-        const offDir = s.off_center_dir || (offMm < 2.0 ? 'C' : ((s.peak_twist || 0) > 0 ? 'R' : 'L'));
-        const impactStr = offMm < 2.0 ? 'Center' : `${Math.round(offMm)}mm ${offDir}`;
+        const isSoftShot = (s.off_center_mm === null || s.off_center_mm === undefined) && speedMps < 1.2;
+        const offMm = isSoftShot
+            ? null
+            : ((s.off_center_mm !== null && s.off_center_mm !== undefined)
+                ? Math.abs(Number(s.off_center_mm))
+                : Math.abs(calculateOffCenterImpact(Math.abs(s.peak_twist || 0), speedMps, massG)));
+        const offDir = offMm === null ? '' : (s.off_center_dir || (offMm < 2.0 ? 'C' : ((s.peak_twist || 0) > 0 ? 'R' : 'L')));
+        const impactStr = offMm === null ? 'Soft' : (offMm < 2.0 ? 'Center' : `${Math.round(offMm)}mm ${offDir}`);
 
         const deflVal = (s.deflection_deg !== null && s.deflection_deg !== undefined)
             ? Number(s.deflection_deg)
             : Math.abs(s.peak_twist || 0) * (cleanDwell / 1000.0);
 
-        const twistVal = (s.face_to_path_deg !== null && s.face_to_path_deg !== undefined)
-            ? Number(s.face_to_path_deg)
-            : (s.face_angle !== null && s.face_angle !== undefined ? Number(s.face_angle) : null);
+        const hasNewSchema = (s.tare_locked !== null && s.tare_locked !== undefined) || (s.downswing_twist_deg !== null && s.downswing_twist_deg !== undefined);
+        const tareLocked   = hasNewSchema ? Boolean(s.tare_locked) : false;
+        const faceVal      = tareLocked && s.face_angle !== null && s.face_angle !== undefined ? Number(s.face_angle) : null;
+        const dsTwistVal   = (s.downswing_twist_deg !== null && s.downswing_twist_deg !== undefined) ? Number(s.downswing_twist_deg) : null;
+        const launchDevVal = (s.launch_dev_deg !== null && s.launch_dev_deg !== undefined)
+            ? Number(s.launch_dev_deg)
+            : (faceVal !== null ? (0.80 * faceVal) + (0.40 * deflVal) : null);
 
         let strokeAoA = (s.aoa_deg !== null && s.aoa_deg !== undefined) ? Number(s.aoa_deg) : null;
         let leanStr = 'N/A';
@@ -1034,11 +1048,10 @@ export async function fetchCloudStrikes(matchUUID, mMass, mSpeed, mDate) {
         const radStr = s.dyn_radius_cm ? `${Math.round(s.dyn_radius_cm)} cm` : '--';
         const backArcStr = s.back_arc_cm ? `${Math.round(s.back_arc_cm)} cm` : '--';
 
-        const gradeBadge = s.fault_detected
-            ? `<span class="text-danger font-bold">⚠️ FAULT</span>`
-            : (s.is_good_strike === true
-                ? `<span class="text-success font-bold">● GOOD</span>`
-                : '');
+        const badgeParts = [];
+        if (s.fault_detected) badgeParts.push(`<span class="text-danger font-bold">⚠️ FAULT</span>`);
+        if (s.is_guided)      badgeParts.push(`<span class="text-accent font-bold">🎯 GUIDED</span>`);
+        const gradeBadge = badgeParts.join(' &nbsp;');
 
         const mins = Math.floor((s.seconds_into_match || 0) / 60);
         const secs = Math.floor((s.seconds_into_match || 0) % 60);
@@ -1060,7 +1073,9 @@ export async function fetchCloudStrikes(matchUUID, mMass, mSpeed, mDate) {
                 <details class="advanced-metrics" style="margin-bottom: 0;">
                     <summary>Strike Kinematics</summary>
                     <div class="mt-4">
-                        <div class="adv-row"><span>Twist (Face-to-Path)</span><span class="adv-val">${fmtSignedDeg(twistVal)}</span></div>
+                        <div class="adv-row"><span>Face Angle</span><span class="adv-val">${tareLocked ? fmtSignedDeg(faceVal) : '--'}</span></div>
+                        <div class="adv-row"><span>Downswing Twist</span><span class="adv-val">${fmtSignedDeg(dsTwistVal)}</span></div>
+                        <div class="adv-row"><span>Deviation (σ)</span><span class="adv-val">${tareLocked ? fmtSignedDeg(launchDevVal) : '--'}</span></div>
                         <div class="adv-row"><span>Deflection</span><span class="adv-val text-warning">${fmtSignedDeg(deflVal)}</span></div>
                         <div class="adv-row"><span>Strike Angle (AoA)</span><span class="adv-val">${aoaStr}</span></div>
                         <div class="adv-row"><span>Shaft Lean</span><span class="adv-val">${leanStr}</span></div>
@@ -1628,23 +1643,32 @@ function buildMatchSummaryForCoach(strikes, meta = {}) {
         const speedMps = Number(s.z_vel) || 0;
         const estDistM = (s.est_dist_m != null) ? Number(s.est_dist_m) : calculateEstimatedDistance(speedMps, massKg, lawnSpeed);
         const dwellMs = (s.dwell_ms != null) ? Number(s.dwell_ms) : calculateTrueDwell(speedMps, s.peak_g || 0, massKg);
-        const offMm = (s.off_center_mm != null)
-            ? Math.abs(Number(s.off_center_mm))
-            : Math.abs(calculateOffCenterImpact(Math.abs(s.peak_twist || 0), speedMps, massG));
-        const offDir = s.off_center_dir || (offMm < 2.0 ? 'C' : ((s.peak_twist || 0) > 0 ? 'R' : 'L'));
+        const isSoftShot = (s.off_center_mm == null) && speedMps < 1.2;
+        const offMm = isSoftShot
+            ? null
+            : ((s.off_center_mm != null)
+                ? Math.abs(Number(s.off_center_mm))
+                : Math.abs(calculateOffCenterImpact(Math.abs(s.peak_twist || 0), speedMps, massG)));
+        const offDir = offMm === null ? null : (s.off_center_dir || (offMm < 2.0 ? 'C' : ((s.peak_twist || 0) > 0 ? 'R' : 'L')));
         const deflDeg = (s.deflection_deg != null)
             ? Number(s.deflection_deg)
             : Math.abs(s.peak_twist || 0) * (dwellMs / 1000.0);
-        const twistDeg = (s.face_to_path_deg != null)
-            ? Number(s.face_to_path_deg)
-            : (s.face_angle != null ? Number(s.face_angle) : null);
+
+        const tareLocked = Boolean(s.tare_locked);
+        const isGuided   = Boolean(s.is_guided);
+        const faceAngleDeg = (tareLocked && s.face_angle != null) ? Number(s.face_angle) : null;
+        const downswingTwistDeg = (s.downswing_twist_deg != null) ? Number(s.downswing_twist_deg) : null;
+        const launchDevDeg = (s.launch_dev_deg != null)
+            ? Number(s.launch_dev_deg)
+            : (faceAngleDeg !== null ? (0.80 * faceAngleDeg) + (0.40 * deflDeg) : null);
+
         const aoaDeg = (s.aoa_deg != null) ? Number(s.aoa_deg) : null;
         const leanDeg = (s.lean_deg != null) ? Number(s.lean_deg) : null;
         const accelPct = (s.decel_factor != null) ? Number(s.decel_factor) : null;
         const radiusCm = (s.dyn_radius_cm != null) ? Number(s.dyn_radius_cm) : null;
         const downMs = Number(s.downward_swing_time) || 0;
         const pDeltaCm = downMs > 0 ? calculatePendulumDelta(4.0 * (downMs / 1000.0), handleLenCm) : null;
-        const errorBudgetDeg = (0.80 * Math.abs(twistDeg || 0)) + (0.40 * Math.abs(deflDeg || 0));
+        const errorBudgetDeg = launchDevDeg !== null ? Math.abs(launchDevDeg) : (0.40 * Math.abs(deflDeg || 0));
 
         return {
             strokeNum: idx + 1,
@@ -1653,9 +1677,13 @@ function buildMatchSummaryForCoach(strikes, meta = {}) {
             estDistM,
             offMm,
             offDir,
-            inSweetSpot: offMm <= sweetSpotMm,
+            inSweetSpot: offMm !== null ? (offMm <= sweetSpotMm) : null,
             deflDeg,
-            twistDeg,
+            tareLocked,
+            isGuided,
+            faceAngleDeg,
+            downswingTwistDeg,
+            launchDevDeg,
             aoaDeg,
             leanDeg,
             leanDir: s.lean_dir || '',
@@ -1670,28 +1698,34 @@ function buildMatchSummaryForCoach(strikes, meta = {}) {
 
     const summarizeGroup = (arr) => {
         if (!arr.length) return null;
-        const twists = arr.map(x => x.twistDeg).filter(v => v !== null);
-        const defls = arr.map(x => Math.abs(x.deflDeg));
-        const gripRatios = arr.filter(x => x.offMm >= 2.0).map(x => Math.abs(x.deflDeg) / x.offMm);
-        const aoas = arr.map(x => x.aoaDeg).filter(v => v !== null);
-        const leans = arr.map(x => x.leanDeg).filter(v => v !== null);
-        const accels = arr.map(x => x.accelPct).filter(v => v !== null);
-        const radii = arr.map(x => x.radiusCm).filter(v => v !== null);
-        const pDeltas = arr.map(x => x.pDeltaCm).filter(v => v !== null);
+        const locked    = arr.filter(x => x.tareLocked && x.faceAngleDeg !== null);
+        const faceAngles = locked.map(x => x.faceAngleDeg);
+        const dsTwists  = arr.map(x => x.downswingTwistDeg).filter(v => v !== null);
+        const firm      = arr.filter(x => x.offMm !== null);
+        const defls     = arr.map(x => Math.abs(x.deflDeg));
+        const gripRatios = firm.filter(x => x.offMm >= 2.0).map(x => Math.abs(x.deflDeg) / x.offMm);
+        const aoas      = arr.map(x => x.aoaDeg).filter(v => v !== null);
+        const leans     = arr.map(x => x.leanDeg).filter(v => v !== null);
+        const accels    = arr.map(x => x.accelPct).filter(v => v !== null);
+        const radii     = arr.map(x => x.radiusCm).filter(v => v !== null);
+        const pDeltas   = arr.map(x => x.pDeltaCm).filter(v => v !== null);
 
-        const leftMisses = arr.filter(x => x.offDir === 'L').length;
-        const rightMisses = arr.filter(x => x.offDir === 'R').length;
+        const leftMisses  = firm.filter(x => x.offDir === 'L').length;
+        const rightMisses = firm.filter(x => x.offDir === 'R').length;
 
         return {
             count: arr.length,
-            cleanStrikePct: Math.round((arr.filter(x => x.isGood).length / arr.length) * 100),
-            sweetSpotPct: Math.round((arr.filter(x => x.inSweetSpot).length / arr.length) * 100),
+            tareLockedPct: Math.round((locked.length / arr.length) * 100),
+            guidedCount: arr.filter(x => x.isGuided).length,
+            sweetSpotPct: firm.length ? Math.round((firm.filter(x => x.inSweetSpot).length / firm.length) * 100) : null,
             avgSpeedKph: r1(avg(arr.map(x => x.speedKph))),
             avgEstDistM: r1(avg(arr.map(x => x.estDistM))),
-            avgAbsTwistDeg: r2(avg(twists.map(Math.abs))),
-            signedTwistBiasDeg: r2(avg(twists)),
-            avgOffCenterMm: r1(avg(arr.map(x => x.offMm))),
-            offCenterCounts: { left: leftMisses, right: rightMisses, center: arr.length - leftMisses - rightMisses },
+            avgAbsFaceAngleDeg: r2(avg(faceAngles.map(Math.abs))),
+            signedFaceBiasDeg: r2(avg(faceAngles)),
+            avgAbsDownswingTwistDeg: r2(avg(dsTwists.map(Math.abs))),
+            signedDownswingTwistBiasDeg: r2(avg(dsTwists)),
+            avgOffCenterMm: r1(avg(firm.map(x => x.offMm))),
+            offCenterCounts: { left: leftMisses, right: rightMisses, center: firm.length - leftMisses - rightMisses },
             avgAbsDeflectionDeg: r2(avg(defls)),
             deflectionPerMm: r2(avg(gripRatios)),
             avgAoaDeg: r1(avg(aoas)),
@@ -1717,6 +1751,17 @@ function buildMatchSummaryForCoach(strikes, meta = {}) {
         }
     }
 
+    // Guided vs. Passive split (Practice Games when both exist)
+    let guidedComparison = null;
+    const guidedShots  = parsed.filter(x => x.isGuided);
+    const passiveShots = parsed.filter(x => !x.isGuided);
+    if (guidedShots.length >= 2 && passiveShots.length >= 2) {
+        guidedComparison = {
+            guidedShots: summarizeGroup(guidedShots),
+            passiveShots: summarizeGroup(passiveShots)
+        };
+    }
+
     // Fatigue / drift split: first third vs. final third (when >= 9 strokes)
     let fatigueTrend = null;
     if (parsed.length >= 9) {
@@ -1727,14 +1772,17 @@ function buildMatchSummaryForCoach(strikes, meta = {}) {
         };
     }
 
+    const fmtImpact = (x) => x.offMm === null ? 'Soft' : (x.offMm < 2.0 ? 'Center' : `${Math.round(x.offMm)}mm ${x.offDir}`);
+
     const faultStrokes = parsed
         .filter(x => x.faultDetected)
         .slice(0, 5)
         .map(x => ({
             stroke: x.strokeNum,
+            isGuided: x.isGuided,
             speedKph: r1(x.speedKph),
             estDistM: r1(x.estDistM),
-            impact: x.offMm < 2.0 ? 'Center' : `${Math.round(x.offMm)}mm ${x.offDir}`,
+            impact: fmtImpact(x),
             aoaDeg: r1(x.aoaDeg),
             accelPct: x.accelPct !== null ? Math.round(x.accelPct) : null
         }));
@@ -1744,10 +1792,13 @@ function buildMatchSummaryForCoach(strikes, meta = {}) {
         .slice(0, 4)
         .map(x => ({
             stroke: x.strokeNum,
+            isGuided: x.isGuided,
+            tareLocked: x.tareLocked,
             speedKph: r1(x.speedKph),
             estDistM: r1(x.estDistM),
-            twistDeg: r1(x.twistDeg),
-            impact: x.offMm < 2.0 ? 'Center' : `${Math.round(x.offMm)}mm ${x.offDir}`,
+            faceAngleDeg: r1(x.faceAngleDeg),
+            downswingTwistDeg: r1(x.downswingTwistDeg),
+            impact: fmtImpact(x),
             deflectionDeg: r1(x.deflDeg),
             aoaDeg: r1(x.aoaDeg),
             accelPct: x.accelPct !== null ? Math.round(x.accelPct) : null
@@ -1757,10 +1808,12 @@ function buildMatchSummaryForCoach(strikes, meta = {}) {
         matchInfo: {
             ...meta,
             totalStrokes: parsed.length,
+            guidedCount: guidedShots.length,
             faultCount: parsed.filter(x => x.faultDetected).length
         },
         overall: summarizeGroup(parsed),
         paceComparison,
+        guidedComparison,
         fatigueTrend,
         faultStrokes,
         notableOutliers

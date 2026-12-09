@@ -171,9 +171,11 @@ function bindLinkedSpinners(distId, twistId) {
 bindLinkedSpinners('trainerDistSetup', 'trainerTwistSetup');
 bindLinkedSpinners('matchDistSetup', 'matchTwistSetup');
 
-document.getElementById('matchLedToggle').addEventListener('change', () => {
+document.getElementById('matchLedToggle').addEventListener('change', (e) => {
     const grp = document.getElementById('matchToleranceGroup');
-    if (grp) { grp.style.opacity = '1'; grp.style.pointerEvents = 'auto'; }
+    if (grp) {
+        grp.classList.toggle('hidden', !e.target.checked);
+    }
 });
 
 document.getElementById('openTrainerModalBtn').onclick = () => {
@@ -293,6 +295,7 @@ let activeMatchSession = null;
 let pendingMatchStrikeQueue = [];
 let isFlushingMatchStrikes = false;
 window.matchCalibrating = false;
+window.matchSubState = 0; // 0=Passive, 1=Calibrating, 2=Guided Align, 3=Guided Armed
 
 function loadMatchRelayState() {
     try {
@@ -360,7 +363,7 @@ function updateMatchSyncBadge() {
 }
 
 function updateMatchDashboardStatus(mode) {
-    // mode: 'calibrating' | 'active' | 'offline'
+    // mode: 'calibrating' | 'active' | 'guided_align' | 'guided_armed' | 'offline'
     const pill   = document.getElementById('gm-status-pill');
     const pulse  = document.getElementById('gm-status-pulse');
     const banner = document.getElementById('gm-status-banner');
@@ -372,6 +375,18 @@ function updateMatchDashboardStatus(mode) {
         pulse.className = 'status-pulse pulse-calibrating';
         banner.innerText = 'Preparing for match — hold mallet still and wait for the red light to go off before playing.';
         banner.className = 'text-danger font-bold text-center mb-3';
+    } else if (mode === 'guided_align') {
+        pill.innerText = '● GUIDED ALIGN';
+        pill.className = 'gm-pill gm-pill-calibrating';
+        pulse.className = 'status-pulse pulse-calibrating';
+        banner.innerText = 'Guided shot triggered — aim mallet square behind the ball and hold still until the light turns green (or spin again to cancel).';
+        banner.className = 'text-danger font-bold text-center mb-3';
+    } else if (mode === 'guided_armed') {
+        pill.innerText = '● GUIDED ARMED';
+        pill.className = 'gm-pill gm-pill-guided';
+        pulse.className = 'status-pulse pulse-guided';
+        banner.innerText = 'Target locked — live LED guidance active for this stroke (spin again to cancel).';
+        banner.className = 'text-accent font-bold text-center mb-3';
     } else if (mode === 'offline') {
         pill.innerText = '● OFFLINE BUFFERING';
         pill.className = 'gm-pill gm-pill-offline';
@@ -379,10 +394,13 @@ function updateMatchDashboardStatus(mode) {
         banner.innerText = 'Mallet out of Bluetooth range — strikes are saved on the mallet and will sync automatically on reconnect.';
         banner.className = 'text-warning font-bold text-center mb-3';
     } else {
-        pill.innerText = '● MATCH ACTIVE';
+        const isPrac = Boolean(activeMatchSession?.isPracticeGame);
+        pill.innerText = isPrac ? '● PRACTICE GAME' : '● MATCH ACTIVE';
         pill.className = 'gm-pill gm-pill-active';
         pulse.className = 'status-pulse pulse-active';
-        banner.innerText = 'Red light off — ready to play. Strikes upload automatically.';
+        banner.innerText = isPrac
+            ? 'Ready to play. Spin mallet 300°+ anytime to arm a Guided shot.'
+            : 'Red light off — ready to play. Strikes upload automatically.';
         banner.className = 'text-success font-bold text-center mb-3';
     }
 }
@@ -400,9 +418,10 @@ function renderMatchDashboardStats() {
 
     if (total > 0) {
         const sweetSpotMm = (activeMatchSession?.sweetSpotCm || AppConfig.sweetSpot || 1.5) * 10.0;
-        const sweetHits = strikes.filter(st => (st.off_center_mm ?? 99) <= sweetSpotMm).length;
-        const avgDist = strikes.reduce((acc, st) => acc + (st.est_dist_m || 0), 0) / total;
-        if (sweetEl) sweetEl.innerText = `${Math.round((sweetHits / total) * 100)}%`;
+        const firmStrikes = strikes.filter(st => st.off_center_mm !== null && st.off_center_mm !== undefined);
+        const sweetHits   = firmStrikes.filter(st => st.off_center_mm <= sweetSpotMm).length;
+        const avgDist     = strikes.reduce((acc, st) => acc + (st.est_dist_m || 0), 0) / total;
+        if (sweetEl) sweetEl.innerText = firmStrikes.length > 0 ? `${Math.round((sweetHits / firmStrikes.length) * 100)}%` : '--';
         if (avgDistEl) avgDistEl.innerText = `${avgDist.toFixed(1)}m`;
 
         const latest = strikes[strikes.length - 1];
@@ -449,10 +468,13 @@ function renderLatestMatchStrikeCard(st, strokeNum) {
 
     const speedKph  = `${((st.z_vel || 0) * 3.6).toFixed(1)} kph`;
     const distStr   = `${(st.est_dist_m || 0).toFixed(1)} m`;
-    const impactStr = (st.off_center_mm ?? 0) < 2.0
-        ? 'Center'
-        : `${Math.round(st.off_center_mm)}mm ${st.off_center_dir || ''}`.trim();
-    const twistStr  = fmtSigned(st.face_to_path_deg);
+    const impactStr = (st.off_center_mm === null || st.off_center_mm === undefined)
+        ? 'Soft'
+        : (st.off_center_mm < 2.0 ? 'Center' : `${Math.round(st.off_center_mm)}mm ${st.off_center_dir || ''}`.trim());
+
+    const faceStr   = st.tare_locked ? fmtSigned(st.face_angle) : '--';
+    const dsTwStr   = fmtSigned(st.downswing_twist_deg);
+    const devStr    = st.tare_locked ? fmtSigned(st.launch_dev_deg) : '--';
     const deflStr   = fmtSigned(st.deflection_deg);
     const aoaVal    = st.aoa_deg ?? 0;
     const aoaStr    = `${Math.abs(aoaVal).toFixed(1)}° ${Math.abs(aoaVal) < 0.2 ? 'Lvl' : (aoaVal > 0 ? 'Up' : 'Dn')}`;
@@ -461,24 +483,28 @@ function renderLatestMatchStrikeCard(st, strokeNum) {
     const accelStr  = `${accelVal > 0 ? '+' : ''}${Math.round(accelVal)}%`;
     const radStr    = st.dyn_radius_cm ? `${Math.round(st.dyn_radius_cm)} cm` : '--';
 
-    const statusBadge = st.fault_detected
-        ? `<span class="text-danger font-800">⚠️ POSSIBLE FAULT</span>`
-        : (st.is_good_strike
-            ? `<span class="text-success font-800">● CLEAN STRIKE</span>`
-            : '');
+    const badges = [];
+    if (st.fault_detected) badges.push(`<span class="text-danger font-800">⚠️ FAULT</span>`);
+    if (st.is_guided)      badges.push(`<span class="text-accent font-800">🎯 GUIDED</span>`);
+    else if (st.tare_locked) badges.push(`<span class="text-success font-800">● RECORDED</span>`);
+    else badges.push(`<span class="text-muted font-800">● RECORDED (NO TARE)</span>`);
 
     statsEl.innerHTML = `
         <div class="card-header" style="padding-bottom: 8px; margin-bottom: 8px;">
             <span class="swing-title">STROKE #${strokeNum}</span>
-            <span style="font-size: 0.75rem;">${statusBadge}</span>
+            <span style="font-size: 0.72rem; display: flex; gap: 6px; align-items: center;">${badges.join(' ')}</span>
         </div>
         <div class="card-basic-stats" style="margin-bottom: 6px;">
             <div class="stat-block"><span class="stat-lbl">Speed</span><span class="stat-val">${speedKph}</span></div>
             <div class="stat-block"><span class="stat-lbl">Est Dist</span><span class="stat-val text-accent">${distStr}</span></div>
             <div class="stat-block"><span class="stat-lbl">Impact</span><span class="stat-val text-warning">${impactStr}</span></div>
         </div>
+        <div class="card-basic-stats" style="margin-bottom: 6px;">
+            <div class="stat-block"><span class="stat-lbl">Face Angle</span><span class="stat-val">${faceStr}</span></div>
+            <div class="stat-block"><span class="stat-lbl">Downswing Twist</span><span class="stat-val">${dsTwStr}</span></div>
+            <div class="stat-block"><span class="stat-lbl">Deviation (σ)</span><span class="stat-val">${devStr}</span></div>
+        </div>
         <div class="card-basic-stats" style="margin-bottom: 0;">
-            <div class="stat-block"><span class="stat-lbl">Twist</span><span class="stat-val">${twistStr}</span></div>
             <div class="stat-block"><span class="stat-lbl">Deflection</span><span class="stat-val text-warning">${deflStr}</span></div>
             <div class="stat-block"><span class="stat-lbl">Strike Angle</span><span class="stat-val">${aoaStr}</span></div>
             <div class="stat-block"><span class="stat-lbl">Lean</span><span class="stat-val">${leanStr}</span></div>
@@ -523,6 +549,7 @@ async function flushPendingMatchStrikes() {
                         visibility: useActiveMeta ? activeMatchSession.visibility : (item.meta?.visibility || 'private'),
                         location: useActiveMeta ? activeMatchSession.location : (item.meta?.location || 'Recovered Offline Match'),
                         opponent: useActiveMeta ? activeMatchSession.opponent : (item.meta?.opponent || ''),
+                        isPracticeGame: useActiveMeta ? Boolean(activeMatchSession.isPracticeGame) : Boolean(item.meta?.isPracticeGame),
                         isLive: useActiveMeta && inGameMode
                     });
                     if (error || !created) {
@@ -575,14 +602,15 @@ setInterval(() => {
 }, 10000);
 
 async function startMatchSequence() {
-    const startEpoch = Math.floor(Date.now() / 1000);
-    const lawnSpeed  = parseFloat(document.getElementById('matchLawnSetup')?.value) || AppConfig.lawnSpeed || 10.0;
-    const targetDist = parseFloat(document.getElementById('matchDistSetup')?.value) || 10.0;
-    const twistTol   = parseFloat(document.getElementById('matchTwistSetup')?.value) || 0.53;
-    const visibility = document.getElementById('matchVisibilitySetup')?.value || 'private';
-    const opponent   = document.getElementById('matchOpponentSetup')?.value?.trim() || '';
-    const location   = document.getElementById('matchLocationSetup')?.value?.trim() || '';
-    const massG      = Math.round((AppConfig.massKg || 1.0) * 1000);
+    const startEpoch     = Math.floor(Date.now() / 1000);
+    const lawnSpeed      = parseFloat(document.getElementById('matchLawnSetup')?.value) || AppConfig.lawnSpeed || 10.0;
+    const isPracticeGame = Boolean(document.getElementById('matchLedToggle')?.checked);
+    const targetDist     = parseFloat(document.getElementById('matchDistSetup')?.value) || 10.0;
+    const twistTol       = parseFloat(document.getElementById('matchTwistSetup')?.value) || 0.53;
+    const visibility     = document.getElementById('matchVisibilitySetup')?.value || 'private';
+    const opponent       = document.getElementById('matchOpponentSetup')?.value?.trim() || '';
+    const location       = document.getElementById('matchLocationSetup')?.value?.trim() || '';
+    const massG          = Math.round((AppConfig.massKg || 1.0) * 1000);
 
     let cloudMatch = null;
     if (currentUser) {
@@ -594,6 +622,7 @@ async function startMatchSequence() {
             visibility,
             location,
             opponent,
+            isPracticeGame,
             isLive: true
         });
         if (error) {
@@ -622,6 +651,7 @@ async function startMatchSequence() {
     inGameMode = true;
     appState = 7;
     window.matchCalibrating = true;
+    window.matchSubState = 1;
     window.matchAligned = false;
     window.matchSwinging = false;
 
@@ -629,7 +659,8 @@ async function startMatchSequence() {
         id: cloudMatch?.id || null,
         shareSlug: cloudMatch?.share_slug || null,
         visibility: cloudMatch?.visibility || visibility,
-        useLed: document.getElementById('matchLedToggle')?.checked ?? true,
+        isPracticeGame: isPracticeGame,
+        useLed: isPracticeGame,
         location,
         opponent,
         startEpoch,
@@ -655,8 +686,12 @@ async function startMatchSequence() {
 function handleMatchStrikePacket(s, isHistorical = false) {
     const rawHwMatchTime = (s.matchID >>> 0);
     const strikeEpoch = (rawHwMatchTime >= 1700000000) ? rawHwMatchTime : Math.floor(Date.now() / 1000);
+    const tareLocked  = Boolean(s.tareLocked && s.faceAngle !== null && s.faceAngle !== undefined);
+    const isGuided    = !!s.isGuided;
+
     const cfgR = (AppConfig.radiusInput || loadedRadius || 127) / 100.0;
-    const dynSpeedMps = (Number.isFinite(s.dynRadius) && s.dynRadius > 0.1 && cfgR > 0.05)
+    // Tiered speed: use dynamic linear speed when Tare-Locked / Guided; fixed gyro speed on walk-in strokes
+    const strokeSpeedMps = (tareLocked && Number.isFinite(s.dynRadius) && s.dynRadius > 0.1 && cfgR > 0.05)
         ? s.zVel * (s.dynRadius / cfgR)
         : s.zVel;
 
@@ -668,18 +703,24 @@ function handleMatchStrikePacket(s, isHistorical = false) {
     const sweetSpotCm = activeMatchSession?.sweetSpotCm  || AppConfig.sweetSpot      || 1.5;
     const twistTolDeg = activeMatchSession?.twistTolDeg  || parseFloat(document.getElementById('matchTwistSetup')?.value) || 0.53;
 
-    const hertzDwellMs = parseFloat(calculateTrueDwell(dynSpeedMps, s.peakG, massKg).toFixed(2));
-    const rawOffMm     = calculateOffCenterImpact(Math.abs(s.peakTwist || 0), dynSpeedMps, massG, headLenCm, faceWidCm);
-    const offCenterMm  = parseFloat(Math.abs(rawOffMm).toFixed(1));
-    const offCenterDir = offCenterMm < 2.0 ? 'C' : ((s.peakTwist || 0) > 0 ? 'R' : 'L');
-    const strikeX_cm   = offCenterDir === 'C' ? 0 : (offCenterDir === 'L' ? -(offCenterMm / 10.0) : (offCenterMm / 10.0));
+    const hertzDwellMs = parseFloat(calculateTrueDwell(strokeSpeedMps, s.peakG, massKg).toFixed(2));
 
-    let deflectionDeg = Math.abs(s.peakTwist || 0) * (hertzDwellMs / 1000.0);
-    if (strikeX_cm > 0) deflectionDeg = -deflectionDeg;
-    deflectionDeg = parseFloat(deflectionDeg.toFixed(2));
+    // Suppress off-center mm on gentle touch strokes under 1.2 m/s
+    let offCenterMm  = null;
+    let offCenterDir = null;
+    if (strokeSpeedMps >= 1.2) {
+        const rawOffMm = calculateOffCenterImpact(Math.abs(s.peakTwist || 0), strokeSpeedMps, massG, headLenCm, faceWidCm);
+        offCenterMm  = parseFloat(Math.abs(rawOffMm).toFixed(1));
+        offCenterDir = offCenterMm < 2.0 ? 'C' : ((s.peakTwist || 0) > 0 ? 'R' : 'L');
+    }
 
-    const faceToPathDeg = parseFloat((s.faceAngle || 0).toFixed(2));
-    const aoaDeg        = parseFloat((s.aoaAngle  || 0).toFixed(2));
+    const rawDefl = Math.abs(s.peakTwist || 0) * (hertzDwellMs / 1000.0);
+    const deflectionDeg = parseFloat(((s.peakTwist || 0) > 0 ? -rawDefl : ((s.peakTwist || 0) < 0 ? rawDefl : 0)).toFixed(2));
+
+    const faceAngleDeg      = tareLocked ? parseFloat(s.faceAngle.toFixed(2)) : null;
+    const downswingTwistDeg = parseFloat((s.downswingTwist ?? s.pathAngle ?? 0).toFixed(2));
+    const launchDevDeg      = tareLocked ? parseFloat(((0.80 * faceAngleDeg) + (0.40 * deflectionDeg)).toFixed(2)) : null;
+    const aoaDeg            = parseFloat((s.aoaAngle || 0).toFixed(2));
 
     const qThree     = mapFirmwareQuatToThree(s.q0, s.q1, s.q2, s.q3);
     const euler      = new THREE.Euler().setFromQuaternion(qThree, 'YXZ');
@@ -687,9 +728,10 @@ function handleMatchStrikePacket(s, isHistorical = false) {
     const leanDeg    = Math.abs(rawLeanDeg) < 0.1 ? 0.0 : parseFloat(Math.abs(rawLeanDeg).toFixed(1));
     const leanDir    = rawLeanDeg > 0.1 ? 'L' : (rawLeanDeg < -0.1 ? 'R' : '');
 
-    const estDistM        = parseFloat(calculateEstimatedDistance(dynSpeedMps, massKg, lawnSpeed).toFixed(2));
-    const launchBudgetDeg = (0.80 * Math.abs(faceToPathDeg)) + (0.40 * Math.abs(deflectionDeg));
-    const isGoodStrike    = !s.faultDetected && (offCenterMm <= sweetSpotCm * 10.0) && (launchBudgetDeg <= twistTolDeg);
+    const estDistM = parseFloat(calculateEstimatedDistance(strokeSpeedMps, massKg, lawnSpeed).toFixed(2));
+    const isGoodStrike = tareLocked
+        ? (!s.faultDetected && (offCenterMm === null || offCenterMm <= sweetSpotCm * 10.0) && (Math.abs(launchDevDeg) <= twistTolDeg))
+        : null;
 
     const belongsToActiveMatch = Boolean(
         activeMatchSession &&
@@ -705,12 +747,16 @@ function handleMatchStrikePacket(s, isHistorical = false) {
     const strikeRow = {
         strike_epoch: strikeEpoch,
         seconds_into_match: secondsIntoMatch,
-        z_vel: parseFloat(dynSpeedMps.toFixed(3)),
-        dyn_radius_cm: (s.dynRadius && s.dynRadius > 0.1) ? parseFloat((s.dynRadius * 100.0).toFixed(1)) : null,
+        z_vel: parseFloat(strokeSpeedMps.toFixed(3)),
+        dyn_radius_cm: (tareLocked && s.dynRadius && s.dynRadius > 0.1) ? parseFloat((s.dynRadius * 100.0).toFixed(1)) : null,
         peak_g: parseFloat((s.peakG || 0).toFixed(2)),
         peak_twist: parseFloat((s.peakTwist || 0).toFixed(1)),
-        face_angle: faceToPathDeg,
-        face_to_path_deg: faceToPathDeg,
+        face_angle: faceAngleDeg,
+        face_to_path_deg: null,
+        downswing_twist_deg: downswingTwistDeg,
+        launch_dev_deg: launchDevDeg,
+        tare_locked: tareLocked,
+        is_guided: isGuided,
         aoa_deg: aoaDeg,
         lean_deg: leanDeg,
         lean_dir: leanDir,
@@ -746,7 +792,8 @@ function handleMatchStrikePacket(s, isHistorical = false) {
 
     if (!isHistorical && inGameMode && document.getElementById('matchAudioToggle')?.checked) {
         if (s.faultDetected) playDoubleBeep();
-        else if (isGoodStrike) playSuccessSound();
+        else if (isGuided && isGoodStrike) playSuccessSound();
+        else playBeep(880, 0.08);
     }
 
     if (!alreadyQueued) {
@@ -763,7 +810,8 @@ function handleMatchStrikePacket(s, isHistorical = false) {
                 targetDistM: activeMatchSession?.targetDistM || 10.0,
                 visibility: belongsToActiveMatch ? (activeMatchSession?.visibility || 'private') : 'private',
                 location: belongsToActiveMatch ? (activeMatchSession?.location || '') : 'Recovered Offline Match',
-                opponent: belongsToActiveMatch ? (activeMatchSession?.opponent || '') : ''
+                opponent: belongsToActiveMatch ? (activeMatchSession?.opponent || '') : '',
+                isPracticeGame: belongsToActiveMatch ? Boolean(activeMatchSession?.isPracticeGame) : false
             }
         });
         savePendingStrikeQueue();
@@ -2189,7 +2237,11 @@ window.renderMalletSelector = function() {
     });
 };
 
+let isApplyingPrefs = false;
+
 window.onPlayerPreferencesApplied = function() {
+    isApplyingPrefs = true;
+    try {
     let audioEl = document.getElementById('audioThreshInput');
     let impactEl = document.getElementById('impactInput');
     if (audioEl) audioThreshold = parseFloat(audioEl.value);
@@ -2229,9 +2281,13 @@ window.onPlayerPreferencesApplied = function() {
         let el = document.getElementById(id);
         if (el) el.dispatchEvent(new Event('change'));
     });
+    } finally {
+        isApplyingPrefs = false;
+    }
 };
 
 function saveLocalPlayerPrefs() {
+    if (isApplyingPrefs) return;
     try {
         const prefs = {};
         playerSettingsElements.forEach(id => {
@@ -2723,6 +2779,7 @@ pendingMatchStrikeQueue.forEach(q => {
 
     inGameMode = false;
     window.matchCalibrating = false;
+    window.matchSubState = 0;
     window.matchAligned = false;
     window.matchSwinging = false;
     appState = window.bleManager?.isConnected() ? 1 : 0;
@@ -3632,20 +3689,30 @@ function handleParsedTelemetry(t) {
     let currentPivotLift = extension;
 
     if (inGameMode) {
-        if (t.isGameMode && t.gameSubState === 1) {
-            if (!window.matchCalibrating) {
-                window.matchCalibrating = true;
-                updateMatchDashboardStatus('calibrating');
-            }
-        } else if (t.isGameMode && t.gameSubState === 0) {
-            if (window.matchCalibrating) {
-                window.matchCalibrating = false;
-                updateMatchDashboardStatus('active');
-                renderMatchDashboardStats();
-                if (document.getElementById('matchAudioToggle')?.checked) {
-                    playBeep(1000, 0.25);
+        if (t.isGameMode) {
+            const prevSub = window.matchSubState;
+            const nextSub = t.gameSubState;
+
+            if (nextSub !== prevSub) {
+                window.matchSubState = nextSub;
+                window.matchCalibrating = (nextSub === 1);
+
+                if (nextSub === 1) {
+                    updateMatchDashboardStatus('calibrating');
+                } else if (nextSub === 2) {
+                    updateMatchDashboardStatus('guided_align');
+                    if (document.getElementById('matchAudioToggle')?.checked) playBeep(660, 0.12);
+                } else if (nextSub === 3) {
+                    updateMatchDashboardStatus('guided_armed');
+                    if (document.getElementById('matchAudioToggle')?.checked) playBeep(1000, 0.25);
+                } else {
+                    updateMatchDashboardStatus('active');
+                    renderMatchDashboardStats();
+                    if (prevSub === 1) {
+                        if (document.getElementById('matchAudioToggle')?.checked) playBeep(1000, 0.25);
+                        showToast("Red light off — Match Active!");
+                    }
                 }
-                showToast("Red light off — Match Active!");
             }
         }
         prevMagnitude = magnitude;
@@ -5009,7 +5076,7 @@ window.bleManager.onStateChange = async (isConnected, name, mac, flashProfile) =
 
         let matchLedOverride = null;
         if (canResumeMatch && activeMatchSession) {
-            matchLedOverride = activeMatchSession.useLed ?? true;
+            matchLedOverride = Boolean(activeMatchSession.isPracticeGame ?? activeMatchSession.useLed ?? false);
             document.getElementById('twistToleranceInput').value = activeMatchSession.twistTolDeg ?? 0.53;
             document.getElementById('lawnSpeedInput').value = activeMatchSession.lawnSpeed ?? 10.0;
             updateLawnSpeedLabel();
@@ -5020,6 +5087,7 @@ window.bleManager.onStateChange = async (isConnected, name, mac, flashProfile) =
 
         if (inGameMode) {
             document.getElementById('control-panel')?.classList.add('hidden');
+            window.matchSubState = -1;
             await window.bleManager.sendCommand([75], true); // 1-byte 'K': resume without recalibrating
             updateMatchDashboardStatus(window.matchCalibrating ? 'calibrating' : 'active');
             renderMatchDashboardStats();
@@ -5028,6 +5096,7 @@ window.bleManager.onStateChange = async (isConnected, name, mac, flashProfile) =
             inGameMode = true;
             appState = 7;
             window.matchCalibrating = false;
+            window.matchSubState = -1;
             document.getElementById('ready-group').classList.add('hidden');
             document.getElementById('control-panel')?.classList.add('hidden');
             document.getElementById('game-mode-dashboard').classList.remove('hidden');

@@ -315,8 +315,8 @@
                     <span class="stat-lbl">Avg Dist</span>
                     <span id="obs-kpi-dist" class="stat-val text-accent" style="font-size: 1.25rem;">--</span>
                 </div>
-                <div class="stat-block text-center">
-                    <span class="stat-lbl">Avg |Twist|</span>
+               <div class="stat-block text-center">
+                    <span class="stat-lbl">Avg |Face|</span>
                     <span id="obs-kpi-twist" class="stat-val" style="font-size: 1.25rem;">--</span>
                 </div>
             </div>
@@ -358,10 +358,10 @@
                 <div id="viewer-3d-canvas-wrap">
                     <div id="viewer-3d-loading" class="viewer-3d-loading">Loading 3D impact viewer...</div>
                     <div class="viewer-3d-legend">
-                        <span><strong style="color:#10b981;">━━</strong> Swing Path</span>
+                        <span><strong style="color:#10b981;">━━</strong> Aim Line</span>
                         <span><strong style="color:#ef4444;">━━</strong> Ball Launch</span>
                         <span><strong style="color:#f59e0b;">●</strong> Impact Point</span>
-                        <span><strong style="color:#38bdf8;">□</strong> Square Ref</span>
+                        <span><strong style="color:#38bdf8;">□</strong> Address Ref</span>
                     </div>
                 </div>
             </div>
@@ -479,16 +479,26 @@
             const dwellMs = (s.dwell_ms !== null && s.dwell_ms !== undefined)
                 ? Number(s.dwell_ms)
                 : calculateTrueDwell(speedMps, s.peak_g || 0, massKg);
-            const offMm = (s.off_center_mm !== null && s.off_center_mm !== undefined)
-                ? Math.abs(Number(s.off_center_mm))
-                : Math.abs(calculateOffCenterImpact(Math.abs(s.peak_twist || 0), speedMps, massG));
-            const offDir = s.off_center_dir || (offMm < 2.0 ? 'C' : ((s.peak_twist || 0) > 0 ? 'R' : 'L'));
+            const isSoftShot = (s.off_center_mm === null || s.off_center_mm === undefined) && speedMps < 1.2;
+            const offMm = isSoftShot
+                ? null
+                : ((s.off_center_mm !== null && s.off_center_mm !== undefined)
+                    ? Math.abs(Number(s.off_center_mm))
+                    : Math.abs(calculateOffCenterImpact(Math.abs(s.peak_twist || 0), speedMps, massG)));
+            const offDir = offMm === null ? '' : (s.off_center_dir || (offMm < 2.0 ? 'C' : ((s.peak_twist || 0) > 0 ? 'R' : 'L')));
             const deflDeg = (s.deflection_deg !== null && s.deflection_deg !== undefined)
                 ? Number(s.deflection_deg)
                 : Math.abs(s.peak_twist || 0) * (dwellMs / 1000.0);
-            const twistDeg = (s.face_to_path_deg !== null && s.face_to_path_deg !== undefined)
-                ? Number(s.face_to_path_deg)
-                : (s.face_angle !== null && s.face_angle !== undefined ? Number(s.face_angle) : null);
+
+            const hasNewSchema = (s.tare_locked !== null && s.tare_locked !== undefined) || (s.downswing_twist_deg !== null && s.downswing_twist_deg !== undefined);
+            const tareLocked   = hasNewSchema ? Boolean(s.tare_locked) : false;
+            const isGuided     = Boolean(s.is_guided);
+            const faceAngleDeg = (tareLocked && s.face_angle !== null && s.face_angle !== undefined) ? Number(s.face_angle) : null;
+            const downswingTwistDeg = (s.downswing_twist_deg !== null && s.downswing_twist_deg !== undefined) ? Number(s.downswing_twist_deg) : null;
+            const launchDevDeg = (s.launch_dev_deg !== null && s.launch_dev_deg !== undefined)
+                ? Number(s.launch_dev_deg)
+                : (faceAngleDeg !== null ? (0.80 * faceAngleDeg) + (0.40 * deflDeg) : null);
+
             const aoaDeg = (s.aoa_deg !== null && s.aoa_deg !== undefined) ? Number(s.aoa_deg) : null;
             const leanDeg = (s.lean_deg !== null && s.lean_deg !== undefined) ? Number(s.lean_deg) : null;
             const leanDir = s.lean_dir || '';
@@ -509,9 +519,13 @@
                 estDistM,
                 offMm,
                 offDir,
-                impactStr: offMm < 2.0 ? 'Center' : `${Math.round(offMm)}mm ${offDir}`,
+                impactStr: offMm === null ? 'Soft' : (offMm < 2.0 ? 'Center' : `${Math.round(offMm)}mm ${offDir}`),
                 deflDeg,
-                twistDeg,
+                tareLocked,
+                isGuided,
+                faceAngleDeg,
+                downswingTwistDeg,
+                launchDevDeg,
                 aoaDeg,
                 aoaStr: aoaDeg !== null
                     ? `${Math.abs(aoaDeg).toFixed(1)}° ${Math.abs(aoaDeg) < 0.2 ? 'Lvl' : (aoaDeg > 0 ? 'Up' : 'Dn')}`
@@ -533,9 +547,10 @@
         }
 
         function badgeHtml(st) {
-            if (st.faultDetected) return `<span class="text-danger font-800">⚠️ POSSIBLE FAULT</span>`;
-            if (st.isGood) return `<span class="text-success font-800">● CLEAN STRIKE</span>`;
-            return '';
+            const parts = [];
+            if (st.faultDetected) parts.push(`<span class="text-danger font-800">⚠️ POSSIBLE FAULT</span>`);
+            if (st.isGuided)      parts.push(`<span class="text-accent font-800">🎯 GUIDED</span>`);
+            return parts.join(' &nbsp;');
         }
 
         // --- Routing ---
@@ -831,14 +846,15 @@
             document.getElementById('obs-feed-count').innerText = `${total} stroke${total === 1 ? '' : 's'}`;
 
             if (total > 0) {
-                const sweetHits = parsed.filter(st => st.offMm <= 15.0).length;
-                const avgDist = parsed.reduce((acc, st) => acc + st.estDistM, 0) / total;
-                const twists = parsed.map(st => st.twistDeg).filter(v => v !== null);
-                const avgTwist = twists.length ? twists.reduce((a, b) => a + Math.abs(b), 0) / twists.length : null;
+                const firmStrikes = parsed.filter(st => st.offMm !== null);
+                const sweetHits   = firmStrikes.filter(st => st.offMm <= 15.0).length;
+                const avgDist     = parsed.reduce((acc, st) => acc + st.estDistM, 0) / total;
+                const faceAngles  = parsed.filter(st => st.tareLocked && st.faceAngleDeg !== null).map(st => st.faceAngleDeg);
+                const avgFace     = faceAngles.length ? faceAngles.reduce((a, b) => a + Math.abs(b), 0) / faceAngles.length : null;
 
-                document.getElementById('obs-kpi-sweet').innerText = `${Math.round((sweetHits / total) * 100)}%`;
-                document.getElementById('obs-kpi-dist').innerText = `${avgDist.toFixed(1)}m`;
-                document.getElementById('obs-kpi-twist').innerText = avgTwist !== null ? `±${avgTwist.toFixed(1)}°` : '--';
+                document.getElementById('obs-kpi-sweet').innerText = firmStrikes.length ? `${Math.round((sweetHits / firmStrikes.length) * 100)}%` : '--';
+                document.getElementById('obs-kpi-dist').innerText  = `${avgDist.toFixed(1)}m`;
+                document.getElementById('obs-kpi-twist').innerText = avgFace !== null ? `±${avgFace.toFixed(1)}°` : '--';
             } else {
                 document.getElementById('obs-kpi-sweet').innerText = '--';
                 document.getElementById('obs-kpi-dist').innerText = '--';
@@ -892,8 +908,12 @@
                     <div class="stat-block"><span class="stat-lbl">Est Dist</span><span class="stat-val text-accent">${st.estDistM.toFixed(1)} m</span></div>
                     <div class="stat-block"><span class="stat-lbl">Impact</span><span class="stat-val text-warning">${st.impactStr}</span></div>
                 </div>
+                <div class="card-basic-stats" style="margin-bottom: 6px;">
+                    <div class="stat-block"><span class="stat-lbl">Face Angle</span><span class="stat-val">${st.tareLocked ? fmtSignedDeg(st.faceAngleDeg) : '--'}</span></div>
+                    <div class="stat-block"><span class="stat-lbl">Downswing Twist</span><span class="stat-val">${fmtSignedDeg(st.downswingTwistDeg)}</span></div>
+                    <div class="stat-block"><span class="stat-lbl">Deviation (σ)</span><span class="stat-val">${st.tareLocked ? fmtSignedDeg(st.launchDevDeg) : '--'}</span></div>
+                </div>
                 <div class="card-basic-stats" style="margin-bottom: 0;">
-                    <div class="stat-block"><span class="stat-lbl">Twist</span><span class="stat-val">${fmtSignedDeg(st.twistDeg)}</span></div>
                     <div class="stat-block"><span class="stat-lbl">Deflection</span><span class="stat-val text-warning">${fmtSignedDeg(st.deflDeg)}</span></div>
                     <div class="stat-block"><span class="stat-lbl">Strike Angle</span><span class="stat-val">${st.aoaStr}</span></div>
                     <div class="stat-block"><span class="stat-lbl">Shaft Lean</span><span class="stat-val">${st.leanStr}</span></div>
@@ -939,7 +959,7 @@
                         <div><span class="text-muted">Spd:</span> <strong>${st.speedKph.toFixed(1)}</strong></div>
                         <div><span class="text-muted">Dst:</span> <strong class="text-accent">${st.estDistM.toFixed(1)}m</strong></div>
                         <div><span class="text-muted">Imp:</span> <strong class="text-warning">${st.impactStr}</strong></div>
-                        <div><span class="text-muted">Tw:</span> <strong>${fmtSignedDeg(st.twistDeg)}</strong></div>
+                        <div><span class="text-muted">Face:</span> <strong>${st.tareLocked ? fmtSignedDeg(st.faceAngleDeg) : '--'}</strong></div>
                     </div>
                 </div>
             `).join('');
@@ -1195,13 +1215,13 @@
             renderStroke(st) {
                 this.pendingStroke = st;
                 document.getElementById('viewer-3d-stroke-lbl').innerText = st
-                    ? `Stroke #${st.strokeNum} · Twist ${fmtSignedDeg(st.twistDeg)} · ${st.impactStr}`
+                    ? `Stroke #${st.strokeNum} · Face ${st.tareLocked ? fmtSignedDeg(st.faceAngleDeg) : '--'} · ${st.impactStr}`
                     : '--';
 
                 if (!this.initialized || !st || !this.malletGroup) return;
                 const THREE = window.THREE;
 
-                // Map Match Mode quaternion (already virtually yaw-aligned to swing path +Z)
+                // Map Match Mode quaternion (aligned to address tare when locked, or impact heading when unlocked)
                 const hasQuat = Number.isFinite(st.q0) && Number.isFinite(st.q1) &&
                                 Number.isFinite(st.q2) && Number.isFinite(st.q3) &&
                                 (st.q0 * st.q0 + st.q1 * st.q1 + st.q2 * st.q2 + st.q3 * st.q3) > 0.01;
@@ -1215,7 +1235,7 @@
                         .multiply(qIn)
                         .normalize();
                 } else {
-                    const yaw = THREE.MathUtils.degToRad(st.twistDeg || 0);
+                    const yaw = THREE.MathUtils.degToRad(st.faceAngleDeg || 0);
                     const pitch = THREE.MathUtils.degToRad(-(st.aoaDeg || 0));
                     qImpact.setFromEuler(new THREE.Euler(pitch, yaw, 0, 'YXZ'));
                 }
@@ -1236,16 +1256,20 @@
                 // Update amber contact marker dot
                 this.contactDot.position.set(0, this.faceWid / 2.0 + 0.6 + localContact.y, halfLen);
 
-                // Update red ball launch trajectory (80% Face-to-Path + 40% Collision Deflection)
-                const launchDeg = (0.80 * (st.twistDeg || 0)) + (0.40 * (st.deflDeg || 0));
-                const launchRad = THREE.MathUtils.degToRad(launchDeg);
-                const ballR = 4.6;
-                const start = new THREE.Vector3(0, ballR, halfLen + ballR);
-                const dir = new THREE.Vector3(Math.sin(launchRad), 0, Math.cos(launchRad));
-                const end = start.clone().addScaledVector(dir, 70);
+                // Show red ball launch trajectory only when an address tare was locked
+                if (st.tareLocked && st.launchDevDeg !== null) {
+                    this.launchLine.visible = true;
+                    const launchRad = THREE.MathUtils.degToRad(st.launchDevDeg);
+                    const ballR = 4.6;
+                    const start = new THREE.Vector3(0, ballR, halfLen + ballR);
+                    const dir = new THREE.Vector3(Math.sin(launchRad), 0, Math.cos(launchRad));
+                    const end = start.clone().addScaledVector(dir, 70);
 
-                this.launchLine.geometry.setFromPoints([start, end]);
-                this.launchLine.computeLineDistances();
+                    this.launchLine.geometry.setFromPoints([start, end]);
+                    this.launchLine.computeLineDistances();
+                } else {
+                    this.launchLine.visible = false;
+                }
             },
 
             resize() {
