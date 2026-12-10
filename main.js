@@ -1,3 +1,4 @@
+import * as THREE from 'three';
 import { initAudio, audioCtx, playBeep, playDoubleBeep, playTick, isAudioInitialized, isSoundEnabled, toggleSoundState, playSuccessSound, playBombSound } from './audio.js';
 import { difficultyMatrix, getStarRating, getShaftTwist, calcAccuracyData, calculateImpactForce, calculateMomentum, calculateEstimatedDistance, calculatePendulumDelta, calculateBackswingLiftCm, calculateTrueDwell, calculateOffCenterImpact, estimateVirtualRecoil, anchorSwingToImpact } from './kinematics.js';
 import { showToast, formatOffset, buildCastRowHTML, formatTargetHitMissHTML as formatTargetHitMissCore } from './utils.js';
@@ -2485,8 +2486,8 @@ document.getElementById('importFileInput').addEventListener('change', (event) =>
 document.getElementById('darkThemeCheck').addEventListener('change', (e) => {
     const newTheme = e.target.checked ? 'dark' : 'light';
     document.documentElement.setAttribute('data-theme', newTheme);
-    if (newTheme === 'light') { scene.background = new THREE.Color(0xe2e8f0); hemiLight.intensity = 1.2; } 
-    else { scene.background = new THREE.Color(0x0f172a); hemiLight.intensity = 1.0; }
+    if (newTheme === 'light') { scene.background = new THREE.Color(0xe2e8f0); hemiLight.intensity = 2.2; } 
+    else { scene.background = new THREE.Color(0x0f172a); hemiLight.intensity = 1.8; }
 });
 
 document.getElementById('soundCheck').addEventListener('change', (e) => { 
@@ -2585,6 +2586,7 @@ function resetCameraToSwingView() {
 function exitWizardUI() {
     isWizardActive = false;
     capturing = false;
+    appState = window.bleManager?.isConnected() ? 1 : 0;
     sendBleCommand([79]); // Return firmware from full-speed calibration to 1 Hz IDLE
     document.getElementById('wizard-modal').close();
     document.getElementById('control-panel')?.classList.remove('hidden');
@@ -2592,11 +2594,14 @@ function exitWizardUI() {
     if (handleMesh) handleMesh.scale.y = 1.0;
     if (tableMesh) tableMesh.material.opacity = 0.2;
     if (wizardTableGroup) wizardTableGroup.visible = false;
+    targetQuaternion.identity();
+    currentQuaternion.identity();
+    masterPivot.quaternion.identity();
+    headJoint.quaternion.identity();
     masterBlock.position.set(0, -loadedRadius, 0);
     masterPivot.position.set(0, pivotBaseY, 0);
 
-    let traceCheck = document.getElementById('showTraceCheck');
-    trailLine.visible = traceCheck ? traceCheck.checked : true;
+    window.updateMeshVisibility();
     resetCameraToSwingView();
 }
 
@@ -2609,6 +2614,26 @@ document.getElementById('launchWizardBtn').onclick = async () => {
     document.getElementById('mallet-modal').close();
     document.getElementById('control-panel')?.classList.add('hidden');
     document.getElementById('menu-drawer')?.classList.remove('open');
+    document.getElementById('playback-panel')?.classList.add('hidden');
+
+    if (viewingMatchStroke3D) window.exitMatch3DView(true);
+    playbackMode = false;
+    isPaused = false;
+    isReviewingLog = false;
+    appState = 1;
+
+    // Clear all previous shot balls, aim/launch lines, traces, and grids
+    releaseDroneCamera(false);
+    resetBallRollAnimation();
+    clearImpactLasers();
+    virtualBall.visible = false;
+    ghostRail.visible = false;
+    if (typeof floorGrid !== 'undefined') floorGrid.visible = false;
+    if (typeof verticalGrid !== 'undefined') verticalGrid.visible = false;
+    if (typeof targetArrow !== 'undefined') targetArrow.visible = false;
+    rawTracePoints.length = 0;
+    updateSmoothTrail(0);
+    resetGhostHeadToPivot();
 
     const historyPanel = document.getElementById('history-panel');
     if (historyPanel) {
@@ -3047,6 +3072,11 @@ function animate() {
             virtualBall.visible = false;
             ghostRail.visible = false;
             trailLine.visible = false;
+            if (typeof ribbonMesh !== 'undefined') ribbonMesh.visible = false;
+            if (typeof twistRibbonMesh !== 'undefined') twistRibbonMesh.visible = false;
+            if (typeof floorGrid !== 'undefined') floorGrid.visible = false;
+            if (typeof verticalGrid !== 'undefined') verticalGrid.visible = false;
+            if (typeof targetArrow !== 'undefined') targetArrow.visible = false;
 
             let tx = 0, ty = 0, tz = 0;
             switch(wizardStep) {
@@ -3910,7 +3940,7 @@ function handleParsedTelemetry(t) {
                 goTimeout = setTimeout(() => { if (appState === 3) { resetSystemState(true, false); showToast("Shot clock expired."); } }, 30000);
             }
         }
-        } else if (appState >= 3 && (t.appState === 3 || t.appState === 4) && (jsNow - armedUiStartTime) > 80) {
+        } else if ((appState === 3 || appState === 4) && (t.appState === 3 || t.appState === 4 || t.appState === 5) && (jsNow - armedUiStartTime) > 80) {
         targetQuaternion.copy(lastRawQuat);
     }
 
@@ -4313,7 +4343,7 @@ function handleParsedTelemetry(t) {
                 let ghostInvQuat = ghostPivot.quaternion.clone().invert();
                 let localShaft = new THREE.Vector3(0, -1, 0).applyQuaternion(targetQuaternion).applyQuaternion(ghostInvQuat);
                 let thetaSwing = Math.atan2(localShaft.z, -localShaft.y);
-                if (thetaSwing >= window.peakFollowThroughTheta) {
+                if (thetaSwing > window.peakFollowThroughTheta + 0.004) {
                     window.peakFollowThroughTheta = thetaSwing;
                     window.peakFollowThroughIdx = rawTracePoints.length - 1;
                     window.followThroughLastMoveTime = nowTime;

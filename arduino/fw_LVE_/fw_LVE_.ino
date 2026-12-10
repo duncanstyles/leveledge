@@ -1,7 +1,7 @@
 /* =====================================================================================
  * PROJECT: LevelEdge Croquet
- * Firmware v0.9.12.02:
- *   - Tighten metrics
+ * Firmware v0.9.12.03:
+ *   - Indicate Tare in match mode
  * ===================================================================================== */
 #include <ArduinoBLE.h>
 #include <LSM6DS3.h>
@@ -9,7 +9,7 @@
 #include <mbed.h>
 #include "FastMadgwick.h"
 
-const char* FW_VERSION = "9.12.02";
+const char* FW_VERSION = "9.12.03";
 
 // --- FEATURE TOGGLES ---
 const bool  ENABLE_WATCHDOG      = false;
@@ -131,7 +131,7 @@ const unsigned long MATCH_MAX_BACKSWING_AGE_MS    = 1500UL;
 const float         MATCH_MIN_FWD_OMEGA_DPS       = 25.0f;
 const float         MATCH_MAX_YAW_CHANGE_DEG      = 30.0f;
 const unsigned long MATCH_IMPACT_COOLDOWN_MS      = 1000UL;
-const unsigned long MATCH_STRIKE_LED_HOLD_MS      = 700UL;     // Brief Green confirmation pulse
+const unsigned long MATCH_STRIKE_LED_HOLD_MS      = 2000UL;    // 2.0s Green confirmation flash
 const unsigned long MATCH_FAULT_LED_HOLD_MS       = 2000UL;    // Magenta fault flash
 const unsigned long MATCH_GUIDED_STRIKE_HOLD_MS   = 2000UL;    // Guided Green/Red result hold
 
@@ -145,8 +145,8 @@ const int           MATCH_TARE_CALM_SAMPLES       = 100;       // 200ms calm bef
 const int           MATCH_TARE_REARM_SAMPLES      = 125;       // 250ms calm refreshes locked aim
 const float         MATCH_TARE_EMA_ALPHA          = 0.035f;    // ~57ms tau (~100ms tremor-averaging window)
 const unsigned long MATCH_TARE_PROMOTE_AGE_MS     = 500UL;     // Max gap from calm break to backswing
-const unsigned long MATCH_TARE_EXPIRY_MS          = 8000UL;    // Hard expiry across casts
-const unsigned long MATCH_TARE_ABORT_MS           = 1600UL;    // Drop tare if backswing stalls/aborts
+const unsigned long MATCH_TARE_EXPIRY_MS          = 30000UL;   // 30s drift safety cap without calm re-aim
+const unsigned long MATCH_TARE_IDLE_DROP_MS       = 4000UL;    // Drop tare if player stops swinging >4s
 const float         MATCH_TARE_MAX_TURN_DEG       = 25.0f;     // Drop tare if player turns away
 const int16_t       FACE_ANGLE_UNLOCKED_SENTINEL  = -32768;    // INT16_MIN = no address tare
 
@@ -186,6 +186,8 @@ float         matchCandPitchDeg    = 0.0f;
 
 bool          matchTareLocked      = false;
 unsigned long matchTareLockMs      = 0;
+unsigned long matchTareLastActMs   = 0;
+bool          matchTareLedReady    = false;
 Quat          matchTareQuat        = {0.0f, 0.0f, 0.0f, 1.0f};
 float         matchTareHeadingDeg  = 0.0f;
 float         matchTarePitchDeg    = 0.0f;
@@ -514,6 +516,8 @@ void resetMatchDynamicTare() {
     matchCandidateMs    = 0;
     matchTareLocked     = false;
     matchTareLockMs     = 0;
+    matchTareLastActMs  = 0;
+    matchTareLedReady   = false;
     matchTareQuat       = {0.0f, 0.0f, 0.0f, 1.0f};
     matchTareHeadingDeg = 0.0f;
     matchTarePitchDeg   = 0.0f;
@@ -1080,8 +1084,9 @@ void updateLEDStateMachine() {
 
     // Match Mode LED:
     //   - Preparing / Guided Align: Solid Red
-    //   - Passive Play / Casts: OFF
-    //   - Passive Strike Recorded: Brief Flashing Green (0.7s) or Flashing Magenta on Fault (2.0s)
+    //   - Passive Address (Tare Buffered): Solid Green -> OFF immediately when swing starts
+    //   - Passive Casts / No Tare: OFF
+    //   - Passive Strike Recorded: Flashing Green (2.0s) or Flashing Magenta on Fault (2.0s)
     //   - Guided Armed (Practice Game): Live Trainer Green/Red cast & strike coaching
     if (inMatchMode) {
         if (currentAppState == STATE_MATCH_CALIBRATING ||
@@ -1113,6 +1118,10 @@ void updateLEDStateMachine() {
             }
             if (swingGrade == 1) setLEDColor(0, 255, 0);
             else setLEDColor(255, 0, 0);
+            return;
+        }
+        if (currentAppState == STATE_MATCH_PASSIVE && matchTareLedReady && !inImpactWindow) {
+            setLEDColor(0, 255, 0);
             return;
         }
         setLEDColor(0, 0, 0);
@@ -1815,32 +1824,48 @@ void updateKinematics(unsigned long currentMillis, unsigned long currentMicros, 
                     if (matchCalmCount >= MATCH_TARE_CALM_SAMPLES) {
                         matchCandidateValid = true;
                         matchCandidateMs    = currentMillis;
+                        if (!matchTareLocked) {
+                            matchTareLedReady = true;
+                        }
                     }
-                    // Deliberate re-aim pause refreshes an existing locked tare
+                    // Deliberate re-aim pause refreshes an existing locked tare and re-lights Solid Green
                     if (matchTareLocked && matchCalmCount >= MATCH_TARE_REARM_SAMPLES) {
                         float yawRad = atan2f(matchCandFrontY, matchCandFrontX);
                         matchTareQuat       = {0.0f, 0.0f, -sinf(yawRad * 0.5f), cosf(yawRad * 0.5f)};
                         matchTareHeadingDeg = yawRad * RAD_TO_DEG;
                         matchTarePitchDeg   = matchCandPitchDeg;
                         matchTareLockMs     = currentMillis;
+                        matchTareLastActMs  = currentMillis;
+                        matchTareLedReady   = true;
                         topOfBackswingTime  = 0;
                     }
                 }
             } else {
                 // Freezes the ~100ms average 8ms before takeaway starts
                 matchCalmCount = 0;
+                if (!uprightForTare || !matchCandidateValid ||
+                    (currentMillis - matchCandidateMs) > MATCH_TARE_PROMOTE_AGE_MS) {
+                    matchTareLedReady = false;
+                } else if (matchTareLedReady) {
+                    float candYawDeg = atan2f(matchCandFrontY, matchCandFrontX) * RAD_TO_DEG;
+                    if (fabsf(wrapAngleDeg(worldYawDeg - candYawDeg)) > MATCH_TARE_MAX_TURN_DEG) {
+                        matchTareLedReady = false;
+                    }
+                }
             }
 
-            // Drop active tare on expiry, turn-away, tilt-out, or aborted swing
+            // Keep active tare alive while casting; drop on idle timeout, 30s drift cap, turn-away, or tilt-out
             if (matchTareLocked) {
-                bool expired    = (currentMillis - matchTareLockMs) > MATCH_TARE_EXPIRY_MS;
-                bool turnedAway = fabsf(wrapAngleDeg(worldYawDeg - matchTareHeadingDeg)) > MATCH_TARE_MAX_TURN_DEG;
-                bool tiltedOut  = (uDownWorld.z > -0.5f) || (fabsf(rawUntaredRollDeg) > 35.0f);
-                bool swingAbort = (topOfBackswingTime > 0) &&
-                                  ((currentMillis - topOfBackswingTime) > MATCH_TARE_ABORT_MS) &&
-                                  !matchBackswingActive;
-                if (expired || turnedAway || tiltedOut || swingAbort) {
+                if (matchBackswingActive || matchActiveSwing || calmForTare || fabsf(omegaMallet.y) > 15.0f) {
+                    matchTareLastActMs = currentMillis;
+                }
+                bool hardExpired = (currentMillis - matchTareLockMs) > MATCH_TARE_EXPIRY_MS;
+                bool idleExpired = (currentMillis - matchTareLastActMs) > MATCH_TARE_IDLE_DROP_MS;
+                bool turnedAway  = fabsf(wrapAngleDeg(worldYawDeg - matchTareHeadingDeg)) > MATCH_TARE_MAX_TURN_DEG;
+                bool tiltedOut   = (uDownWorld.z > -0.5f) || (fabsf(rawUntaredRollDeg) > 35.0f);
+                if (hardExpired || idleExpired || turnedAway || tiltedOut) {
                     matchTareLocked = false;
+                    if (turnedAway || tiltedOut) matchTareLedReady = false;
                 }
             }
         }
@@ -1886,6 +1911,10 @@ void updateKinematics(unsigned long currentMillis, unsigned long currentMicros, 
             } else if (matchPassiveActive) {
                 // Hysteresis backswing detector for Match Mode (immune to pauses/tremors and falling follow-throughs)
                 float pitchRateDps = ((pitchRads - prevPitchRads) * RAD_TO_DEG) / actualDt;
+                if (pitchRateDps < -10.0f || pitchRateDps > 15.0f) {
+                    matchTareLedReady = false; // Swing recognized: turn ready LED off immediately
+                    if (matchTareLocked) matchTareLastActMs = currentMillis;
+                }
                 if (!matchBackswingActive && pitchRateDps < -10.0f) {
                     matchBackswingActive = true;
                     if (matchSwungForward || topOfBackswingTime == 0 ||
@@ -1923,7 +1952,9 @@ void updateKinematics(unsigned long currentMillis, unsigned long currentMicros, 
                         matchTareHeadingDeg = yawRad * RAD_TO_DEG;
                         matchTarePitchDeg   = matchCandPitchDeg;
                         matchTareLockMs     = currentMillis;
+                        matchTareLastActMs  = currentMillis;
                         matchTareLocked     = true;
+                        matchTareLedReady   = false;
                     }
                     if ((pitchRateDps > 15.0f && (pitchRads - minPitch) > (2.0f * DEG_TO_RAD)) ||
                         (isStationarySample && stillnessCount > 50)) {

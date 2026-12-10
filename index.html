@@ -15,10 +15,14 @@
     <link rel="stylesheet" href="style.css">
     <link rel="stylesheet" href="landing.css?v=1">
 
-    <script src="https://cdn.jsdelivr.net/npm/three@0.128.0/build/three.min.js"></script>
-    <script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/libs/fflate.min.js"></script>
-    <script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/loaders/3MFLoader.js"></script>
-    <script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/controls/OrbitControls.js"></script>
+   <script type="importmap">
+    {
+        "imports": {
+            "three": "https://cdn.jsdelivr.net/npm/three@0.187.0/build/three.module.min.js",
+            "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.187.0/examples/jsm/"
+        }
+    }
+    </script>
     <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
 </head>
 <body>
@@ -590,7 +594,11 @@
         </div>
     </div>
 
-    <script>
+    <script type="module">
+        import * as THREE from 'three';
+        import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+        import { ThreeMFLoader } from 'three/addons/loaders/3MFLoader.js';
+
         (function () {
             // --- THEME TOGGLE ---
             const themeBtn = document.getElementById('themeToggleBtn');
@@ -911,9 +919,8 @@
 
             // --- 3D ANIMATED SWING SCENE (Three.js) ---
             const stage = document.getElementById('hero-3d-stage');
-            const THREE_NS = window.THREE;
+            const THREE_NS = THREE;
             if (!stage || !THREE_NS) return;
-
             const scene = new THREE_NS.Scene();
             threeSceneRef = scene;
             const isDarkInit = document.documentElement.getAttribute('data-theme') === 'dark';
@@ -936,7 +943,7 @@
             let isDroneView = true;
             let returningToOrbit = false;
 
-            const controls = new THREE_NS.OrbitControls(camera, renderer.domElement);
+            const controls = new OrbitControls(camera, renderer.domElement);
             controls.enableDamping = true;
             controls.enablePan = false;
             controls.minDistance = 42;
@@ -961,11 +968,11 @@
             });
 
             // Lighting
-            const hemi = new THREE_NS.HemisphereLight(0xffffff, 0x475569, 1.25);
+            const hemi = new THREE_NS.HemisphereLight(0xffffff, 0x475569, 2.2);
             hemi.position.set(0, 80, 0);
             scene.add(hemi);
-            scene.add(new THREE_NS.AmbientLight(0xffffff, 0.5));
-            const keyLight = new THREE_NS.DirectionalLight(0xffffff, 0.85);
+            scene.add(new THREE_NS.AmbientLight(0xffffff, 1.1));
+            const keyLight = new THREE_NS.DirectionalLight(0xffffff, 2.4);
             keyLight.position.set(45, 70, 30);
             scene.add(keyLight);
 
@@ -1063,7 +1070,7 @@
                 ghostGroup.add(ghostMesh, ghostHandle);
             }
 
-            const threeMfLoader = new THREE_NS.ThreeMFLoader();
+            const threeMfLoader = new ThreeMFLoader();
             threeMfLoader.load(
                 './model.3mf',
                 (object) => {
@@ -1087,25 +1094,53 @@
             targetLine.computeLineDistances();
             scene.add(targetLine);
 
-            const targetBall = new THREE_NS.Mesh(
-                new THREE_NS.SphereGeometry(BALL_R, 18, 14),
-                new THREE_NS.MeshStandardMaterial({ color: 0x2563eb, roughness: 0.35, metalness: 0.1 })
-            );
+            const shadowCanvas = document.createElement('canvas');
+            shadowCanvas.width = 64;
+            shadowCanvas.height = 64;
+            const sCtx = shadowCanvas.getContext('2d');
+            const sGrad = sCtx.createRadialGradient(32, 32, 3, 32, 32, 30);
+            sGrad.addColorStop(0, 'rgba(0, 0, 0, 0.48)');
+            sGrad.addColorStop(0.55, 'rgba(0, 0, 0, 0.20)');
+            sGrad.addColorStop(1, 'rgba(0, 0, 0, 0.0)');
+            sCtx.fillStyle = sGrad;
+            sCtx.fillRect(0, 0, 64, 64);
+            const ballShadowTex = new THREE_NS.CanvasTexture(shadowCanvas);
+
+            function makeGlossyBall(colorHex) {
+                const g = new THREE_NS.Group();
+                g.add(new THREE_NS.Mesh(
+                    new THREE_NS.SphereGeometry(BALL_R, 28, 20),
+                    new THREE_NS.MeshPhysicalMaterial({
+                        color: colorHex,
+                        roughness: 0.18,
+                        metalness: 0.04,
+                        clearcoat: 1.0,
+                        clearcoatRoughness: 0.12
+                    })
+                ));
+                const sh = new THREE_NS.Mesh(
+                    new THREE_NS.CircleGeometry(BALL_R * 1.15, 24),
+                    new THREE_NS.MeshBasicMaterial({ map: ballShadowTex, transparent: true, depthWrite: false })
+                );
+                sh.rotation.x = -Math.PI / 2;
+                sh.position.y = -(BALL_R - 0.08);
+                g.add(sh);
+                return g;
+            }
+
+            const targetBall = makeGlossyBall(0x2563eb);
             targetBall.position.set(0, BALL_R, TARGET_VISUAL_Z);
             scene.add(targetBall);
 
-            // Red Wireframe Address Ball + Rolling Red Striker Ball
+            // Red Wireframe Address Ball + Glossy Solid Rolling Red Striker Ball
             const addressBall = new THREE_NS.Mesh(
                 new THREE_NS.SphereGeometry(BALL_R, 14, 10),
-                new THREE_NS.MeshBasicMaterial({ color: 0xef4444, wireframe: true, transparent: true, opacity: 0.55 })
+                new THREE_NS.MeshBasicMaterial({ color: 0xef4444, wireframe: true, transparent: true, opacity: 0.65 })
             );
             addressBall.position.set(0, BALL_R, BALL_START_Z);
             scene.add(addressBall);
 
-            const rollingBall = new THREE_NS.Mesh(
-                new THREE_NS.SphereGeometry(BALL_R, 18, 14),
-                new THREE_NS.MeshStandardMaterial({ color: 0xef4444, roughness: 0.35, metalness: 0.1 })
-            );
+            const rollingBall = makeGlossyBall(0xdc2626);
             rollingBall.position.set(0, BALL_R, BALL_START_Z);
             rollingBall.visible = false;
             scene.add(rollingBall);

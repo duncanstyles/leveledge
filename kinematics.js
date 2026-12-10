@@ -1,4 +1,5 @@
 // kinematics.js
+import * as THREE from 'three';
 
 export const difficultyMatrix = {
     novice:       { name: "Novice",       distances: [2, 4, 6, 8],    starColor: "#94a3b8", starChar: "★" },

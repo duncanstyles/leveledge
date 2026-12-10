@@ -1,4 +1,7 @@
 // scene.js
+import * as THREE from 'three';
+import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+import { ThreeMFLoader } from 'three/addons/loaders/3MFLoader.js';
 import { formatOffset } from './utils.js';
 
 export const scene = new THREE.Scene(); 
@@ -66,16 +69,53 @@ function createScaledVerticalGrid(heightCm = 75, lengthCm = 200, stepCm = 2.5, c
 // Create the 75cm high x 200cm long vertical grid (5cm x 5cm squares to match floorGrid)
 export let verticalGrid = createScaledVerticalGrid(150, 300, 5);
 
-function createStyledBall(colorHex, coreOpacity = 0.28, wireOpacity = 0.72) {
+let _ballShadowTex = null;
+function getBallShadowTexture() {
+    if (_ballShadowTex) return _ballShadowTex;
+    const canvas = document.createElement('canvas');
+    canvas.width = 64;
+    canvas.height = 64;
+    const ctx = canvas.getContext('2d');
+    const grad = ctx.createRadialGradient(32, 32, 3, 32, 32, 30);
+    grad.addColorStop(0, 'rgba(0, 0, 0, 0.48)');
+    grad.addColorStop(0.55, 'rgba(0, 0, 0, 0.20)');
+    grad.addColorStop(1, 'rgba(0, 0, 0, 0.0)');
+    ctx.fillStyle = grad;
+    ctx.fillRect(0, 0, 64, 64);
+    _ballShadowTex = new THREE.CanvasTexture(canvas);
+    return _ballShadowTex;
+}
+
+function createWireframeBall(colorHex, opacity = 0.65) {
+    return new THREE.Mesh(
+        new THREE.SphereGeometry(4.6, 14, 10),
+        new THREE.MeshBasicMaterial({ color: colorHex, wireframe: true, transparent: true, opacity })
+    );
+}
+
+function createSolidBall(colorHex) {
     const group = new THREE.Group();
-    group.add(new THREE.Mesh(
-        new THREE.SphereGeometry(4.6, 20, 14),
-        new THREE.MeshStandardMaterial({ color: colorHex, transparent: true, opacity: coreOpacity, roughness: 0.3, metalness: 0.1 })
-    ));
-    group.add(new THREE.Mesh(
-        new THREE.SphereGeometry(4.64, 14, 10),
-        new THREE.MeshBasicMaterial({ color: colorHex, wireframe: true, transparent: true, opacity: wireOpacity })
-    ));
+    const ballMesh = new THREE.Mesh(
+        new THREE.SphereGeometry(4.6, 28, 20),
+        new THREE.MeshPhysicalMaterial({
+            color: colorHex,
+            roughness: 0.18,
+            metalness: 0.04,
+            clearcoat: 1.0,
+            clearcoatRoughness: 0.12
+        })
+    );
+    const shadowMesh = new THREE.Mesh(
+        new THREE.CircleGeometry(5.3, 24),
+        new THREE.MeshBasicMaterial({
+            map: getBallShadowTexture(),
+            transparent: true,
+            depthWrite: false
+        })
+    );
+    shadowMesh.rotation.x = -Math.PI / 2;
+    shadowMesh.position.y = -4.52;
+    group.add(ballMesh, shadowMesh);
     return group;
 }
 
@@ -116,7 +156,7 @@ function createDashedLineMesh(startPos, endPos, colorHex, radius = 0.25, dashSiz
 }
 
 export let targetArrow = new THREE.ArrowHelper(new THREE.Vector3(0, 0, 1), new THREE.Vector3(0, 0, -20), 40, 0xef4444, 4, 3);
-export let virtualBall = createStyledBall(0xef4444, 0.22, 0.65);
+export let virtualBall = createWireframeBall(0xef4444, 0.65);
 export const wizardTableGroup = new THREE.Group();
 export const tableMesh = new THREE.Mesh(new THREE.PlaneGeometry(80, 80), new THREE.MeshBasicMaterial({color: 0x94a3b8, transparent: true, opacity: 0.2, side: THREE.DoubleSide}));
 export const headingArrow = new THREE.ArrowHelper(new THREE.Vector3(0, 0, -1), new THREE.Vector3(0, pivotBaseY - defaultRad - 1, 25), 50, 0xef4444, 5, 4);
@@ -258,7 +298,7 @@ export const trailLine = new THREE.Mesh(
 trailLine.frustumCulled = false;
 
 export function initScene() {
-    hemiLight = new THREE.HemisphereLight(0xffffff, 0x444444, 1.2); 
+    hemiLight = new THREE.HemisphereLight(0xffffff, 0x444444, 2.2); 
     hemiLight.position.set(0, 50, 0); 
     scene.add(hemiLight);
 
@@ -271,7 +311,7 @@ export function initScene() {
     renderer.domElement.style.zIndex = '1';
     document.body.appendChild(renderer.domElement);
     
-    controls = new THREE.OrbitControls(camera, renderer.domElement); 
+    controls = new OrbitControls(camera, renderer.domElement); 
     controls.enableDamping = true; 
     controls.target.set(0, pivotBaseY - defaultRad, 0); 
     controls.update();
@@ -287,14 +327,14 @@ export function initScene() {
     });
 
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    renderer.toneMappingExposure = 1.05;
+    renderer.toneMappingExposure = 1.0;
 
-    scene.add(new THREE.AmbientLight(0xffffff, 0.35));
-    const keyLight = new THREE.DirectionalLight(0xffffff, 0.95);
+    scene.add(new THREE.AmbientLight(0xffffff, 0.9));
+    const keyLight = new THREE.DirectionalLight(0xffffff, 2.6);
     keyLight.position.set(60, 140, 80);
     scene.add(keyLight);
 
-    const rimLight = new THREE.DirectionalLight(0xbae6fd, 0.45);
+    const rimLight = new THREE.DirectionalLight(0xbae6fd, 1.2);
     rimLight.position.set(-70, 50, -90);
     scene.add(rimLight);
 
@@ -337,7 +377,7 @@ export function initScene() {
     scene.add(ribbonMesh);
     scene.add(twistRibbonMesh);
     
-    const loader = new THREE.ThreeMFLoader();
+    const loader = new ThreeMFLoader();
     loader.load('./model.3mf', function (object) {
         object.updateMatrixWorld(true);
         const box = new THREE.Box3().setFromObject(object);
@@ -448,9 +488,9 @@ export function drawStrikeLaser(cast) {
     scene.add(targetMesh);
     impactLasers.push(targetMesh);
 
-    // 6. Add Blue Target Ball only when an aim line was locked (Swing Trainer or Tare-Locked/Guided Match)
+    // 6. Add Solid Blue Target Ball only when an aim line was locked (Swing Trainer or Tare-Locked/Guided Match)
     if (!cast.isMatchUnlocked) {
-        let targetBallMesh = createStyledBall(0x2563eb, 0.32, 0.80);
+        let targetBallMesh = createSolidBall(0x2563eb);
         targetBallMesh.position.copy(targetEndPos);
         scene.add(targetBallMesh);
         impactLasers.push(targetBallMesh);
@@ -464,11 +504,11 @@ export function drawStrikeLaser(cast) {
         impactLasers.push(laserMesh);
         activeLaunchLineMesh = laserMesh;
 
-        // 8. Add Red Striker Ball (at target distance when aimed, or at stopping distance when unlocked)
+        // 8. Add Solid Red Striker Ball (at target distance when aimed, or at stopping distance when unlocked)
         let launchRestPos = cast.isMatchUnlocked
             ? endPos.clone()
             : startPos.clone().add(direction.clone().multiplyScalar(targetDistance));
-        rollingBallMesh = createStyledBall(0xef4444, 0.35, 0.85);
+        rollingBallMesh = createSolidBall(0xdc2626);
         rollingBallMesh.userData.targetLinePos = launchRestPos.clone();
         rollingBallMesh.position.copy(launchRestPos);
         scene.add(rollingBallMesh);

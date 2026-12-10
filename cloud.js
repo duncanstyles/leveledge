@@ -1,4 +1,5 @@
 // cloud.js
+import * as THREE from 'three';
 import { difficultyMatrix, getStarRating, getShaftTwist, calculateImpactForce, calculateTrueDwell, calculatePendulumDelta, calculateBackswingLiftCm, calculateEstimatedDistance, calculateOffCenterImpact } from './kinematics.js';
 import { showToast, formatOffset, buildCastRowHTML, formatTargetHitMissHTML } from './utils.js';
 import { updateDashboardData, clearDashboardData } from './dashboard.js';

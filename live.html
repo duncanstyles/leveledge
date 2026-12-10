@@ -11,6 +11,14 @@
     <link rel="preconnect" href="https://cdn.jsdelivr.net" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600;800&family=JetBrains+Mono:wght@400;700&display=swap" rel="stylesheet">
     <link rel="stylesheet" href="style.css">
+    <script type="importmap">
+    {
+        "imports": {
+            "three": "https://cdn.jsdelivr.net/npm/three@0.187.0/build/three.module.min.js",
+            "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.187.0/examples/jsm/"
+        }
+    }
+    </script>
     <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
     <style>
         html, body {
@@ -392,6 +400,8 @@
     </main>
 
     <script type="module">
+        import * as THREE from 'three';
+        window.THREE = THREE;
         import {
             calculateEstimatedDistance,
             calculateTrueDwell,
@@ -1049,18 +1059,54 @@
             headLen: 27.6,
             faceWid: 6.0,
 
-            createStyledBall(colorHex, coreOpacity = 0.28, wireOpacity = 0.72) {
+            getShadowTexture() {
+                if (this._shadowTex) return this._shadowTex;
+                const canvas = document.createElement('canvas');
+                canvas.width = 64;
+                canvas.height = 64;
+                const ctx = canvas.getContext('2d');
+                const grad = ctx.createRadialGradient(32, 32, 3, 32, 32, 30);
+                grad.addColorStop(0, 'rgba(0, 0, 0, 0.48)');
+                grad.addColorStop(0.55, 'rgba(0, 0, 0, 0.20)');
+                grad.addColorStop(1, 'rgba(0, 0, 0, 0.0)');
+                ctx.fillStyle = grad;
+                ctx.fillRect(0, 0, 64, 64);
+                this._shadowTex = new window.THREE.CanvasTexture(canvas);
+                return this._shadowTex;
+            },
+
+            createWireframeBall(colorHex, opacity = 0.65) {
                 const THREE = window.THREE;
-                const ballR = 4.6;
+                return new THREE.Mesh(
+                    new THREE.SphereGeometry(4.6, 14, 10),
+                    new THREE.MeshBasicMaterial({ color: colorHex, wireframe: true, transparent: true, opacity })
+                );
+            },
+
+            createSolidBall(colorHex) {
+                const THREE = window.THREE;
                 const g = new THREE.Group();
                 g.add(new THREE.Mesh(
-                    new THREE.SphereGeometry(ballR, 20, 14),
-                    new THREE.MeshStandardMaterial({ color: colorHex, transparent: true, opacity: coreOpacity, roughness: 0.3, metalness: 0.1 })
+                    new THREE.SphereGeometry(4.6, 28, 20),
+                    new THREE.MeshPhysicalMaterial({
+                        color: colorHex,
+                        roughness: 0.18,
+                        metalness: 0.04,
+                        clearcoat: 1.0,
+                        clearcoatRoughness: 0.12
+                    })
                 ));
-                g.add(new THREE.Mesh(
-                    new THREE.SphereGeometry(ballR + 0.05, 14, 10),
-                    new THREE.MeshBasicMaterial({ color: colorHex, wireframe: true, transparent: true, opacity: wireOpacity })
-                ));
+                const shadow = new THREE.Mesh(
+                    new THREE.CircleGeometry(5.3, 24),
+                    new THREE.MeshBasicMaterial({
+                        map: this.getShadowTexture(),
+                        transparent: true,
+                        depthWrite: false
+                    })
+                );
+                shadow.rotation.x = -Math.PI / 2;
+                shadow.position.y = -4.52;
+                g.add(shadow);
                 return g;
             },
 
@@ -1144,10 +1190,12 @@
                 if (loadEl) loadEl.classList.remove('hidden');
 
                 try {
-                    await loadScriptOnce('https://cdn.jsdelivr.net/npm/three@0.128.0/build/three.min.js');
-                    await loadScriptOnce('https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/libs/fflate.min.js');
-                    await loadScriptOnce('https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/loaders/3MFLoader.js');
-                    await loadScriptOnce('https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/controls/OrbitControls.js');
+                    const [{ OrbitControls }, { ThreeMFLoader }] = await Promise.all([
+                        import('three/addons/controls/OrbitControls.js'),
+                        import('three/addons/loaders/3MFLoader.js')
+                    ]);
+                    this._OrbitControls = OrbitControls;
+                    this._ThreeMFLoader = ThreeMFLoader;
 
                     const THREE = window.THREE;
                     const wrap = document.getElementById('viewer-3d-canvas-wrap');
@@ -1166,19 +1214,19 @@
                     this.renderer.toneMappingExposure = 1.05;
                     wrap.insertBefore(this.renderer.domElement, wrap.firstChild);
 
-                    this.controls = new THREE.OrbitControls(this.camera, this.renderer.domElement);
+                    this.controls = new this._OrbitControls(this.camera, this.renderer.domElement);
                     this.controls.enableDamping = true;
                     this.controls.addEventListener('start', () => { this.droneActive = false; });
 
                     // Lighting
-                    const hemi = new THREE.HemisphereLight(0xffffff, 0x444444, 1.2);
+                    const hemi = new THREE.HemisphereLight(0xffffff, 0x444444, 2.2);
                     hemi.position.set(0, 80, 0);
                     this.scene.add(hemi);
-                    this.scene.add(new THREE.AmbientLight(0xffffff, 0.35));
-                    const keyLight = new THREE.DirectionalLight(0xffffff, 0.95);
+                    this.scene.add(new THREE.AmbientLight(0xffffff, 0.9));
+                    const keyLight = new THREE.DirectionalLight(0xffffff, 2.6);
                     keyLight.position.set(60, 140, 80);
                     this.scene.add(keyLight);
-                    const rimLight = new THREE.DirectionalLight(0xbae6fd, 0.45);
+                    const rimLight = new THREE.DirectionalLight(0xbae6fd, 1.2);
                     rimLight.position.set(-70, 50, -90);
                     this.scene.add(rimLight);
 
@@ -1193,8 +1241,8 @@
                     const ballR = 4.6;
                     const ballCenterZ = halfLen + ballR;
 
-                    // Stationary Red Striker Ball at address
-                    this.ballMesh = this.createStyledBall(0xef4444, 0.22, 0.65);
+                    // Stationary Red Wireframe Striker Ball at address (see-through)
+                    this.ballMesh = this.createWireframeBall(0xef4444, 0.65);
                     this.ballMesh.position.set(0, ballR, ballCenterZ);
                     this.scene.add(this.ballMesh);
 
@@ -1246,7 +1294,7 @@
                     if (loadEl) loadEl.classList.add('hidden');
                 };
 
-                const loader = new THREE.ThreeMFLoader();
+                const loader = new this._ThreeMFLoader();
                 loader.load('./model.3mf', (object) => {
                     this.attachMalletMeshes(object, true);
                     if (loadEl) loadEl.classList.add('hidden');
@@ -1434,7 +1482,7 @@
                 let targetHomePos = null;
                 if (st.tareLocked) {
                     targetHomePos = ballStartCenter.clone().add(new THREE.Vector3(0, 0, targetDistCm));
-                    this.targetBallMesh = this.createStyledBall(0x2563eb, 0.32, 0.80);
+                    this.targetBallMesh = this.createSolidBall(0x2563eb);
                     this.targetBallMesh.position.copy(targetHomePos);
                     this.overlayGroup.add(this.targetBallMesh);
                 }
@@ -1446,7 +1494,7 @@
                 const restPos = st.tareLocked
                     ? ballStartCenter.clone().addScaledVector(launchDir, targetDistCm)
                     : ballStartCenter.clone().addScaledVector(launchDir, estDistCm);
-                this.rollingBallMesh = this.createStyledBall(0xef4444, 0.35, 0.85);
+                this.rollingBallMesh = this.createSolidBall(0xdc2626);
                 this.rollingBallMesh.position.copy(restPos);
                 this.overlayGroup.add(this.rollingBallMesh);
 
