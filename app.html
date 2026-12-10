@@ -2,7 +2,7 @@
 <html lang="en" data-theme="light">
 <head>
     <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
     <title>LevelEdge AI</title>
     <script>
         // UPDATE THE VERSION HERE
@@ -24,13 +24,15 @@
     
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link rel="preconnect" href="https://cdn.jsdelivr.net" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600;800&family=JetBrains+Mono:wght@400;700&display=swap" rel="stylesheet">
     <link rel="stylesheet" href="style.css">
     <script src="bleManager.js"></script>
     <script src="nrfSerialDfu.js"></script>
     <script type="module" src="main.js"></script>
     <script src="https://cdn.jsdelivr.net/npm/three@0.128.0/build/three.min.js"></script>
-    <script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/loaders/STLLoader.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/libs/fflate.min.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/loaders/3MFLoader.js"></script>
     <script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/controls/OrbitControls.js"></script>
     <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
     <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
@@ -80,11 +82,10 @@
         <button id="menuToggleBtn" class="icon-btn">
             <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="3" y1="12" x2="21" y2="12"></line><line x1="3" y1="6" x2="21" y2="6"></line><line x1="3" y1="18" x2="21" y2="18"></line></svg>
         </button>
-        <div class="brand flex items-center gap-2">
+        <a href="index.html" class="brand flex items-center gap-2" style="text-decoration: none;" title="LevelEdge AI Home">
             <img src="images/leveledge_logo.svg" alt="LevelEdge AI logo" width="26" height="26" style="display: block;">
             <span class="brand-text">LevelEdge AI</span>
-        </div>
-        <div class="header-right">
+        </a>        <div class="header-right">
             <span id="device-name-display" class="hidden text-accent">--</span>
             
             <button id="powerOffBtn" class="icon-btn hidden" style="color: var(--danger);" title="Power Off Mallet">
@@ -140,19 +141,27 @@
                 <rect x="25" y="70" width="50" height="20" rx="4" fill="currentColor"></rect>
             </svg>
         </button>
-        <button id="openPlayerBtn" class="drawer-btn">Player <span>👤</span></button>
-        <button id="openDisplayBtn" class="drawer-btn">Display & Audio <span>🖥️</span></button>
+        <button id="openPlayerBtn" class="drawer-btn">Player
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/></svg>
+        </button>
+        <button id="openDisplayBtn" class="drawer-btn">Display &amp; Audio
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="3" width="20" height="14" rx="2"/><line x1="8" y1="21" x2="16" y2="21"/><line x1="12" y1="17" x2="12" y2="21"/></svg>
+        </button>
         
         <hr class="divider-sm">
         
-        <button id="openAboutBtn" class="drawer-btn">About LevelEdge <span>ℹ️</span></button>
-        <button id="openAuthBtn" class="drawer-btn" style="margin-top: auto;">Cloud Login <span>☁️</span></button>
+        <button id="openAboutBtn" class="drawer-btn">About LevelEdge
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><line x1="12" y1="16" x2="12" y2="12"/><line x1="12" y1="8" x2="12.01" y2="8"/></svg>
+        </button>
+        <button id="openAuthBtn" class="drawer-btn" style="margin-top: auto;">Cloud Login
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M18 10h-1.26A8 8 0 1 0 9 20h9a5 5 0 0 0 0-10z"/></svg>
+        </button>
     </aside>
 
     <div id="toast-notification" popover="manual">Notification Text</div>
 
     <div id="ui-layer">
-        <div class="instructions">`Version ${APP_VERSION}`</div>
+        <div class="instructions">Version --</div>
     </div>
 
     <div id="game-mode-dashboard" class="hidden flex-col items-center w-full" style="position:fixed; top:60px; height:calc(100dvh - 60px); overflow-y:auto; padding:20px; box-sizing:border-box;">
@@ -202,17 +211,38 @@
         </div>
     </div>
 
-    <div id="playback-panel" class="hidden" style="position: fixed; bottom: 30px; left: 50%; transform: translateX(-50%); z-index: 50; width: 90%; max-width: 350px; background: var(--bg-panel); padding: 15px; border-radius: var(--radius-lg); box-shadow: var(--shadow-lg); border: 1px solid var(--accent-primary);">
-        <div class="text-accent font-800 mb-2" style="font-size: 0.85rem; text-align: center;">REPLAY MONITOR</div>
-        <div class="flex-col gap-2 mb-4">
-            <label id="scrubberLabel" for="replayScrubber" class="font-mono text-muted text-center w-full block" style="font-size: 0.75rem;">Frame: 0 / 0</label>
+    <div id="playback-panel" class="hidden" style="position: fixed; bottom: 30px; left: 50%; transform: translateX(-50%); z-index: 50; width: 90%; max-width: 350px; box-sizing: border-box; background: var(--bg-panel); padding: 14px; border-radius: var(--radius-lg); box-shadow: var(--shadow-lg); border: 1px solid var(--accent-primary);">
+        <div class="flex-col gap-2 mb-3">
+            <label id="scrubberLabel" for="replayScrubber" class="font-mono text-muted text-center w-full block" style="font-size: 0.75rem;">0 / 0</label>
             <input type="range" id="replayScrubber" min="0" value="0" step="1" class="w-full">
         </div>
         <div class="flex gap-2">
-            <button id="pauseBtn" class="drawer-btn flex-1 justify-center p-3">⏸ PAUSE</button>
-            <button id="slowMoBtn" class="drawer-btn flex-1 justify-center p-3">🐌 SLOW</button>
-            <button id="droneReplayBtn" class="drawer-btn flex-1 justify-center p-3">🛸 DRONE</button>
-            <button id="exitReplayBtn" class="btn-primary btn-danger flex-1 p-3">🛑 STOP</button>
+            <button id="pauseBtn" class="drawer-btn flex-1 justify-center p-3" title="Pause / Play" aria-label="Pause or Play">
+                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="6" y="4" width="4" height="16"/><rect x="14" y="4" width="4" height="16"/></svg>
+            </button>
+            <button id="slowMoBtn" class="drawer-btn flex-1 justify-center p-3" title="Toggle Slow Motion (0.25x)" aria-label="Toggle Slow Motion">
+                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></svg>
+            </button>
+            <button id="droneReplayBtn" class="drawer-btn flex-1 justify-center p-3" title="Toggle Drone Follow Camera" aria-label="Toggle Drone Camera">
+                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M23 7l-7 5 7 5V7z"/><rect x="1" y="5" width="15" height="14" rx="2"/></svg>
+            </button>
+            <button id="exitReplayBtn" class="btn-primary btn-danger flex-1 flex items-center justify-center p-3" title="Stop Replay" aria-label="Stop Replay">
+                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="5" y="5" width="14" height="14" rx="2"/></svg>
+            </button>
+        </div>
+    </div>
+    <div id="match-3d-bar" class="hidden" style="position: fixed; bottom: 24px; left: 50%; transform: translateX(-50%); z-index: 50; width: 92%; max-width: 380px; box-sizing: border-box; background: var(--bg-panel); padding: 12px 14px; border-radius: var(--radius-lg); box-shadow: var(--shadow-lg); border: 1px solid var(--accent-primary);">
+        <div class="flex justify-between items-center gap-2 mb-2">
+            <span id="match-3d-title" class="swing-title text-accent" style="font-size: 0.85rem;">STROKE #1</span>
+            <span id="match-3d-sub" class="font-mono text-muted" style="font-size: 0.7rem;">--</span>
+        </div>
+        <div class="flex gap-2">
+            <button id="match3dRollBtn" type="button" class="btn-primary flex-1 flex items-center justify-center gap-1" style="padding: 8px 10px; font-size: 0.78rem; border-radius: 999px;">
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polygon points="5 3 19 12 5 21 5 3"/></svg>
+                <span>Roll Ball</span>
+            </button>
+            <button id="match3dCamBtn" type="button" class="drawer-btn justify-center" style="padding: 8px 12px; font-size: 0.78rem; border-radius: 999px;" title="Cycle Camera Angle">Behind</button>
+            <button id="match3dCloseBtn" type="button" class="btn-primary btn-danger" style="width: auto; padding: 8px 14px; font-size: 0.78rem; border-radius: 999px;">Back</button>
         </div>
     </div>
     <!-- ================================ -->
@@ -220,13 +250,19 @@
     <div id="control-panel">
         <div id="swing-state" class="text-accent text-center font-bold mb-4">MALLET DISCONNECTED<br><span class="small-help text-muted" style="font-size: 0.75rem; font-weight: normal; text-decoration: none;">Ensure Bluetooth is on.</span></div>
         
-        <div id="connect-group" class="flex justify-center w-full mb-2">
-            <button id="connectMalletBtn" class="btn-primary flex-1" style="border-radius: 50px; font-size: 0.75rem; padding: 8px; box-shadow: 0 2px 6px rgba(0,0,0,0.15);">CONNECT MALLET</button>
+        <div id="connect-group" class="flex justify-center w-full">
+            <button id="connectMalletBtn" class="btn-primary dock-btn flex-1">Connect Mallet</button>
         </div>
 
         <div id="ready-group" class="hidden flex justify-center gap-2 w-full">
-            <button id="openTrainerModalBtn" class="btn-primary flex-1" style="border-radius: 50px; font-size: 0.75rem; padding: 8px; box-shadow: 0 2px 6px rgba(0,0,0,0.15);">SWING TRAINER</button>
-            <button id="openMatchModalBtn" class="btn-primary flex-1" style="border-radius: 50px; font-size: 0.75rem; padding: 8px; box-shadow: 0 2px 6px rgba(0,0,0,0.15);">START MATCH</button>
+            <button id="openTrainerModalBtn" class="btn-primary dock-btn flex-1">
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="3"/></svg>
+                <span>Swing Trainer</span>
+            </button>
+            <button id="openMatchModalBtn" class="dock-btn dock-btn-secondary flex-1">
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9H4.5a2.5 2.5 0 0 1 0-5H6"/><path d="M18 9h1.5a2.5 2.5 0 0 0 0-5H18"/><path d="M4 22h16"/><path d="M10 14.66V17c0 .55-.47.98-.97 1.21C7.85 18.75 7 20.24 7 22"/><path d="M14 14.66V17c0 .55.47.98.97 1.21C16.15 18.75 17 20.24 17 22"/><path d="M18 2H6v7a6 6 0 0 0 12 0V2Z"/></svg>
+                <span>Match Mode</span>
+            </button>
         </div>
         
         <div id="live-countdown" class="hidden">0s</div>
@@ -239,8 +275,14 @@
             <div class="feed-header">
                 <span>Swing Log</span>
                 <div class="flex gap-2">
-                    <button id="askAiCoachBtn" class="btn-primary" style="font-size: 0.75rem; padding: 6px 12px; width: auto; text-transform: uppercase;">Ask Nathaniel 🤖</button>
-                    <button id="resetMaxBtn" class="btn-primary btn-danger" style="font-size: 0.75rem; padding: 6px 12px; width: auto; text-transform: uppercase;">Clear Log 🗑️</button>
+                    <button id="askAiCoachBtn" class="btn-primary flex items-center gap-1" style="font-size: 0.75rem; padding: 6px 12px; width: auto; text-transform: uppercase;">
+                        <span>Ask Nathaniel</span>
+                        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l1.9 5.8L20 11l-6.1 2.2L12 19l-1.9-5.8L4 11l6.1-2.2L12 3z"/></svg>
+                    </button>
+                    <button id="resetMaxBtn" class="btn-primary btn-danger flex items-center gap-1" style="font-size: 0.75rem; padding: 6px 12px; width: auto; text-transform: uppercase;">
+                        <span>Clear Log</span>
+                        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/><path d="M10 11v6"/><path d="M14 11v6"/></svg>
+                    </button>
                 </div>
             </div>
             
@@ -828,7 +870,7 @@
             </div>
             <div class="font-800 text-accent mb-4" style="font-size: 1.2rem;">LevelEdge Kinematics</div>
             <div class="font-mono mb-2" style="font-size: 0.9rem;">
-                HTML Version: <span id="version-text" style="cursor: pointer; user-select: none;">`Version ${APP_VERSION}`</span>
+                HTML Version: <span id="version-text" style="cursor: pointer; user-select: none;">--</span>
             </div>
             <div class="font-mono mb-4" style="font-size: 0.9rem;">
                 Firmware: <span id="about-fw-display" class="text-accent">Not Connected</span><br>
@@ -974,7 +1016,8 @@
                 return;
             }
 
-            const sb = window.supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
+            const sb = window.lveSupabase || window.supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
+            window.lveSupabase = sb;
 
             // Redirect back to the landing page if the user signs out while inside the app
             sb.auth.onAuthStateChange((event) => {

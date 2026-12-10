@@ -84,6 +84,16 @@ export function calculatePendulumDelta(fullPeriodSeconds, handleLengthCm) {
     return (r_m * 100.0) - handleLengthCm;
 }
 
+export function calculateBackswingLiftCm(backArcCm, configuredRadiusCm = 127, effectiveRadiusCm = null) {
+    if (backArcCm === null || backArcCm === undefined || !isFinite(backArcCm) || backArcCm <= 0) return null;
+    const cfgR = (isFinite(configuredRadiusCm) && configuredRadiusCm > 20) ? configuredRadiusCm : 127.0;
+    const effR = (effectiveRadiusCm !== null && effectiveRadiusCm !== undefined && isFinite(effectiveRadiusCm) && effectiveRadiusCm > 20)
+        ? effectiveRadiusCm
+        : cfgR;
+    const alphaRad = Math.min(Math.PI, backArcCm / cfgR);
+    return effR * (1.0 - Math.cos(alphaRad));
+}
+
 export function calculateCollisionDeflection(maxTwistDegPerSec, dwellMs, strikeX) {
     if (!dwellMs || dwellMs <= 0) return 0;
     // strikeX > 0 means mallet is Left of ball (ball struck Right half of face) -> twists face Player Right (-)

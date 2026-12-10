@@ -1,11 +1,11 @@
 // cloud.js
-import { difficultyMatrix, getStarRating, getShaftTwist, calculateImpactForce, calculateTrueDwell, calculatePendulumDelta, calculateEstimatedDistance, calculateOffCenterImpact } from './kinematics.js';
+import { difficultyMatrix, getStarRating, getShaftTwist, calculateImpactForce, calculateTrueDwell, calculatePendulumDelta, calculateBackswingLiftCm, calculateEstimatedDistance, calculateOffCenterImpact } from './kinematics.js';
 import { showToast, formatOffset, buildCastRowHTML, formatTargetHitMissHTML } from './utils.js';
 import { updateDashboardData, clearDashboardData } from './dashboard.js';
 
 const SUPABASE_URL = 'https://ymqqthvgfsrdmairukfi.supabase.co';
 const SUPABASE_ANON_KEY = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InltcXF0aHZnZnNyZG1haXJ1a2ZpIiwicm9sZSI6ImFub24iLCJpYXQiOjE3ODM3NjIxMjQsImV4cCI6MjA5OTMzODEyNH0.IXf5VkCCVgBBRzmfD4BLOq_xNEcyhcySmDySq677E-E';
-export const supabaseClient = window.supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
+export const supabaseClient = window.lveSupabase || window.supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
 
 export let currentUser = null;
 export let playerProfile = null;
@@ -889,30 +889,39 @@ export async function fetchCloudMatches() {
         return;
     }
 
+    const escHtml = (str) => String(str || '')
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;');
+
+    const escAttr = (str) => String(str || '')
+        .replace(/\\/g, '\\\\')
+        .replace(/'/g, "\\'")
+        .replace(/"/g, '&quot;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/\r?\n/g, ' ');
+
     loadedCloudMatches.clear();
-    container.innerHTML = '';
+    const matchChunks = [];
     matches.forEach(m => {
         loadedCloudMatches.set(m.id, m);
         let matchDate = new Date(m.match_time_id * 1000).toLocaleString([], { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' });
-        let locStr = m.location ? m.location : 'Untitled Match';
-        let oppStr = m.opponent ? `<br><span class="text-muted small-help">vs. ${m.opponent}</span>` : '';
+        let locStr = m.location ? escHtml(m.location) : 'Untitled Match';
+        let oppStr = m.opponent ? `<br><span class="text-muted small-help">vs. ${escHtml(m.opponent)}</span>` : '';
 
         const vis = m.visibility || 'private';
         const visLabel = vis === 'public' ? '🌐 Public' : (vis === 'unlisted' ? '🔗 Unlisted' : '🔒 Private');
         const livePill = m.is_live ? `<span class="text-danger font-bold" style="font-size:0.7rem; margin-left:6px;">● LIVE</span>` : '';
         const copyBtn = (vis !== 'private' && m.share_slug)
-            ? `<button class="icon-btn" style="display:inline-block; padding:2px; margin-left:4px; opacity:0.8;" title="Copy Live Link" onclick="event.stopPropagation(); window.copyMatchLiveLink('${m.share_slug}')">🔗</button>`
+            ? `<button class="icon-btn" style="display:inline-block; padding:2px; margin-left:4px; opacity:0.8;" title="Copy Live Link" onclick="event.stopPropagation(); window.copyMatchLiveLink('${escAttr(m.share_slug)}')">🔗</button>`
             : '';
 
-        const escAttr = (str) => String(str || '')
-            .replace(/\\/g, '\\\\')
-            .replace(/'/g, "\\'")
-            .replace(/"/g, '&quot;')
-            .replace(/\r?\n/g, ' ');
-        let editArgs = `'${m.id}', '${escAttr(m.location)}', '${escAttr(m.opponent)}', '${escAttr(m.event_type)}', ${m.lawn_speed}, '${escAttr(m.notes)}'`;
+        let editArgs = `'${escAttr(m.id)}', '${escAttr(m.location)}', '${escAttr(m.opponent)}', '${escAttr(m.event_type)}', ${m.lawn_speed}, '${escAttr(m.notes)}'`;
 
-        container.innerHTML += `
-            <div class="history-card" style="cursor: pointer; transition: 0.2s;" onclick="fetchCloudStrikes('${m.id}', ${m.mallet_mass}, ${m.lawn_speed}, '${matchDate}')">
+        matchChunks.push(`
+            <div class="history-card" style="cursor: pointer; transition: 0.2s;" onclick="fetchCloudStrikes('${escAttr(m.id)}', ${m.mallet_mass}, ${m.lawn_speed}, '${escAttr(matchDate)}')">
                 <div class="card-header" style="border-bottom: none; margin-bottom: 0; padding-bottom: 0;">
                     <div>
                         <span class="swing-title">${locStr}</span>${livePill}
@@ -925,8 +934,9 @@ export async function fetchCloudMatches() {
                         <span class="text-accent font-bold" style="font-size: 0.8rem;">Lawn: ${m.lawn_speed}</span>
                     </div>
                 </div>
-            </div>`;
+            </div>`);
     });
+    container.innerHTML = matchChunks.join('');
 }
 
 export async function fetchCloudStrikes(matchUUID, mMass, mSpeed, mDate) {
@@ -1039,9 +1049,9 @@ export async function fetchCloudStrikes(matchUUID, mMass, mSpeed, mDate) {
             : 'N/A';
 
         const downVal = s.downward_swing_time || 0;
-        const handleLen = parseFloat(document.getElementById('handleLengthInput')?.value) || activeMallet?.handle_length_cm || 91.4;
-        const dsPDelta = downVal > 0 ? calculatePendulumDelta(4.0 * (downVal / 1000.0), handleLen) : null;
-        const dsPDeltaHtml = dsPDelta !== null ? formatOffset(dsPDelta) : 'N/A';
+        const cfgRadiusCm = parseFloat(document.getElementById('radiusInput')?.value) || 127;
+        const backLiftCm = calculateBackswingLiftCm(s.back_arc_cm, cfgRadiusCm, s.dyn_radius_cm);
+        const backLiftStr = backLiftCm !== null ? `${Math.round(backLiftCm)} cm` : '--';
 
         const forceN = calculateImpactForce(speedMps, massKg);
         const forceStr = `${(forceN / 1000).toFixed(2)} kN`;
@@ -1058,39 +1068,61 @@ export async function fetchCloudStrikes(matchUUID, mMass, mSpeed, mDate) {
         const offsetStr = `+${mins}:${String(secs).padStart(2, '0')}`;
 
         detailsHTML += `
-            <div class="history-card flat-card">
+            <div class="history-card flat-card match-stroke-card" data-stroke-idx="${idx}" style="cursor: pointer; transition: border-color 0.15s, background 0.15s;">
                 <div class="card-header">
                     <div><span class="swing-title">STROKE ${idx + 1}</span> &nbsp;${gradeBadge}</div>
-                    <div class="text-right">
+                    <div class="flex items-center gap-2">
+                        <span class="font-mono text-accent" style="font-size: 0.68rem; font-weight: 700;">3D ↗</span>
                         <span class="swing-time">${offsetStr}</span>
                     </div>
                 </div>
-                <div class="card-basic-stats">
+                <div class="card-basic-stats" style="margin-bottom: 4px;">
                     <div class="stat-block"><span class="stat-lbl">Speed</span><span class="stat-val">${speedStr}</span></div>
                     <div class="stat-block"><span class="stat-lbl">Est Dist</span><span class="stat-val text-accent">${estDist.toFixed(1)} m</span></div>
-                    <div class="stat-block"><span class="stat-lbl">Impact</span><span class="stat-val text-warning">${impactStr}</span></div>
+                    <div class="stat-block"><span class="stat-lbl">Impact</span><span class="adv-val text-warning">${impactStr}</span></div>
                 </div>
-                <details class="advanced-metrics" style="margin-bottom: 0;">
-                    <summary>Strike Kinematics</summary>
-                    <div class="mt-4">
-                        <div class="adv-row"><span>Face Angle</span><span class="adv-val">${tareLocked ? fmtSignedDeg(faceVal) : '--'}</span></div>
-                        <div class="adv-row"><span>Downswing Twist</span><span class="adv-val">${fmtSignedDeg(dsTwistVal)}</span></div>
-                        <div class="adv-row"><span>Deviation (σ)</span><span class="adv-val">${tareLocked ? fmtSignedDeg(launchDevVal) : '--'}</span></div>
-                        <div class="adv-row"><span>Deflection</span><span class="adv-val text-warning">${fmtSignedDeg(deflVal)}</span></div>
-                        <div class="adv-row"><span>Strike Angle (AoA)</span><span class="adv-val">${aoaStr}</span></div>
-                        <div class="adv-row"><span>Shaft Lean</span><span class="adv-val">${leanStr}</span></div>
-                        <div class="adv-row"><span>Pre-Impact Accel</span><span class="adv-val">${decelHtml}</span></div>
-                        <div class="adv-row"><span>Backswing Arc</span><span class="adv-val">${backArcStr}</span></div>
-                        <div class="adv-row"><span>Downswing Time</span><span class="adv-val">${downVal ? downVal + ' ms' : '--'}</span></div>
-                        <div class="adv-row"><span>Strike PΔ</span><span class="adv-val">${dsPDeltaHtml}</span></div>
-                        <div class="adv-row"><span>Swing Radius</span><span class="adv-val">${radStr}</span></div>
-                        <div class="adv-row"><span>Impact Force</span><span class="adv-val">${forceStr}</span></div>
+                <details class="more-metrics">
+                    <summary>More</summary>
+                    <div class="card-basic-stats">
+                        <div class="stat-block"><span class="stat-lbl">Face Angle</span><span class="stat-val">${tareLocked ? fmtSignedDeg(faceVal) : '--'}</span></div>
+                        <div class="stat-block"><span class="stat-lbl">Downswing Twist</span><span class="stat-val">${fmtSignedDeg(dsTwistVal)}</span></div>
+                        <div class="stat-block"><span class="stat-lbl">Deviation (σ)</span><span class="stat-val">${tareLocked ? fmtSignedDeg(launchDevVal) : '--'}</span></div>
+                        <div class="stat-block"><span class="stat-lbl">Strike Angle</span><span class="stat-val text-accent">${aoaStr}</span></div>
+                        <div class="stat-block"><span class="stat-lbl">Lean Angle</span><span class="stat-val text-warning">${leanStr}</span></div>
+                        <div class="stat-block"><span class="stat-lbl">Deflection</span><span class="stat-val text-warning">${fmtSignedDeg(deflVal)}</span></div>
+                        <div class="stat-block"><span class="stat-lbl">Accel</span><span class="stat-val">${decelHtml}</span></div>
+                        <div class="stat-block"><span class="stat-lbl">Downswing</span><span class="stat-val">${downVal ? downVal + ' ms' : '--'}</span></div>
+                        <div class="stat-block"><span class="stat-lbl">Impact Force</span><span class="stat-val">${forceStr}</span></div>
+                        <div class="stat-block"><span class="stat-lbl">Backswing Arc</span><span class="stat-val">${backArcStr}</span></div>
+                        <div class="stat-block"><span class="stat-lbl">Backswing Lift</span><span class="stat-val">${backLiftStr}</span></div>
+                        <div class="stat-block"><span class="stat-lbl">Swing Radius</span><span class="stat-val">${radStr}</span></div>
                     </div>
                 </details>
             </div>`;
     });
     detailsHTML += `</div></div>`;
     container.innerHTML = detailsHTML;
+
+    container.querySelectorAll('.match-stroke-card').forEach(card => {
+        card.addEventListener('click', (e) => {
+            if (e.target.closest('summary, button, a, input, select')) return;
+            const idx = parseInt(card.getAttribute('data-stroke-idx'), 10);
+            if (isNaN(idx) || !strikes[idx]) return;
+
+            container.querySelectorAll('.match-stroke-card.active-cast-row').forEach(el => el.classList.remove('active-cast-row'));
+            card.classList.add('active-cast-row');
+
+            if (typeof window.inspectMatchStrike === 'function') {
+                window.inspectMatchStrike(strikes[idx], {
+                    strokeNum: idx + 1,
+                    targetDistM: matchInfo.target_dist_m || 10.0,
+                    lawnSpeed: lawnVal,
+                    massG: massG,
+                    fromLiveDashboard: false
+                });
+            }
+        });
+    });
 
     const askMatchBtn = document.getElementById('askNathanielMatchBtn');
     if (askMatchBtn) {
@@ -1420,6 +1452,7 @@ export async function fetchCloudTraining() {
         };
 
         const mappedSessions = {};
+        const sessionChunks = [];
 
         sessionOrder.forEach((sId, sIdx) => {
             let sessionCasts = sessions[sId];
@@ -1488,7 +1521,7 @@ export async function fetchCloudTraining() {
                     .replace(`data-swing-index="${sIdx}"`, `data-cloud-swing-id="${sId}"`);
             }).join('');
 
-            container.innerHTML += `
+            sessionChunks.push(`
                 <div class="history-card">
                     <div class="card-header" style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 6px;">
                         <div class="flex items-center gap-2">
@@ -1507,8 +1540,9 @@ export async function fetchCloudTraining() {
                     <div id="cloud-swing-header-${sId}" class="mt-3">
                         ${buildCloudMetricsHeaderHTML(displayCast, false)}
                     </div>
-                </div>`;
+                </div>`);
         });
+        container.innerHTML = sessionChunks.join('');
 
         container.querySelectorAll('.expand-icon').forEach(el => el.style.display = 'none');
         container.querySelectorAll('.cast-details').forEach(el => {

@@ -2,12 +2,13 @@
 <html lang="en" data-theme="light">
 <head>
     <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>LevelEdge Live — Match Observer</title>
     <link rel="icon" href="images/leveledge_icon.svg" type="image/svg+xml">
     <link rel="apple-touch-icon" href="images/leveledge_icon.svg">
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link rel="preconnect" href="https://cdn.jsdelivr.net" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600;800&family=JetBrains+Mono:wght@400;700&display=swap" rel="stylesheet">
     <link rel="stylesheet" href="style.css">
     <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
@@ -230,7 +231,7 @@
 <body>
 
     <header id="live-top-bar">
-        <a href="live.html" id="brandHomeLink" class="brand flex items-center gap-2" style="text-decoration: none;">
+        <a href="index.html" id="brandHomeLink" class="brand flex items-center gap-2" style="text-decoration: none;" title="LevelEdge AI Home">
             <img src="images/leveledge_logo.svg" alt="LevelEdge AI logo" width="26" height="26" style="display: block;">
             <span>LevelEdge <span class="text-accent">Live</span></span>
         </a>
@@ -349,6 +350,7 @@
                         <span id="viewer-3d-stroke-lbl" class="font-mono text-muted" style="font-size: 0.74rem;">--</span>
                     </div>
                     <div class="flex items-center gap-2">
+                        <button type="button" id="roll3dBtn" class="cam-btn" style="border-color: var(--accent-primary); color: var(--accent-primary);">▶ Replay</button>
                         <button type="button" class="cam-btn active" data-cam="behind">Behind</button>
                         <button type="button" class="cam-btn" data-cam="side">Side</button>
                         <button type="button" class="cam-btn" data-cam="top">Top</button>
@@ -358,10 +360,11 @@
                 <div id="viewer-3d-canvas-wrap">
                     <div id="viewer-3d-loading" class="viewer-3d-loading">Loading 3D impact viewer...</div>
                     <div class="viewer-3d-legend">
-                        <span><strong style="color:#10b981;">━━</strong> Aim Line</span>
+                        <span><strong style="color:#10b981;">━━</strong> Aim / Downswing</span>
                         <span><strong style="color:#ef4444;">━━</strong> Ball Launch</span>
                         <span><strong style="color:#f59e0b;">●</strong> Impact Point</span>
                         <span><strong style="color:#38bdf8;">□</strong> Address Ref</span>
+                        <span style="opacity:0.7;">(Reconstructed Swing)</span>
                     </div>
                 </div>
             </div>
@@ -394,7 +397,7 @@
             calculateTrueDwell,
             calculateOffCenterImpact,
             calculateImpactForce,
-            calculatePendulumDelta
+            calculateBackswingLiftCm
         } from './kinematics.js';
 
         const SUPABASE_URL = 'https://ymqqthvgfsrdmairukfi.supabase.co';
@@ -409,6 +412,7 @@
         let dirChannel = null;
         let fallbackPollTimer = null;
         let rtSubscribed = false;
+        let viewer3D = null;
 
         // --- Theme Handling ---
         const themeToggleBtn = document.getElementById('themeToggleBtn');
@@ -416,7 +420,7 @@
             document.documentElement.setAttribute('data-theme', theme);
             localStorage.setItem('LVE_ObserverTheme', theme);
             if (themeToggleBtn) themeToggleBtn.innerText = theme === 'dark' ? '☀️' : '🌙';
-            if (viewer3D.scene) {
+            if (viewer3D?.scene) {
                 viewer3D.scene.background = new window.THREE.Color(theme === 'dark' ? 0x0f172a : 0xe2e8f0);
             }
         }
@@ -435,15 +439,20 @@
                 .replace(/"/g, '&quot;');
         }
 
+        let toastHideTimer = null;
+        let toastPopoverTimer = null;
+
         function showToast(msg) {
             const el = document.getElementById('toast-notification');
             if (!el) return;
+            clearTimeout(toastHideTimer);
+            clearTimeout(toastPopoverTimer);
             el.innerText = msg;
             try { el.showPopover(); } catch (e) {}
             el.classList.add('show');
-            setTimeout(() => {
+            toastHideTimer = setTimeout(() => {
                 el.classList.remove('show');
-                setTimeout(() => { try { el.hidePopover(); } catch (e) {} }, 300);
+                toastPopoverTimer = setTimeout(() => { try { el.hidePopover(); } catch (e) {} }, 300);
             }, 2800);
         }
 
@@ -505,8 +514,9 @@
             const accelPct = (s.decel_factor !== null && s.decel_factor !== undefined) ? Number(s.decel_factor) : null;
             const radiusCm = (s.dyn_radius_cm !== null && s.dyn_radius_cm !== undefined) ? Number(s.dyn_radius_cm) : null;
             const backArcCm = (s.back_arc_cm !== null && s.back_arc_cm !== undefined) ? Number(s.back_arc_cm) : null;
+            const backLiftCm = calculateBackswingLiftCm(backArcCm, 127, radiusCm);
+            const backMs = Number(s.backswing_time_ms) || 0;
             const downMs = Number(s.downward_swing_time) || 0;
-            const pDeltaCm = downMs > 0 ? calculatePendulumDelta(4.0 * (downMs / 1000.0), handleLenCm) : null;
             const forceKn = calculateImpactForce(speedMps, massKg) / 1000.0;
 
             return {
@@ -534,8 +544,9 @@
                 accelPct,
                 radiusCm,
                 backArcCm,
+                backLiftCm,
+                backMs,
                 downMs,
-                pDeltaCm,
                 forceKn,
                 faultDetected: !!s.fault_detected,
                 isGood: s.is_good_strike === true,
@@ -597,12 +608,6 @@
             else { close3DViewer(); loadDirectoryView(); }
         });
 
-        document.getElementById('brandHomeLink').addEventListener('click', (e) => {
-            if (getSlugFromUrl()) {
-                e.preventDefault();
-                navigateToDirectory(true);
-            }
-        });
         document.getElementById('backToDirBtn').addEventListener('click', () => navigateToDirectory(true));
         document.getElementById('errorBackBtn').addEventListener('click', () => navigateToDirectory(true));
         document.getElementById('refreshDirBtn').addEventListener('click', () => loadDirectoryView());
@@ -902,30 +907,31 @@
                 ? `<span style="color:${st.accelPct > 0 ? 'var(--success)' : (st.accelPct < 0 ? 'var(--danger)' : 'var(--text-main)')};">${st.accelPct > 0 ? '+' : ''}${Math.round(st.accelPct)}%</span>`
                 : '--';
 
+            const backLiftStr = st.backLiftCm !== null
+                ? `${Math.round(st.backLiftCm)} cm`
+                : '--';
+
             bodyEl.innerHTML = `
-                <div class="card-basic-stats" style="margin-bottom: 6px;">
+                <div class="card-basic-stats" style="margin-bottom: 4px;">
                     <div class="stat-block"><span class="stat-lbl">Speed</span><span class="stat-val">${st.speedKph.toFixed(1)} kph</span></div>
                     <div class="stat-block"><span class="stat-lbl">Est Dist</span><span class="stat-val text-accent">${st.estDistM.toFixed(1)} m</span></div>
-                    <div class="stat-block"><span class="stat-lbl">Impact</span><span class="stat-val text-warning">${st.impactStr}</span></div>
+                    <div class="stat-block"><span class="stat-lbl">Impact</span><span class="adv-val text-warning">${st.impactStr}</span></div>
                 </div>
-                <div class="card-basic-stats" style="margin-bottom: 6px;">
-                    <div class="stat-block"><span class="stat-lbl">Face Angle</span><span class="stat-val">${st.tareLocked ? fmtSignedDeg(st.faceAngleDeg) : '--'}</span></div>
-                    <div class="stat-block"><span class="stat-lbl">Downswing Twist</span><span class="stat-val">${fmtSignedDeg(st.downswingTwistDeg)}</span></div>
-                    <div class="stat-block"><span class="stat-lbl">Deviation (σ)</span><span class="stat-val">${st.tareLocked ? fmtSignedDeg(st.launchDevDeg) : '--'}</span></div>
-                </div>
-                <div class="card-basic-stats" style="margin-bottom: 0;">
-                    <div class="stat-block"><span class="stat-lbl">Deflection</span><span class="stat-val text-warning">${fmtSignedDeg(st.deflDeg)}</span></div>
-                    <div class="stat-block"><span class="stat-lbl">Strike Angle</span><span class="stat-val">${st.aoaStr}</span></div>
-                    <div class="stat-block"><span class="stat-lbl">Shaft Lean</span><span class="stat-val">${st.leanStr}</span></div>
-                    <div class="stat-block"><span class="stat-lbl">Pre-Impact Accel</span><span class="stat-val">${accelHtml}</span></div>
-                    <div class="stat-block"><span class="stat-lbl">Swing Radius</span><span class="stat-val">${st.radiusCm ? Math.round(st.radiusCm) + ' cm' : '--'}</span></div>
-                </div>
-                <details class="more-metrics" style="margin-top: 8px;">
-                    <summary>More Kinematics</summary>
+                <details class="more-metrics" open>
+                    <summary>More</summary>
                     <div class="card-basic-stats">
-                        <div class="stat-block"><span class="stat-lbl">Backswing Arc</span><span class="stat-val">${st.backArcCm ? Math.round(st.backArcCm) + ' cm' : '--'}</span></div>
+                        <div class="stat-block"><span class="stat-lbl">Face Angle</span><span class="stat-val">${st.tareLocked ? fmtSignedDeg(st.faceAngleDeg) : '--'}</span></div>
+                        <div class="stat-block"><span class="stat-lbl">Downswing Twist</span><span class="stat-val">${fmtSignedDeg(st.downswingTwistDeg)}</span></div>
+                        <div class="stat-block"><span class="stat-lbl">Deviation (σ)</span><span class="stat-val">${st.tareLocked ? fmtSignedDeg(st.launchDevDeg) : '--'}</span></div>
+                        <div class="stat-block"><span class="stat-lbl">Strike Angle</span><span class="stat-val text-accent">${st.aoaStr}</span></div>
+                        <div class="stat-block"><span class="stat-lbl">Lean Angle</span><span class="stat-val text-warning">${st.leanStr}</span></div>
+                        <div class="stat-block"><span class="stat-lbl">Deflection</span><span class="stat-val text-warning">${fmtSignedDeg(st.deflDeg)}</span></div>
+                        <div class="stat-block"><span class="stat-lbl">Accel</span><span class="stat-val">${accelHtml}</span></div>
                         <div class="stat-block"><span class="stat-lbl">Downswing</span><span class="stat-val">${st.downMs ? st.downMs + ' ms' : '--'}</span></div>
                         <div class="stat-block"><span class="stat-lbl">Impact Force</span><span class="stat-val">${st.forceKn.toFixed(2)} kN</span></div>
+                        <div class="stat-block"><span class="stat-lbl">Backswing Arc</span><span class="stat-val">${st.backArcCm ? Math.round(st.backArcCm) + ' cm' : '--'}</span></div>
+                        <div class="stat-block"><span class="stat-lbl">Backswing Lift</span><span class="stat-val">${backLiftStr}</span></div>
+                        <div class="stat-block"><span class="stat-lbl">Swing Radius</span><span class="stat-val">${st.radiusCm ? Math.round(st.radiusCm) + ' cm' : '--'}</span></div>
                     </div>
                 </details>
             `;
@@ -953,7 +959,10 @@
                             <span class="swing-title">STROKE #${st.strokeNum}</span>
                             <span style="font-size: 0.72rem; margin-left: 6px;">${badgeHtml(st)}</span>
                         </div>
-                        <span class="swing-time">${fmtElapsed(st.elapsedSec)}</span>
+                        <div class="flex items-center gap-2">
+                            <span class="font-mono text-accent" style="font-size: 0.68rem; font-weight: 700;">3D ↗</span>
+                            <span class="swing-time">${fmtElapsed(st.elapsedSec)}</span>
+                        </div>
                     </div>
                     <div class="feed-mini-grid">
                         <div><span class="text-muted">Spd:</span> <strong>${st.speedKph.toFixed(1)}</strong></div>
@@ -971,6 +980,7 @@
                     const latestId = parsedAsc[parsedAsc.length - 1]?.id;
                     selectedStrokeId = (id === latestId) ? null : id;
                     renderAllMatchData(false);
+                    open3DViewerForActive(true);
                 });
             });
         }
@@ -1009,7 +1019,7 @@
             });
         }
 
-        const viewer3D = {
+        viewer3D = {
             open: false,
             initialized: false,
             loading: false,
@@ -1018,14 +1028,114 @@
             renderer: null,
             controls: null,
             animId: null,
+            lastTickMs: 0,
             malletGroup: null,
             ghostGroup: null,
             ballMesh: null,
             contactDot: null,
-            launchLine: null,
+            overlayGroup: null,
+            targetBallMesh: null,
+            rollingBallMesh: null,
+            launchLineMesh: null,
+            swingState: null,
+            rollState: null,
+            particles: [],
+            droneActive: false,
+            savedCamPos: null,
+            savedTarget: null,
+            activePreset: 'behind',
             pendingStroke: null,
+            activeStrokeCtx: null,
             headLen: 27.6,
             faceWid: 6.0,
+
+            createStyledBall(colorHex, coreOpacity = 0.28, wireOpacity = 0.72) {
+                const THREE = window.THREE;
+                const ballR = 4.6;
+                const g = new THREE.Group();
+                g.add(new THREE.Mesh(
+                    new THREE.SphereGeometry(ballR, 20, 14),
+                    new THREE.MeshStandardMaterial({ color: colorHex, transparent: true, opacity: coreOpacity, roughness: 0.3, metalness: 0.1 })
+                ));
+                g.add(new THREE.Mesh(
+                    new THREE.SphereGeometry(ballR + 0.05, 14, 10),
+                    new THREE.MeshBasicMaterial({ color: colorHex, wireframe: true, transparent: true, opacity: wireOpacity })
+                ));
+                return g;
+            },
+
+            createDashedLine(startPos, endPos, colorHex, radius = 0.25, dashSize = 4.5, gapSize = 2.5, opacity = 0.85) {
+                const THREE = window.THREE;
+                const dir = new THREE.Vector3().subVectors(endPos, startPos);
+                const totalLen = dir.length();
+                if (totalLen < 0.01) dir.set(0, 0, 1);
+                else dir.divideScalar(totalLen);
+
+                const step = dashSize + gapSize;
+                const count = Math.max(1, Math.floor((totalLen + gapSize) / step));
+                const geo = new THREE.CylinderGeometry(radius, radius, dashSize, 6);
+                const mat = new THREE.MeshBasicMaterial({ color: colorHex, transparent: true, opacity });
+                const inst = new THREE.InstancedMesh(geo, mat, count);
+
+                const quat = new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 1, 0), dir);
+                const scale = new THREE.Vector3(1, 1, 1);
+                const pos = new THREE.Vector3();
+                const mat4 = new THREE.Matrix4();
+
+                for (let i = 0; i < count; i++) {
+                    const remain = totalLen - i * step;
+                    if (remain <= 0.05) {
+                        scale.set(0, 0, 0);
+                        pos.copy(startPos);
+                    } else {
+                        const segLen = Math.min(dashSize, remain);
+                        scale.set(1, segLen / dashSize, 1);
+                        pos.copy(startPos).addScaledVector(dir, i * step + segLen * 0.5);
+                    }
+                    mat4.compose(pos, quat, scale);
+                    inst.setMatrixAt(i, mat4);
+                }
+                inst.instanceMatrix.needsUpdate = true;
+                inst.frustumCulled = false;
+                return inst;
+            },
+
+            disposeObj(obj) {
+                if (!obj) return;
+                obj.traverse((child) => {
+                    if (child.geometry) child.geometry.dispose();
+                    if (child.material) {
+                        if (Array.isArray(child.material)) child.material.forEach(m => m.dispose());
+                        else child.material.dispose();
+                    }
+                });
+            },
+
+            clearParticles() {
+                this.particles.forEach(p => {
+                    this.scene?.remove(p.mesh);
+                    this.disposeObj(p.mesh);
+                });
+                this.particles = [];
+            },
+
+            clearDynamicOverlays() {
+                this.swingState = null;
+                this.rollState = null;
+                this.droneActive = false;
+                if (this.contactDot) this.contactDot.visible = true;
+                this.clearParticles();
+                if (this.overlayGroup) {
+                    while (this.overlayGroup.children.length > 0) {
+                        const child = this.overlayGroup.children.pop();
+                        this.overlayGroup.remove(child);
+                        this.disposeObj(child);
+                    }
+                }
+                this.targetBallMesh = null;
+                this.rollingBallMesh = null;
+                this.launchLineMesh = null;
+            },
 
             async ensureInit() {
                 if (this.initialized || this.loading) return;
@@ -1035,7 +1145,8 @@
 
                 try {
                     await loadScriptOnce('https://cdn.jsdelivr.net/npm/three@0.128.0/build/three.min.js');
-                    await loadScriptOnce('https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/loaders/STLLoader.js');
+                    await loadScriptOnce('https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/libs/fflate.min.js');
+                    await loadScriptOnce('https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/loaders/3MFLoader.js');
                     await loadScriptOnce('https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/controls/OrbitControls.js');
 
                     const THREE = window.THREE;
@@ -1047,59 +1158,45 @@
                     const isDark = document.documentElement.getAttribute('data-theme') === 'dark';
                     this.scene.background = new THREE.Color(isDark ? 0x0f172a : 0xe2e8f0);
 
-                    this.camera = new THREE.PerspectiveCamera(48, w / h, 0.5, 1000);
+                    this.camera = new THREE.PerspectiveCamera(48, w / h, 0.5, 5000);
                     this.renderer = new THREE.WebGLRenderer({ antialias: true });
                     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
                     this.renderer.setSize(w, h);
+                    this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
+                    this.renderer.toneMappingExposure = 1.05;
                     wrap.insertBefore(this.renderer.domElement, wrap.firstChild);
 
                     this.controls = new THREE.OrbitControls(this.camera, this.renderer.domElement);
                     this.controls.enableDamping = true;
+                    this.controls.addEventListener('start', () => { this.droneActive = false; });
 
                     // Lighting
                     const hemi = new THREE.HemisphereLight(0xffffff, 0x444444, 1.2);
-                    hemi.position.set(0, 60, 0);
+                    hemi.position.set(0, 80, 0);
                     this.scene.add(hemi);
-                    this.scene.add(new THREE.AmbientLight(0xffffff, 0.55));
-                    const dir = new THREE.DirectionalLight(0xffffff, 0.75);
-                    dir.position.set(30, 60, -40);
-                    this.scene.add(dir);
+                    this.scene.add(new THREE.AmbientLight(0xffffff, 0.35));
+                    const keyLight = new THREE.DirectionalLight(0xffffff, 0.95);
+                    keyLight.position.set(60, 140, 80);
+                    this.scene.add(keyLight);
+                    const rimLight = new THREE.DirectionalLight(0xbae6fd, 0.45);
+                    rimLight.position.set(-70, 50, -90);
+                    this.scene.add(rimLight);
 
                     // Lawn floor grid (y = 0)
-                    const grid = new THREE.GridHelper(120, 24, 0x38bdf8, 0x94a3b8);
+                    const grid = new THREE.GridHelper(240, 48, 0x38bdf8, 0x94a3b8);
                     grid.material.transparent = true;
-                    grid.material.opacity = 0.35;
+                    grid.material.opacity = 0.32;
+                    grid.position.set(0, 0, 50);
                     this.scene.add(grid);
 
                     const halfLen = this.headLen / 2.0;
                     const ballR = 4.6;
                     const ballCenterZ = halfLen + ballR;
 
-                    // Green Swing Path reference line (+Z)
-                    const pathGeo = new THREE.BufferGeometry().setFromPoints([
-                        new THREE.Vector3(0, 0.3, -25),
-                        new THREE.Vector3(0, 0.3, 85)
-                    ]);
-                    const pathLine = new THREE.Line(
-                        pathGeo,
-                        new THREE.LineDashedMaterial({ color: 0x10b981, dashSize: 3, gapSize: 2, transparent: true, opacity: 0.85 })
-                    );
-                    pathLine.computeLineDistances();
-                    this.scene.add(pathLine);
-
-                    // Stationary croquet ball at impact
-                    const ballGroup = new THREE.Group();
-                    ballGroup.position.set(0, ballR, ballCenterZ);
-                    ballGroup.add(new THREE.Mesh(
-                        new THREE.SphereGeometry(ballR, 20, 14),
-                        new THREE.MeshStandardMaterial({ color: 0x0284c7, transparent: true, opacity: 0.22, roughness: 0.3 })
-                    ));
-                    ballGroup.add(new THREE.Mesh(
-                        new THREE.SphereGeometry(ballR + 0.05, 14, 10),
-                        new THREE.MeshBasicMaterial({ color: 0x0284c7, wireframe: true, transparent: true, opacity: 0.65 })
-                    ));
-                    this.ballMesh = ballGroup;
-                    this.scene.add(ballGroup);
+                    // Stationary Red Striker Ball at address
+                    this.ballMesh = this.createStyledBall(0xef4444, 0.22, 0.65);
+                    this.ballMesh.position.set(0, ballR, ballCenterZ);
+                    this.scene.add(this.ballMesh);
 
                     // Amber impact contact marker dot on face
                     this.contactDot = new THREE.Mesh(
@@ -1109,25 +1206,17 @@
                     this.contactDot.position.set(0, 3.6, halfLen);
                     this.scene.add(this.contactDot);
 
-                    // Red ball launch vector
-                    const launchGeo = new THREE.BufferGeometry().setFromPoints([
-                        new THREE.Vector3(0, ballR, ballCenterZ),
-                        new THREE.Vector3(0, ballR, ballCenterZ + 70)
-                    ]);
-                    this.launchLine = new THREE.Line(
-                        launchGeo,
-                        new THREE.LineDashedMaterial({ color: 0xef4444, dashSize: 3, gapSize: 2 })
-                    );
-                    this.launchLine.computeLineDistances();
-                    this.scene.add(this.launchLine);
+                    // Per-stroke dynamic overlays (downswing arc, dashed aim/launch lines, target & rolling balls)
+                    this.overlayGroup = new THREE.Group();
+                    this.scene.add(this.overlayGroup);
 
-                    // Mallet & Ghost square reference groups
+                    // Mallet & Ghost square reference groups (aligned to 4.6cm ball equator; sole hovers 1.6cm above y = 0 lawn)
                     this.malletGroup = new THREE.Group();
-                    this.malletGroup.position.set(0, this.faceWid / 2.0 + 0.6, 0);
+                    this.malletGroup.position.set(0, ballR, 0);
                     this.scene.add(this.malletGroup);
 
                     this.ghostGroup = new THREE.Group();
-                    this.ghostGroup.position.set(0, this.faceWid / 2.0 + 0.6, 0);
+                    this.ghostGroup.position.set(0, ballR, 0);
                     this.scene.add(this.ghostGroup);
 
                     this.loadMalletGeometry();
@@ -1157,28 +1246,47 @@
                     if (loadEl) loadEl.classList.add('hidden');
                 };
 
-                const loader = new THREE.STLLoader();
-                loader.load('./model.stl', (geometry) => {
-                    geometry.center();
-                    geometry.computeVertexNormals();
-                    this.attachMalletMeshes(geometry, true);
+                const loader = new THREE.ThreeMFLoader();
+                loader.load('./model.3mf', (object) => {
+                    this.attachMalletMeshes(object, true);
                     if (loadEl) loadEl.classList.add('hidden');
                 }, undefined, buildFallback);
             },
 
-            attachMalletMeshes(geometry, isStl) {
+            attachMalletMeshes(source, is3mf) {
                 const THREE = window.THREE;
                 const mat = new THREE.MeshStandardMaterial({ color: 0x94a3b8, metalness: 0.55, roughness: 0.35 });
-                const head = new THREE.Mesh(geometry, mat);
-
-                const edgesGeo = new THREE.EdgesGeometry(geometry, 15);
                 const ghostMat = new THREE.LineBasicMaterial({ color: 0x38bdf8, transparent: true, opacity: 0.32 });
-                const ghostHead = new THREE.LineSegments(edgesGeo, ghostMat);
 
-                if (isStl) {
-                    geometry.computeBoundingBox();
+                let head;
+                let ghostHead;
+
+                if (is3mf) {
+                    source.updateMatrixWorld(true);
+                    const box = new THREE.Box3().setFromObject(source);
+                    const center = new THREE.Vector3();
                     const size = new THREE.Vector3();
-                    geometry.boundingBox.getSize(size);
+                    box.getCenter(center);
+                    box.getSize(size);
+
+                    source.position.sub(center);
+                    head = new THREE.Group();
+                    head.add(source);
+                    head.updateMatrixWorld(true);
+
+                    ghostHead = new THREE.Group();
+                    source.traverse((child) => {
+                        if (child.isMesh) {
+                            child.geometry.computeVertexNormals();
+                            const edges = new THREE.LineSegments(
+                                new THREE.EdgesGeometry(child.geometry, 15),
+                                ghostMat
+                            );
+                            edges.applyMatrix4(child.matrixWorld);
+                            ghostHead.add(edges);
+                        }
+                    });
+
                     const sx = this.headLen / size.x;
                     const sy = this.faceWid / size.y;
                     const sz = this.faceWid / size.z;
@@ -1186,6 +1294,9 @@
                     head.rotation.set(-Math.PI / 2, 0, -Math.PI / 2);
                     ghostHead.scale.set(sx, sy, sz);
                     ghostHead.rotation.set(-Math.PI / 2, 0, -Math.PI / 2);
+                } else {
+                    head = new THREE.Mesh(source, mat);
+                    ghostHead = new THREE.LineSegments(new THREE.EdgesGeometry(source, 15), ghostMat);
                 }
 
                 const handleGeo = new THREE.CylinderGeometry(1.1, 1.1, 24, 14);
@@ -1198,15 +1309,16 @@
             },
 
             setCameraPreset(preset) {
+                this.activePreset = preset || 'behind';
+                this.droneActive = false;
                 if (!this.camera || !this.controls) return;
-                const target = new window.THREE.Vector3(0, 6, 8);
+                const target = new window.THREE.Vector3(0, 6, 14);
                 if (preset === 'side') {
-                    this.camera.position.set(52, 16, 8);
+                    this.camera.position.set(72, 20, 12);
                 } else if (preset === 'top') {
-                    this.camera.position.set(0, 62, 6);
+                    this.camera.position.set(0, 90, 18);
                 } else {
-                    // Behind mallet looking down the swing path
-                    this.camera.position.set(16, 22, -44);
+                    this.camera.position.set(22, 26, -50);
                 }
                 this.controls.target.copy(target);
                 this.controls.update();
@@ -1215,13 +1327,14 @@
             renderStroke(st) {
                 this.pendingStroke = st;
                 document.getElementById('viewer-3d-stroke-lbl').innerText = st
-                    ? `Stroke #${st.strokeNum} · Face ${st.tareLocked ? fmtSignedDeg(st.faceAngleDeg) : '--'} · ${st.impactStr}`
+                    ? `Stroke #${st.strokeNum} · ${st.estDistM.toFixed(1)}m · ${st.impactStr} · ${st.tareLocked ? 'Face ' + fmtSignedDeg(st.faceAngleDeg) : 'No Tare'}`
                     : '--';
 
                 if (!this.initialized || !st || !this.malletGroup) return;
                 const THREE = window.THREE;
+                this.clearDynamicOverlays();
 
-                // Map Match Mode quaternion (aligned to address tare when locked, or impact heading when unlocked)
+                // 1. Exact impact quaternion (address-tared when locked, impact-heading aligned when unlocked)
                 const hasQuat = Number.isFinite(st.q0) && Number.isFinite(st.q1) &&
                                 Number.isFinite(st.q2) && Number.isFinite(st.q3) &&
                                 (st.q0 * st.q0 + st.q1 * st.q1 + st.q2 * st.q2 + st.q3 * st.q3) > 0.01;
@@ -1234,41 +1347,364 @@
                         .multiply(new THREE.Quaternion(st.q1, st.q2, st.q3, st.q0).normalize())
                         .multiply(qIn)
                         .normalize();
+                    // Keep Face Angle (yaw) & Shaft Lean (roll) from q0..q3, but match pitch to Strike Angle (AoA)
+                    if (st.aoaDeg !== null && st.aoaDeg !== undefined && !isNaN(st.aoaDeg)) {
+                        const impEuler = new THREE.Euler().setFromQuaternion(qImpact, 'YXZ');
+                        impEuler.x = -THREE.MathUtils.degToRad(st.aoaDeg);
+                        qImpact.setFromEuler(impEuler, 'YXZ');
+                    }
                 } else {
-                    const yaw = THREE.MathUtils.degToRad(st.faceAngleDeg || 0);
+                    const yaw   = THREE.MathUtils.degToRad(st.faceAngleDeg || 0);
                     const pitch = THREE.MathUtils.degToRad(-(st.aoaDeg || 0));
                     qImpact.setFromEuler(new THREE.Euler(pitch, yaw, 0, 'YXZ'));
                 }
 
-                // Off-center impact: Left ('L') strikes +X half of mallet face -> shift mallet -X so contact sits on ball at X=0
-                const offCm = (st.offMm || 0) / 10.0;
+                // 2. Anchor off-center contact point onto the back of the red striker ball at equator height
+                const offCm = (st.offMm !== null && st.offMm >= 2.0) ? (st.offMm / 10.0) : 0;
                 const impactLocalX = st.offDir === 'L' ? offCm : (st.offDir === 'R' ? -offCm : 0);
                 const halfLen = this.headLen / 2.0;
+                const headBaseY = 4.6;
 
                 this.malletGroup.quaternion.copy(qImpact);
                 const localContact = new THREE.Vector3(impactLocalX, 0, halfLen).applyQuaternion(qImpact);
                 this.malletGroup.position.set(
                     -localContact.x,
-                    (this.faceWid / 2.0 + 0.6),
+                    headBaseY,
                     halfLen - localContact.z
                 );
+                this.contactDot.position.set(0, headBaseY + localContact.y, halfLen);
 
-                // Update amber contact marker dot
-                this.contactDot.position.set(0, this.faceWid / 2.0 + 0.6 + localContact.y, halfLen);
+                // 3. Reconstruct pendulum pivot & measured downswing arc from back_arc_cm + downswing_twist_deg + radiusCm
+                const backArcCm = Number(st.backArcCm) || 0;
+                const effR = (st.radiusCm && st.radiusCm > 10) ? st.radiusCm : 127.0;
+                const dsTwistRad = THREE.MathUtils.degToRad(st.downswingTwistDeg || 0);
+                const impEuler = new THREE.Euler().setFromQuaternion(qImpact, 'YXZ');
+                const impactPos = this.malletGroup.position.clone();
+                const pivotPos = impactPos.clone().sub(
+                    new THREE.Vector3(0, -effR, 0).applyQuaternion(qImpact)
+                );
 
-                // Show red ball launch trajectory only when an address tare was locked
-                if (st.tareLocked && st.launchDevDeg !== null) {
-                    this.launchLine.visible = true;
-                    const launchRad = THREE.MathUtils.degToRad(st.launchDevDeg);
-                    const ballR = 4.6;
-                    const start = new THREE.Vector3(0, ballR, halfLen + ballR);
-                    const dir = new THREE.Vector3(Math.sin(launchRad), 0, Math.cos(launchRad));
-                    const end = start.clone().addScaledVector(dir, 70);
+                if (backArcCm >= 3.0) {
+                    const backRad = Math.min(Math.PI * 0.65, backArcCm / effR);
+                    const arcPts = [];
+                    const steps = 24;
+                    for (let i = 0; i <= steps; i++) {
+                        const u = i / steps;
+                        const qStep = new THREE.Quaternion().setFromEuler(new THREE.Euler(
+                            impEuler.x + backRad * (1.0 - u),
+                            impEuler.y - dsTwistRad * (1.0 - u),
+                            impEuler.z,
+                            'YXZ'
+                        ));
+                        const centerStep = pivotPos.clone().add(new THREE.Vector3(0, -effR, 0).applyQuaternion(qStep));
+                        const faceStep = centerStep.add(new THREE.Vector3(0, 0, halfLen).applyQuaternion(qStep));
+                        arcPts.push(faceStep);
+                    }
 
-                    this.launchLine.geometry.setFromPoints([start, end]);
-                    this.launchLine.computeLineDistances();
-                } else {
-                    this.launchLine.visible = false;
+                    const arcColor = st.faultDetected
+                        ? 0xef4444
+                        : (st.offMm !== null && st.offMm > 15.0 ? 0xf59e0b : 0x10b981);
+                    const curve = new THREE.CatmullRomCurve3(arcPts, false, 'centripetal', 0.5);
+                    const tubeGeo = new THREE.TubeGeometry(curve, 48, 0.22, 8, false);
+                    const tubeMesh = new THREE.Mesh(
+                        tubeGeo,
+                        new THREE.MeshBasicMaterial({ color: arcColor, transparent: true, opacity: 0.9 })
+                    );
+                    this.overlayGroup.add(tubeMesh);
+                }
+
+                // 4. Aim line, Blue Target Ball (when tare-locked), Red Launch line & Red Rolling Ball
+                const ballR = 4.6;
+                const startBackEdge = new THREE.Vector3(0, ballR, halfLen);
+                const ballStartCenter = new THREE.Vector3(0, ballR, halfLen + ballR);
+                const targetDistM = Number(currentMatch?.target_dist_m) || 10.0;
+                const targetDistCm = targetDistM * 100.0;
+                const estDistCm = Math.max(25.0, (st.estDistM || 2.0) * 100.0);
+
+                const launchDeg = (st.tareLocked && st.launchDevDeg !== null)
+                    ? st.launchDevDeg
+                    : (0.40 * (st.deflDeg || 0));
+                const launchRad = THREE.MathUtils.degToRad(launchDeg);
+                const launchDir = new THREE.Vector3(Math.sin(launchRad), 0, Math.cos(launchRad)).normalize();
+
+                const refLineLen = st.tareLocked ? (targetDistCm + ballR) : (estDistCm + ballR);
+                const aimEnd = startBackEdge.clone().add(new THREE.Vector3(0, 0, refLineLen));
+                this.overlayGroup.add(this.createDashedLine(startBackEdge, aimEnd, 0x10b981, 0.25, 4.5, 2.5, 0.8));
+
+                let targetHomePos = null;
+                if (st.tareLocked) {
+                    targetHomePos = ballStartCenter.clone().add(new THREE.Vector3(0, 0, targetDistCm));
+                    this.targetBallMesh = this.createStyledBall(0x2563eb, 0.32, 0.80);
+                    this.targetBallMesh.position.copy(targetHomePos);
+                    this.overlayGroup.add(this.targetBallMesh);
+                }
+
+                const launchEnd = startBackEdge.clone().addScaledVector(launchDir, estDistCm + ballR);
+                this.launchLineMesh = this.createDashedLine(startBackEdge, launchEnd, 0xef4444, 0.25, 4.5, 2.5, 0.85);
+                this.overlayGroup.add(this.launchLineMesh);
+
+                const restPos = st.tareLocked
+                    ? ballStartCenter.clone().addScaledVector(launchDir, targetDistCm)
+                    : ballStartCenter.clone().addScaledVector(launchDir, estDistCm);
+                this.rollingBallMesh = this.createStyledBall(0xef4444, 0.35, 0.85);
+                this.rollingBallMesh.position.copy(restPos);
+                this.overlayGroup.add(this.rollingBallMesh);
+
+                const isHit = st.tareLocked &&
+                    Math.abs(targetDistCm * Math.sin(launchRad)) <= 9.2 &&
+                    (st.estDistM || 0) >= targetDistM;
+
+                const replayBackRad = Math.max(0.10, Math.min(Math.PI * 0.65, (backArcCm >= 3.0 ? backArcCm : 24.0) / effR));
+                const downDurSec = (st.downMs >= 80 && st.downMs <= 1500) ? (st.downMs / 1000.0) : 0.38;
+                const backDurSec = (st.backMs >= 120 && st.backMs <= 2500)
+                    ? (st.backMs / 1000.0)
+                    : Math.max(0.35, Math.min(1.2, downDurSec * 1.6));
+
+                this.activeStrokeCtx = {
+                    ballStartCenter,
+                    targetHomePos,
+                    targetLinePos: restPos.clone(),
+                    finalRestPos: ballStartCenter.clone().addScaledVector(launchDir, estDistCm),
+                    launchDir,
+                    totalDistCm: (isHit && estDistCm < targetDistCm + 5.0) ? (targetDistCm + 5.0) : estDistCm,
+                    tareLocked: st.tareLocked,
+                    effR,
+                    pivotPos,
+                    impactPos,
+                    qImpact: qImpact.clone(),
+                    impEuler: impEuler.clone(),
+                    backRad: replayBackRad,
+                    followRad: Math.max(0.12, replayBackRad * 0.65),
+                    topYaw: impEuler.y - dsTwistRad,
+                    addrYaw: st.tareLocked ? 0.0 : (impEuler.y - dsTwistRad),
+                    deflRad: THREE.MathUtils.degToRad(st.deflDeg || 0),
+                    backDurSec,
+                    downDurSec,
+                    followDurSec: Math.max(0.35, Math.min(0.75, downDurSec * 1.35))
+                };
+            },
+
+            spawnBurst(centerPos) {
+                const THREE = window.THREE;
+                this.clearParticles();
+                const palette = [0xff4500, 0xffae00, 0xef4444, 0x38bdf8, 0xffffff];
+                for (let i = 0; i < 36; i++) {
+                    const m = new THREE.Mesh(
+                        new THREE.SphereGeometry(0.7 + Math.random() * 0.9, 6, 6),
+                        new THREE.MeshBasicMaterial({ color: palette[i % palette.length], transparent: true, opacity: 1 })
+                    );
+                    m.position.copy(centerPos);
+                    const th = Math.random() * Math.PI * 2;
+                    const phi = Math.random() * Math.PI * 0.65;
+                    const sp = 55 + Math.random() * 140;
+                    this.particles.push({
+                        mesh: m,
+                        vel: new THREE.Vector3(Math.sin(phi) * Math.cos(th) * sp, Math.cos(phi) * sp + 35, Math.sin(phi) * Math.sin(th) * sp),
+                        life: 1.0
+                    });
+                    this.scene.add(m);
+                }
+            },
+
+            applyMalletPose(ctx, pitchX, yawY, rollZ) {
+                const THREE = window.THREE;
+                const q = new THREE.Quaternion().setFromEuler(new THREE.Euler(pitchX, yawY, rollZ, 'YXZ'));
+                this.malletGroup.quaternion.copy(q);
+                this.malletGroup.position.copy(ctx.pivotPos).add(
+                    new THREE.Vector3(0, -ctx.effR, 0).applyQuaternion(q)
+                );
+            },
+
+            restoreImpactPose() {
+                const ctx = this.activeStrokeCtx;
+                if (!ctx || !this.malletGroup) return;
+                this.malletGroup.quaternion.copy(ctx.qImpact);
+                this.malletGroup.position.copy(ctx.impactPos);
+                if (this.contactDot) this.contactDot.visible = true;
+            },
+
+            startBallRoll(ctx) {
+                if (!ctx || !this.rollingBallMesh) return;
+                if (this.contactDot) this.contactDot.visible = true;
+                this.rollingBallMesh.position.copy(ctx.ballStartCenter);
+                this.rollingBallMesh.visible = true;
+                this.droneActive = true;
+
+                this.rollState = {
+                    ...ctx,
+                    stopTimeSec: Math.max(1.2, Math.min(3.2, Math.sqrt(ctx.totalDistCm / 100.0) * 0.85)),
+                    elapsedSec: 0,
+                    exploded: false,
+                    stopped: false,
+                    postTimer: 0
+                };
+            },
+
+            rollBall() {
+                if (!this.initialized || !this.activeStrokeCtx || !this.rollingBallMesh) return;
+                const ctx = this.activeStrokeCtx;
+                this.clearParticles();
+
+                if (!this.swingState && !this.rollState && !this.droneActive) {
+                    this.savedCamPos = this.camera.position.clone();
+                    this.savedTarget = this.controls.target.clone();
+                }
+
+                this.rollState = null;
+                this.droneActive = false;
+                if (this.targetBallMesh && ctx.targetHomePos) {
+                    this.targetBallMesh.position.copy(ctx.targetHomePos);
+                    this.targetBallMesh.visible = true;
+                }
+                this.rollingBallMesh.position.copy(ctx.ballStartCenter);
+                this.rollingBallMesh.visible = true;
+                if (this.launchLineMesh) this.launchLineMesh.visible = false;
+                if (this.contactDot) this.contactDot.visible = false;
+
+                // Park at address behind the ball and run full pendulum swing
+                this.applyMalletPose(ctx, ctx.impEuler.x, ctx.addrYaw, ctx.impEuler.z);
+                this.swingState = {
+                    ctx,
+                    phase: 'address',
+                    elapsed: 0,
+                    addressDur: 0.30
+                };
+            },
+
+            updateRoll(dt) {
+                const THREE = window.THREE;
+
+                // 1. Reconstructed pendulum stroke animation (Address -> Backswing -> Downswing -> Follow-Through)
+                if (this.swingState && this.malletGroup) {
+                    const sw = this.swingState;
+                    const ctx = sw.ctx;
+                    sw.elapsed += dt;
+
+                    if (sw.phase === 'address') {
+                        this.applyMalletPose(ctx, ctx.impEuler.x, ctx.addrYaw, ctx.impEuler.z);
+                        if (sw.elapsed >= sw.addressDur) {
+                            sw.phase = 'backswing';
+                            sw.elapsed = 0;
+                        }
+                    } else if (sw.phase === 'backswing') {
+                        const u = Math.min(1.0, sw.elapsed / ctx.backDurSec);
+                        const e = 0.5 - 0.5 * Math.cos(Math.PI * u);
+                        const pitch = ctx.impEuler.x + ctx.backRad * e;
+                        const yaw   = ctx.addrYaw + (ctx.topYaw - ctx.addrYaw) * e;
+                        this.applyMalletPose(ctx, pitch, yaw, ctx.impEuler.z);
+                        if (u >= 1.0) {
+                            sw.phase = 'downswing';
+                            sw.elapsed = 0;
+                        }
+                    } else if (sw.phase === 'downswing') {
+                        const u = Math.min(1.0, sw.elapsed / ctx.downDurSec);
+                        const s = 1.0 - Math.cos(u * Math.PI * 0.5); // Exact pendulum acceleration from rest
+                        const pitch = ctx.impEuler.x + ctx.backRad * (1.0 - s);
+                        const yaw   = ctx.topYaw + (ctx.impEuler.y - ctx.topYaw) * s;
+                        this.applyMalletPose(ctx, pitch, yaw, ctx.impEuler.z);
+                        if (u >= 1.0) {
+                            sw.phase = 'follow';
+                            sw.elapsed = 0;
+                            this.startBallRoll(ctx);
+                        }
+                    } else if (sw.phase === 'follow') {
+                        const u = Math.min(1.0, sw.elapsed / ctx.followDurSec);
+                        const f = Math.sin(u * Math.PI * 0.5);
+                        const recoilEase = 1.0 - Math.pow(1.0 - u, 3);
+                        const pitch = ctx.impEuler.x - ctx.followRad * f;
+                        const yaw   = ctx.impEuler.y + ctx.deflRad * recoilEase;
+                        this.applyMalletPose(ctx, pitch, yaw, ctx.impEuler.z);
+                        if (u >= 1.0) {
+                            this.swingState = null;
+                        }
+                    }
+                }
+
+                // 2. Ball launch, deceleration, roquet collision & Drone Follow
+                if (this.rollState && this.rollingBallMesh) {
+                    const st = this.rollState;
+                    if (!st.exploded && !st.stopped) {
+                        const prevPos = this.rollingBallMesh.position.clone();
+                        st.elapsedSec += dt;
+                        const u = Math.min(1.0, st.elapsedSec / st.stopTimeSec);
+                        const traveled = st.totalDistCm * (2.0 * u - u * u);
+                        const newPos = st.ballStartCenter.clone().addScaledVector(st.launchDir, traveled);
+                        this.rollingBallMesh.position.copy(newPos);
+
+                        if (this.targetBallMesh && this.targetBallMesh.visible) {
+                            const seg = new THREE.Vector3().subVectors(newPos, prevPos);
+                            const segLenSq = seg.lengthSq();
+                            const tSeg = segLenSq > 1e-6
+                                ? Math.max(0, Math.min(1, new THREE.Vector3().subVectors(this.targetBallMesh.position, prevPos).dot(seg) / segLenSq))
+                                : 1;
+                            const closest = prevPos.clone().addScaledVector(seg, tSeg);
+                            if (closest.distanceTo(this.targetBallMesh.position) <= 9.2) {
+                                st.exploded = true;
+                                st.postTimer = 0;
+                                this.rollingBallMesh.visible = false;
+                                this.targetBallMesh.visible = false;
+                                this.spawnBurst(closest.lerp(this.targetBallMesh.position, 0.5));
+                            }
+                        }
+
+                        if (!st.exploded && u >= 1.0) {
+                            st.stopped = true;
+                            st.postTimer = 0;
+                            this.rollingBallMesh.position.copy(st.finalRestPos);
+                            if (this.launchLineMesh) this.launchLineMesh.visible = true;
+                        }
+                    } else {
+                        st.postTimer += dt;
+                        const waitDur = st.exploded ? 1.15 : 0.45;
+                        if (st.postTimer >= waitDur) {
+                            if (st.exploded) {
+                                if (this.targetBallMesh && st.targetHomePos) {
+                                    this.targetBallMesh.position.copy(st.targetHomePos);
+                                    this.targetBallMesh.visible = true;
+                                }
+                                this.rollingBallMesh.position.copy(st.targetLinePos);
+                                this.rollingBallMesh.visible = true;
+                            }
+                            if (this.launchLineMesh) this.launchLineMesh.visible = true;
+                            this.rollState = null;
+                            this.swingState = null;
+                            this.restoreImpactPose();
+                            if (this.droneActive && this.savedCamPos && this.savedTarget) {
+                                this.droneActive = false;
+                                this.camera.position.copy(this.savedCamPos);
+                                this.controls.target.copy(this.savedTarget);
+                                this.controls.update();
+                            }
+                        }
+                    }
+
+                    if (this.droneActive && this.rollState) {
+                        const curPos = this.rollingBallMesh.visible ? this.rollingBallMesh.position : st.ballStartCenter;
+                        const desiredCam = curPos.clone().addScaledVector(st.launchDir, -42).add(new THREE.Vector3(0, 26, 0));
+                        const desiredLook = curPos.clone().addScaledVector(st.launchDir, 45).add(new THREE.Vector3(0, 2, 0));
+                        const blend = Math.min(1.0, dt * 4.5);
+                        this.camera.position.lerp(desiredCam, blend);
+                        this.controls.target.lerp(desiredLook, blend);
+                    }
+                }
+
+                // 3. Explosion particles
+                for (let i = this.particles.length - 1; i >= 0; i--) {
+                    const p = this.particles[i];
+                    p.life -= dt * 0.9;
+                    if (p.life <= 0) {
+                        this.scene.remove(p.mesh);
+                        this.disposeObj(p.mesh);
+                        this.particles.splice(i, 1);
+                        continue;
+                    }
+                    p.vel.y -= 320 * dt;
+                    p.mesh.position.addScaledVector(p.vel, dt);
+                    if (p.mesh.position.y < 0.8) {
+                        p.mesh.position.y = 0.8;
+                        p.vel.y = Math.abs(p.vel.y) * 0.45;
+                    }
+                    p.mesh.material.opacity = Math.max(0, p.life);
                 }
             },
 
@@ -1286,40 +1722,62 @@
 
             startLoop() {
                 if (this.animId) return;
-                const tick = () => {
+                this.lastTickMs = performance.now();
+                const tick = (now) => {
                     this.animId = requestAnimationFrame(tick);
+                    const dt = Math.min(0.05, Math.max(0.001, ((now || performance.now()) - this.lastTickMs) / 1000.0));
+                    this.lastTickMs = now || performance.now();
                     if (!this.open || !this.renderer) return;
+                    this.updateRoll(dt);
                     this.controls.update();
                     this.renderer.render(this.scene, this.camera);
                 };
-                tick();
+                this.animId = requestAnimationFrame(tick);
             }
         };
 
+        async function open3DViewerForActive(scrollIntoView = false) {
+            const shell = document.getElementById('viewer-3d-shell');
+            const btn = document.getElementById('toggle3dBtn');
+            viewer3D.open = true;
+            shell?.classList.remove('hidden');
+            btn?.classList.add('active');
+
+            await viewer3D.ensureInit();
+            viewer3D.resize();
+
+            const parsed = matchStrikes.map((s, idx) => parseStrikeRow(s, currentMatch, idx));
+            const active = selectedStrokeId
+                ? (parsed.find(p => p.id === selectedStrokeId) || parsed[parsed.length - 1])
+                : parsed[parsed.length - 1];
+            if (active) viewer3D.renderStroke(active);
+
+            if (scrollIntoView && shell) {
+                shell.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+            }
+        }
+
         function close3DViewer() {
             viewer3D.open = false;
+            viewer3D.swingState = null;
+            viewer3D.rollState = null;
+            viewer3D.droneActive = false;
+            viewer3D.restoreImpactPose();
             document.getElementById('viewer-3d-shell')?.classList.add('hidden');
             document.getElementById('toggle3dBtn')?.classList.remove('active');
         }
 
         document.getElementById('toggle3dBtn').addEventListener('click', async () => {
-            const shell = document.getElementById('viewer-3d-shell');
-            const btn = document.getElementById('toggle3dBtn');
-            viewer3D.open = !viewer3D.open;
-            shell.classList.toggle('hidden', !viewer3D.open);
-            btn.classList.toggle('active', viewer3D.open);
-
-            if (viewer3D.open) {
-                await viewer3D.ensureInit();
-                viewer3D.resize();
-                const parsed = matchStrikes.map((s, idx) => parseStrikeRow(s, currentMatch, idx));
-                const active = selectedStrokeId
-                    ? (parsed.find(p => p.id === selectedStrokeId) || parsed[parsed.length - 1])
-                    : parsed[parsed.length - 1];
-                if (active) viewer3D.renderStroke(active);
-            }
+            if (viewer3D.open) close3DViewer();
+            else await open3DViewerForActive(false);
         });
 
+        document.getElementById('obs-hero-card').addEventListener('click', (e) => {
+            if (e.target.closest('button, summary, a, input, select')) return;
+            if (matchStrikes.length > 0 && !viewer3D.open) open3DViewerForActive(true);
+        });
+
+        document.getElementById('roll3dBtn').addEventListener('click', () => viewer3D.rollBall());
         document.getElementById('close3dBtn').addEventListener('click', close3DViewer);
 
         document.querySelectorAll('.cam-btn[data-cam]').forEach(btn => {

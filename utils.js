@@ -1,15 +1,20 @@
 // utils.js
 
+let toastHideTimer = null;
+let toastPopoverTimer = null;
+
 export function showToast(text) {
     const el = document.getElementById('toast-notification');
-    if(el) { 
-        el.innerText = text; 
+    if (el) {
+        clearTimeout(toastHideTimer);
+        clearTimeout(toastPopoverTimer);
+        el.innerText = text;
         try { el.showPopover(); } catch(e) {}
-        el.classList.add('show'); 
-        setTimeout(() => { 
-            el.classList.remove('show'); 
-            setTimeout(() => { try { el.hidePopover(); } catch(e) {} }, 300);
-        }, 3500); 
+        el.classList.add('show');
+        toastHideTimer = setTimeout(() => {
+            el.classList.remove('show');
+            toastPopoverTimer = setTimeout(() => { try { el.hidePopover(); } catch(e) {} }, 300);
+        }, 3500);
     }
 }
 

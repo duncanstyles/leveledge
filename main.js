@@ -1,5 +1,5 @@
 import { initAudio, audioCtx, playBeep, playDoubleBeep, playTick, isAudioInitialized, isSoundEnabled, toggleSoundState, playSuccessSound, playBombSound } from './audio.js';
-import { difficultyMatrix, getStarRating, getShaftTwist, calcAccuracyData, calculateImpactForce, calculateMomentum, calculateEstimatedDistance, calculatePendulumDelta, calculateTrueDwell, calculateOffCenterImpact, estimateVirtualRecoil, anchorSwingToImpact } from './kinematics.js';
+import { difficultyMatrix, getStarRating, getShaftTwist, calcAccuracyData, calculateImpactForce, calculateMomentum, calculateEstimatedDistance, calculatePendulumDelta, calculateBackswingLiftCm, calculateTrueDwell, calculateOffCenterImpact, estimateVirtualRecoil, anchorSwingToImpact } from './kinematics.js';
 import { showToast, formatOffset, buildCastRowHTML, formatTargetHitMissHTML as formatTargetHitMissCore } from './utils.js';
 import {
     supabaseClient, currentUser, setCurrentUser,
@@ -23,7 +23,7 @@ import {
     mainMalletMesh, ghostMalletMesh, baseStlSize, impactLasers, clearImpactLasers,
     handleMesh, ghostHandleMesh,
     MAX_TRAIL_POINTS, trailPositions, trailColors, rawTracePoints, trailGeometry, trailLine,
-    initScene, drawStrikeLaser, updateSmoothTrail, setTrailDrawLimit, rebuildArcPts, hemiLight,
+    initScene, drawStrikeLaser, updateSmoothTrail, updateLiveTrail, ensureRibbonsBuilt, setTrailDrawLimit, rebuildArcPts, hemiLight,
     ribbonMesh, setMalletHalfWidth, twistRibbonMesh, setMalletDimensions, setTwistMagnifier,
     setActiveOffsetZ, startBallRollAnimation, resetBallRollAnimation, updateBallAndExplosionAnimation,
     positionGhostReferenceBehindBall, resetGhostHeadToPivot, setDroneCamEnabled, releaseDroneCamera
@@ -131,8 +131,13 @@ function syncAppConfig() {
     AppConfig.faultSensitivity = isNaN(parsedFault) ? 1 : parsedFault;
 }
 
-document.body.addEventListener('input', syncAppConfig);
-document.body.addEventListener('change', syncAppConfig);
+['trainer-setup-modal', 'match-setup-modal', 'mallet-modal', 'player-modal', 'display-modal', 'dev-options-modal'].forEach(id => {
+    const el = document.getElementById(id);
+    if (el) {
+        el.addEventListener('input', syncAppConfig);
+        el.addEventListener('change', syncAppConfig);
+    }
+});
 
 window.pristinePathAngleRads = 0;
 
@@ -257,6 +262,7 @@ async function startTrainerSequence() {
         virtualBall.visible = true; 
     } else { virtualBall.visible = false; }
 
+    if (viewingMatchStroke3D) window.exitMatch3DView(true);
     appState = 2; calibrationPhase = 'RED'; redStartTime = Date.now(); lastJsTime = redStartTime;
     isLive = true; isReviewingLog = false; playbackMode = false; isPaused = false;
     impactDetected = false; hasLiftedOff = false; lockedFaceZ = null; addressPivotX = 0;
@@ -269,9 +275,9 @@ async function startTrainerSequence() {
     
     let camX = isViewFlipped ? -100 : 100; camera.position.set(camX, pivotBaseY - loadedRadius, 0); controls.target.set(0, pivotBaseY - loadedRadius, 0); controls.update();
     
-    targetQuaternion.copy(lastRawQuat); 
-    currentQuaternion.copy(targetQuaternion); 
-    masterPivot.quaternion.copy(currentQuaternion);
+    targetQuaternion.identity();
+    currentQuaternion.identity();
+    masterPivot.quaternion.identity();
 
     document.getElementById('ready-group').classList.add('hidden'); document.getElementById('cancelArmBtn').classList.remove('hidden');
     let swingStateTxt = document.getElementById('swing-state'); if(swingStateTxt) { swingStateTxt.innerText = "ESTABLISHING HEADING..."; swingStateTxt.className = "text-danger text-center font-bold mb-4"; }
@@ -479,9 +485,16 @@ function renderLatestMatchStrikeCard(st, strokeNum) {
     const aoaVal    = st.aoa_deg ?? 0;
     const aoaStr    = `${Math.abs(aoaVal).toFixed(1)}° ${Math.abs(aoaVal) < 0.2 ? 'Lvl' : (aoaVal > 0 ? 'Up' : 'Dn')}`;
     const leanStr   = `${(st.lean_deg ?? 0).toFixed(1)}° ${st.lean_dir || ''}`.trim();
-    const accelVal  = st.decel_factor ?? 0;
-    const accelStr  = `${accelVal > 0 ? '+' : ''}${Math.round(accelVal)}%`;
-    const radStr    = st.dyn_radius_cm ? `${Math.round(st.dyn_radius_cm)} cm` : '--';
+    const accelVal    = st.decel_factor ?? 0;
+    const accelStr    = `${accelVal > 0 ? '+' : ''}${Math.round(accelVal)}%`;
+    const downStr     = st.downward_swing_time ? `${st.downward_swing_time} ms` : '--';
+    const massKg      = (activeMatchSession?.massG || Math.round((AppConfig.massKg || 1.0) * 1000)) / 1000.0;
+    const forceStr    = (st.z_vel || 0) > 0 ? `${(calculateImpactForce(st.z_vel, massKg) / 1000).toFixed(2)} kN` : '--';
+    const backArcStr  = st.back_arc_cm ? `${Math.round(st.back_arc_cm)} cm` : '--';
+    const cfgRadiusCm = AppConfig.radiusInput || loadedRadius || 127;
+    const backLiftCm  = calculateBackswingLiftCm(st.back_arc_cm, cfgRadiusCm, st.dyn_radius_cm);
+    const backLiftStr = backLiftCm !== null ? `${Math.round(backLiftCm)} cm` : '--';
+    const radStr      = st.dyn_radius_cm ? `${Math.round(st.dyn_radius_cm)} cm` : '--';
 
     const badges = [];
     if (st.fault_detected) badges.push(`<span class="text-danger font-800">⚠️ FAULT</span>`);
@@ -489,28 +502,34 @@ function renderLatestMatchStrikeCard(st, strokeNum) {
     else if (st.tare_locked) badges.push(`<span class="text-success font-800">● RECORDED</span>`);
     else badges.push(`<span class="text-muted font-800">● RECORDED (NO TARE)</span>`);
 
+    statsEl.style.cursor = 'pointer';
     statsEl.innerHTML = `
         <div class="card-header" style="padding-bottom: 8px; margin-bottom: 8px;">
             <span class="swing-title">STROKE #${strokeNum}</span>
-            <span style="font-size: 0.72rem; display: flex; gap: 6px; align-items: center;">${badges.join(' ')}</span>
+            <span style="font-size: 0.72rem; display: flex; gap: 6px; align-items: center;">${badges.join(' ')} <span class="font-mono text-accent font-bold">3D ↗</span></span>
         </div>
-        <div class="card-basic-stats" style="margin-bottom: 6px;">
+        <div class="card-basic-stats" style="margin-bottom: 4px;">
             <div class="stat-block"><span class="stat-lbl">Speed</span><span class="stat-val">${speedKph}</span></div>
             <div class="stat-block"><span class="stat-lbl">Est Dist</span><span class="stat-val text-accent">${distStr}</span></div>
-            <div class="stat-block"><span class="stat-lbl">Impact</span><span class="stat-val text-warning">${impactStr}</span></div>
+            <div class="stat-block"><span class="stat-lbl">Impact</span><span class="adv-val text-warning">${impactStr}</span></div>
         </div>
-        <div class="card-basic-stats" style="margin-bottom: 6px;">
-            <div class="stat-block"><span class="stat-lbl">Face Angle</span><span class="stat-val">${faceStr}</span></div>
-            <div class="stat-block"><span class="stat-lbl">Downswing Twist</span><span class="stat-val">${dsTwStr}</span></div>
-            <div class="stat-block"><span class="stat-lbl">Deviation (σ)</span><span class="stat-val">${devStr}</span></div>
-        </div>
-        <div class="card-basic-stats" style="margin-bottom: 0;">
-            <div class="stat-block"><span class="stat-lbl">Deflection</span><span class="stat-val text-warning">${deflStr}</span></div>
-            <div class="stat-block"><span class="stat-lbl">Strike Angle</span><span class="stat-val">${aoaStr}</span></div>
-            <div class="stat-block"><span class="stat-lbl">Lean</span><span class="stat-val">${leanStr}</span></div>
-            <div class="stat-block"><span class="stat-lbl">Accel</span><span class="stat-val">${accelStr}</span></div>
-            <div class="stat-block"><span class="stat-lbl">Radius</span><span class="stat-val">${radStr}</span></div>
-        </div>
+        <details class="more-metrics" open>
+            <summary>More</summary>
+            <div class="card-basic-stats">
+                <div class="stat-block"><span class="stat-lbl">Face Angle</span><span class="stat-val">${faceStr}</span></div>
+                <div class="stat-block"><span class="stat-lbl">Downswing Twist</span><span class="stat-val">${dsTwStr}</span></div>
+                <div class="stat-block"><span class="stat-lbl">Deviation (σ)</span><span class="stat-val">${devStr}</span></div>
+                <div class="stat-block"><span class="stat-lbl">Strike Angle</span><span class="stat-val text-accent">${aoaStr}</span></div>
+                <div class="stat-block"><span class="stat-lbl">Lean Angle</span><span class="stat-val text-warning">${leanStr}</span></div>
+                <div class="stat-block"><span class="stat-lbl">Deflection</span><span class="stat-val text-warning">${deflStr}</span></div>
+                <div class="stat-block"><span class="stat-lbl">Accel</span><span class="stat-val">${accelStr}</span></div>
+                <div class="stat-block"><span class="stat-lbl">Downswing</span><span class="stat-val">${downStr}</span></div>
+                <div class="stat-block"><span class="stat-lbl">Impact Force</span><span class="stat-val">${forceStr}</span></div>
+                <div class="stat-block"><span class="stat-lbl">Backswing Arc</span><span class="stat-val">${backArcStr}</span></div>
+                <div class="stat-block"><span class="stat-lbl">Backswing Lift</span><span class="stat-val">${backLiftStr}</span></div>
+                <div class="stat-block"><span class="stat-lbl">Swing Radius</span><span class="stat-val">${radStr}</span></div>
+            </div>
+        </details>
     `;
 }
 
@@ -787,7 +806,18 @@ function handleMatchStrikePacket(s, isHistorical = false) {
         activeMatchSession.strikes.push(strikeRow);
         activeMatchSession.strikes.sort((a, b) => a.strike_epoch - b.strike_epoch);
         saveActiveMatchSession();
-        if (inGameMode) renderMatchDashboardStats();
+        if (inGameMode) {
+            renderMatchDashboardStats();
+            if (!isHistorical && viewingMatchStroke3D) {
+                window.inspectMatchStrike(strikeRow, {
+                    strokeNum: activeMatchSession.strikes.length,
+                    targetDistM: activeMatchSession.targetDistM || 10.0,
+                    lawnSpeed: activeMatchSession.lawnSpeed || AppConfig.lawnSpeed || 10.0,
+                    massG: activeMatchSession.massG || Math.round(AppConfig.massKg * 1000),
+                    fromLiveDashboard: true
+                });
+            }
+        }
     }
 
     if (!isHistorical && inGameMode && document.getElementById('matchAudioToggle')?.checked) {
@@ -1127,6 +1157,18 @@ async function sendBleCommand(cmdArray, withResponse = false) {
     return await window.bleManager.sendCommand(cmdArray, withResponse);
 }
 
+function renderConnectedIdleDock(malletObj = activeMallet) {
+    const swingStateTxt = document.getElementById('swing-state');
+    if (!swingStateTxt) return;
+    if (malletObj && !malletObj.is_calibrated) {
+        swingStateTxt.innerHTML = `<span class="text-warning" style="font-size: 0.8rem; font-weight: 700;">Mallet uncalibrated — open Mallet menu to calibrate.</span>`;
+        swingStateTxt.className = "text-warning text-center font-bold mb-3";
+    } else {
+        swingStateTxt.innerHTML = "";
+        swingStateTxt.className = "hidden";
+    }
+}
+
 async function resetSystemState(silent = false, wipeHistory = false) {
     clearTimeout(goTimeout); 
     clearTimeout(window.finalizeTimerId);
@@ -1136,8 +1178,13 @@ async function resetSystemState(silent = false, wipeHistory = false) {
     isReviewingLog = false;
     impactDetected = false; 
     isLive = true; 
-    playbackMode = false; 
-    setAutoSlowMo(false);
+    if (viewingMatchStroke3D) {
+        viewingMatchStroke3D = false;
+        activeMatch3DCast = null;
+        match3DFromDashboard = false;
+        document.getElementById('match-3d-bar')?.classList.add('hidden');
+    }
+    playbackMode = false;    setAutoSlowMo(false);
     recordedFrames = [];
     isDynamicCalibrationActive = false;
 
@@ -1168,11 +1215,7 @@ async function resetSystemState(silent = false, wipeHistory = false) {
     document.getElementById('live-tracking-card').classList.add('hidden');
     document.getElementById('playback-panel').classList.add('hidden');
     
-    let swingStateTxt = document.getElementById('swing-state'); 
-    if(swingStateTxt) { 
-        swingStateTxt.innerHTML = "MALLET CONNECTED<br><span class='small-help text-muted' style='font-size: 0.75rem; font-weight: normal;'>Select an activity to begin.</span>"; 
-        swingStateTxt.className = "text-accent text-center font-bold mb-4"; 
-    }
+    renderConnectedIdleDock();
     
     resetBallRollAnimation();
     virtualBall.visible = false; 
@@ -1304,7 +1347,7 @@ supabaseClient.auth.onAuthStateChange((event, session) => {
         let emailDisplay = document.getElementById('playerEmailDisplay');
         if (emailDisplay) emailDisplay.value = session.user.email;
         
-        document.getElementById('openAuthBtn').innerHTML = `Sign Out ${playerName} <span>👋</span>`;
+        document.getElementById('openAuthBtn').innerHTML = `Sign Out ${playerName} <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><polyline points="16 17 21 12 16 7"/><line x1="21" y1="12" x2="9" y2="12"/></svg>`;
         document.getElementById('openAuthBtn').onclick = async () => { 
             await supabaseClient.auth.signOut(); 
             
@@ -1352,7 +1395,8 @@ supabaseClient.auth.onAuthStateChange((event, session) => {
         if (expEl) expEl.checked = false;
         updateExperimentalFeatures();
         
-        document.getElementById('openAuthBtn').innerHTML = 'Cloud Login <span>☁️</span>';        document.getElementById('openAuthBtn').onclick = () => { 
+        document.getElementById('openAuthBtn').innerHTML = 'Cloud Login <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M18 10h-1.26A8 8 0 1 0 9 20h9a5 5 0 0 0 0-10z"/></svg>';
+        document.getElementById('openAuthBtn').onclick = () => { 
             authModal.showModal(); 
             document.getElementById('menu-drawer').classList.remove('open'); 
         };
@@ -2442,7 +2486,7 @@ document.getElementById('darkThemeCheck').addEventListener('change', (e) => {
     const newTheme = e.target.checked ? 'dark' : 'light';
     document.documentElement.setAttribute('data-theme', newTheme);
     if (newTheme === 'light') { scene.background = new THREE.Color(0xe2e8f0); hemiLight.intensity = 1.2; } 
-    else { scene.background = null; hemiLight.intensity = 1.0; }
+    else { scene.background = new THREE.Color(0x0f172a); hemiLight.intensity = 1.0; }
 });
 
 document.getElementById('soundCheck').addEventListener('change', (e) => { 
@@ -2498,13 +2542,25 @@ document.getElementById('hideBackswingCheck').addEventListener('change', (e) => 
     }
 });
 
+const PLAY_ICON_SVG  = `<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="5 3 19 12 5 21 5 3"/></svg>`;
+const PAUSE_ICON_SVG = `<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="6" y="4" width="4" height="16"/><rect x="14" y="4" width="4" height="16"/></svg>`;
+
+function setPauseBtnUI(paused) {
+    const btn = document.getElementById('pauseBtn');
+    if (!btn) return;
+    btn.innerHTML = paused ? PLAY_ICON_SVG : PAUSE_ICON_SVG;
+    btn.title = paused ? 'Play' : 'Pause';
+    btn.setAttribute('aria-label', paused ? 'Play' : 'Pause');
+}
+
 function syncDroneCamUI(enabled) {
     const chk = document.getElementById('droneCamCheck');
     const btn = document.getElementById('droneReplayBtn');
     if (chk) chk.checked = !!enabled;
     if (btn) {
         btn.classList.toggle('active', !!enabled);
-        btn.innerText = enabled ? "🛸 DRONE: ON" : "🛸 DRONE";
+        btn.style.color = enabled ? 'var(--accent-primary)' : '';
+        btn.title = enabled ? 'Drone Camera: On' : 'Drone Camera: Off';
     }
     setDroneCamEnabled(!!enabled);
 }
@@ -2694,12 +2750,14 @@ const scrubberInput = document.getElementById('replayScrubber');
 if (scrubberInput) {
     scrubberInput.oninput = (e) => {
         if (!playbackMode || recordedFrames.length === 0) return;
-        isPaused = true; document.getElementById('pauseBtn').innerText = "▶ PLAY"; playbackIndex = parseInt(e.target.value); let frame = recordedFrames[playbackIndex];
+        isPaused = true;
+        setPauseBtnUI(true);
+        playbackIndex = parseInt(e.target.value); let frame = recordedFrames[playbackIndex];
         let t0 = recordedFrames[0].time ?? 0;
         playbackElapsedMs = Math.max(0, (frame.time ?? (playbackIndex * 40)) - t0);
         lastAnimFrameTime = performance.now();
         lastRenderedTrailIdx = frame.rawPtIndex;
-        masterPivot.quaternion.copy(frame.rotation); masterPivot.position.copy(frame.pivotPos); masterBlock.position.set(0, -(loadedRadius + frame.extension), 0); headJoint.quaternion.identity(); setTrailDrawLimit(frame.rawPtIndex); document.getElementById('scrubberLabel').innerText = `Frame: ${playbackIndex + 1} / ${recordedFrames.length}`;
+        masterPivot.quaternion.copy(frame.rotation); masterPivot.position.copy(frame.pivotPos); masterBlock.position.set(0, -(loadedRadius + frame.extension), 0); headJoint.quaternion.identity(); setTrailDrawLimit(frame.rawPtIndex); document.getElementById('scrubberLabel').innerText = `${playbackIndex + 1} / ${recordedFrames.length}`;
         if (window._replayTargetCast) {
             if (frame.rawPtIndex < (window._replayTargetCast.trailIndex || 0)) {
                 window._replayBallLaunched = false;
@@ -2727,10 +2785,15 @@ let visTwist = false;
 window.updateMeshVisibility = function() {
     const isMasterTraceOn = document.getElementById('showTraceCheck')?.checked ?? true;
     trailLine.visible = isMasterTraceOn && visBase;
-    if(typeof ribbonMesh !== 'undefined') ribbonMesh.visible = isMasterTraceOn && visWobble;
-    
-    // Updated: Toggle the Comb Mesh
-    if(typeof twistRibbonMesh !== 'undefined') twistRibbonMesh.visible = isMasterTraceOn && visTwist;
+    if (typeof ribbonMesh !== 'undefined') ribbonMesh.visible = isMasterTraceOn && visWobble;
+    if (typeof twistRibbonMesh !== 'undefined') twistRibbonMesh.visible = isMasterTraceOn && visTwist;
+
+    if (isMasterTraceOn && (visWobble || visTwist)) {
+        ensureRibbonsBuilt();
+        if (playbackMode && recordedFrames[playbackIndex]) {
+            setTrailDrawLimit(recordedFrames[playbackIndex].rawPtIndex);
+        }
+    }
 };
 
 const showTraceCheck = document.getElementById('showTraceCheck'); 
@@ -2777,6 +2840,10 @@ pendingMatchStrikeQueue.forEach(q => {
     gmStrokeCount = 0;
     saveActiveMatchSession();
 
+    viewingMatchStroke3D = false;
+    activeMatch3DCast = null;
+    match3DFromDashboard = false;
+    document.getElementById('match-3d-bar')?.classList.add('hidden');
     inGameMode = false;
     window.matchCalibrating = false;
     window.matchSubState = 0;
@@ -2808,9 +2875,15 @@ document.getElementById('pauseBtn').onclick = () => {
     }
     isPaused = !isPaused; 
     lastAnimFrameTime = performance.now();
-    document.getElementById('pauseBtn').innerText = isPaused ? "▶ PLAY" : "⏸ PAUSE"; 
+    setPauseBtnUI(isPaused);
 };
-document.getElementById('slowMoBtn').onclick = () => { isSlowMo = !isSlowMo; document.getElementById('slowMoBtn').innerText = isSlowMo ? "🐌 SLOW: ON" : "🐌 SLOW: OFF"; };
+document.getElementById('slowMoBtn').onclick = () => {
+    isSlowMo = !isSlowMo;
+    const btn = document.getElementById('slowMoBtn');
+    btn.classList.toggle('active', isSlowMo);
+    btn.style.color = isSlowMo ? 'var(--accent-primary)' : '';
+    btn.title = isSlowMo ? 'Slow Motion: On (0.25x)' : 'Slow Motion: Off';
+};
 
 document.getElementById('exitReplayBtn').onclick = () => {
     playbackMode = false; isPaused = false; isReviewingLog = false; document.getElementById('playback-panel').classList.add('hidden');
@@ -2905,10 +2978,20 @@ resetSystemState = async (silent = false, wipeHistory = false) => {
     await oldResetSystemState(silent, wipeHistory);
 };
 
+const authGateEl = document.getElementById('app-auth-gate');
+let viewingMatchStroke3D = false;
+let activeMatch3DCast = null;
+let match3DFromDashboard = false;
+let match3DCamPresetIdx = 0;
 let _lastSceneAnimPerf = performance.now();
 
 function animate() {
-    requestAnimationFrame(animate); controls.update();
+    requestAnimationFrame(animate);
+    if (document.hidden || (inGameMode && !viewingMatchStroke3D) || (authGateEl && !authGateEl.classList.contains('unlocked'))) {
+        _lastSceneAnimPerf = performance.now();
+        return;
+    }
+    controls.update();
     let _nowScenePerf = performance.now();
     let _rawSceneDt = Math.min(0.05, Math.max(0.001, (_nowScenePerf - _lastSceneAnimPerf) / 1000.0));
     _lastSceneAnimPerf = _nowScenePerf;
@@ -2950,7 +3033,7 @@ function animate() {
         countdownEl.classList.add('hidden'); 
     }
 
-    if (isLive && !playbackMode && !isReviewingLog && (appState >= 3 || (appState === 2 && calibrationPhase === 'ORANGE')) && appState < 4.5 && (!inGameMode || window.matchAligned)) {
+    if (isLive && !playbackMode && !isReviewingLog && appState >= 3 && appState < 4.5 && (!inGameMode || window.matchAligned)) {
         let angleDiff = currentQuaternion.angleTo(targetQuaternion); let slerpSpeed = 1.0; 
         if (angleDiff < 0.02) slerpSpeed = 0.02; else if (angleDiff < 0.1) slerpSpeed = 0.15; else slerpSpeed = 0.8; 
         currentQuaternion.slerp(targetQuaternion, slerpSpeed); masterPivot.quaternion.copy(currentQuaternion); headJoint.quaternion.identity(); 
@@ -2991,8 +3074,8 @@ function animate() {
             masterBlock.position.set(0, 0, 0); 
         } 
         else if (inGameMode) { 
-            mainMalletMesh.visible = window.matchAligned; 
-            ghostMalletMesh.visible = window.matchAligned && isGhostEnabled; 
+            mainMalletMesh.visible = viewingMatchStroke3D || window.matchAligned; 
+            ghostMalletMesh.visible = (viewingMatchStroke3D || window.matchAligned) && isGhostEnabled; 
         }
         else if (appState === 6) { mainMalletMesh.visible = true; ghostMalletMesh.visible = isGhostEnabled; }
         else if (isReviewingLog) { mainMalletMesh.visible = true; ghostMalletMesh.visible = isGhostEnabled; } 
@@ -3085,12 +3168,12 @@ function animate() {
             startBallRollAnimation(window._replayTargetCast, () => playBombSound(getEffectiveSlowMo()));
         }
         if (scrubberInput) scrubberInput.value = playbackIndex;
-        if (scrubberLabelEl) scrubberLabelEl.innerText = `Frame: ${playbackIndex + 1} / ${recordedFrames.length}`;
+        if (scrubberLabelEl) scrubberLabelEl.innerText = `${playbackIndex + 1} / ${recordedFrames.length}`;
 
         if (playbackElapsedMs >= totalDurationMs) {
             playbackIndex = recordedFrames.length - 1;
             isPaused = true;
-            document.getElementById('pauseBtn').innerText = "▶ PLAY";
+            setPauseBtnUI(true);
             setTrailDrawLimit(rawTracePoints.length);
             masterPivot.quaternion.copy(finalReviewPivotQuat);
             masterPivot.position.copy(finalReviewPivotPos);
@@ -3099,7 +3182,7 @@ function animate() {
     }
 
     if (!isWizardActive) {
-        let canShowGuides = inGameMode ? window.matchAligned : (appState >= 3 || isReviewingLog || playbackMode);
+        let canShowGuides = inGameMode ? (viewingMatchStroke3D || window.matchAligned) : (appState >= 3 || isReviewingLog || playbackMode);
         if (typeof ghostRail !== 'undefined') ghostRail.visible = canShowGuides && !!document.getElementById('optimumArcToggle')?.checked;
         if (typeof floorGrid !== 'undefined') floorGrid.visible = canShowGuides && !!document.getElementById('floorGridToggle')?.checked;
         if (typeof verticalGrid !== 'undefined') verticalGrid.visible = canShowGuides && !!document.getElementById('verticalGridToggle')?.checked;
@@ -3118,12 +3201,12 @@ function animate() {
 animate();
 
 function renderLiveCasts() {
-    let liveList = document.getElementById('live-tracking-list'); if (!liveList) return; liveList.innerHTML = '';
+    let liveList = document.getElementById('live-tracking-list'); if (!liveList) return;
     
     // 1. Generate the HTML using the clean utility
-    castData.forEach((c, i) => {
-        liveList.innerHTML += buildCastRowHTML(c, i, swingCount - 1, false);
-    });
+    liveList.innerHTML = castData
+        .map((c, i) => buildCastRowHTML(c, i, swingCount - 1, false))
+        .join('');
 
     // 2. Attach click listeners to the live rows so they expand when tapped!
     let liveRows = liveList.querySelectorAll('.highlight-pass-btn');
@@ -3157,7 +3240,7 @@ function triggerReplay(index) {
         scrubberInput.max = Math.max(0, recordedFrames.length - 1);
         scrubberInput.value = 0;
     }
-    if (scrubberLabelEl) scrubberLabelEl.innerText = `Frame: ${playbackIndex + 1} / ${recordedFrames.length}`;
+    if (scrubberLabelEl) scrubberLabelEl.innerText = `${playbackIndex + 1} / ${recordedFrames.length}`;
 
     window._replayTargetCast = null;
     window._replayBallLaunched = false;
@@ -3167,7 +3250,7 @@ function triggerReplay(index) {
         drawStrikeLaser(targetCast);
         resetBallRollAnimation(!!window._replayTargetCast);
     } else { clearImpactLasers(); }
-    document.getElementById('pauseBtn').innerText = "⏸ PAUSE"; let swingStateTxt = document.getElementById('swing-state'); if(swingStateTxt) { swingStateTxt.innerText = `REPLAYING SWING #${index + 1}...`; swingStateTxt.className = "text-accent text-center font-bold mb-4"; }
+setPauseBtnUI(false); let swingStateTxt = document.getElementById('swing-state'); if(swingStateTxt) { swingStateTxt.innerText = `REPLAYING SWING #${index + 1}...`; swingStateTxt.className = "text-accent text-center font-bold mb-4"; }
     document.getElementById('playback-panel').classList.remove('hidden');
     
     // --- 1. FORCE ADVANCED RIBBONS OFF ---
@@ -3429,7 +3512,12 @@ document.getElementById('askAiCoachBtn').onclick = async () => {
     const advice = await getAiCoachFeedback(castData, targetDist, coachContext);
 
     // 5. Display the result
-    content.innerHTML = `<div class="p-2" style="line-height: 1.6; font-size: 0.95rem; white-space: pre-wrap;">${advice}</div>`;
+    const safeAdvice = String(advice || '')
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/\*\*(.+?)\*\*/g, '<strong>$1</strong>');
+    content.innerHTML = `<div class="p-2" style="line-height: 1.6; font-size: 0.95rem; white-space: pre-wrap;">${safeAdvice}</div>`;
 };
 
 // Close AI Coach Modal
@@ -3747,8 +3835,7 @@ function handleParsedTelemetry(t) {
                 if(calibBar) { calibBar.style.width = Math.min(totalPct, 100) + "%"; calibBar.style.background = "var(--warning)"; }
             }
             if (jsNow - orangeStartTime > 20000) { resetSystemState(true, false).then(() => { let txt = document.getElementById('swing-state'); if(txt) { txt.innerHTML = "STEADYING FAILED - TOO MUCH MOVEMENT. TRY AGAIN."; txt.className = "text-danger text-center font-bold mb-4"; } }); return; }
-            let visualDiff = currentQuaternion.angleTo(targetQuaternion);
-            if (calibrationHoldTimeMs >= 400 && visualDiff < 0.02) { 
+            if (calibrationHoldTimeMs >= 400) {
 
                 calibrationPhase = 'NONE'; 
                 document.getElementById('calibration-container').classList.add('hidden');
@@ -3823,8 +3910,9 @@ function handleParsedTelemetry(t) {
                 goTimeout = setTimeout(() => { if (appState === 3) { resetSystemState(true, false); showToast("Shot clock expired."); } }, 30000);
             }
         }
-        if (appState === 2) targetQuaternion.copy(lastRawQuat);
-    } else if (appState >= 3) { targetQuaternion.copy(lastRawQuat); }
+        } else if (appState >= 3 && (t.appState === 3 || t.appState === 4) && (jsNow - armedUiStartTime) > 80) {
+        targetQuaternion.copy(lastRawQuat);
+    }
 
     if (isLive && !isReviewingLog && !isWizardActive) { 
         
@@ -3841,7 +3929,7 @@ function handleParsedTelemetry(t) {
         }
         // ----------------------------------
 
-        if (appState === 2 && calibrationPhase === 'RED') { 
+        if (appState === 2) {
             masterPivot.quaternion.identity();
             currentDynamicRadius = loadedRadius; 
             currentPivotLift = 0; 
@@ -3955,7 +4043,7 @@ function handleParsedTelemetry(t) {
                 recordedFrames.unshift(...prependedFrames);
                 for (let i = 0; i < recordedFrames.length; i++) recordedFrames[i].rawPtIndex = i + 1;
             }
-            updateSmoothTrail();
+            updateLiveTrail();
             let listDiv = document.getElementById('history-list'); if (listDiv && listDiv.innerHTML.includes("No swings recorded yet")) listDiv.innerHTML = '';
             let liveList = document.getElementById('live-tracking-list'); if (liveList) liveList.innerHTML = '';
             let swingStateTxt = document.getElementById('swing-state'); if(swingStateTxt && !isDynamicCalibrationActive && !inGameMode) { swingStateTxt.innerText = "RECORDING SWING..."; swingStateTxt.className = "text-danger text-center font-bold mb-4"; }
@@ -4230,9 +4318,8 @@ function handleParsedTelemetry(t) {
                     window.peakFollowThroughIdx = rawTracePoints.length - 1;
                     window.followThroughLastMoveTime = nowTime;
                 }
-                updateSmoothTrail();
-            }
-        }
+                updateLiveTrail();
+            }        }
 
         if (!impactDetected && deltaG > impactThreshold) { impactDetected = true; window.impactHwTime = nowTime; window.followThroughComplete = false; let swingStateTxt = document.getElementById('swing-state'); if(swingStateTxt && !isDynamicCalibrationActive && !inGameMode) { swingStateTxt.innerText = "IMPACT DETECTED! WAITING FOR EDGE PACKET..."; swingStateTxt.className = "text-danger text-center font-bold mb-4"; } }
         if (!impactDetected && (!AppConfig.singleSwing)) { let practiceTimeLimitMs = AppConfig.practiceLimitSec * 1000; if ((nowTime - state4StartTime) >= practiceTimeLimitMs) { finalizeSwingData(nowTime); } }
@@ -4898,7 +4985,7 @@ async function finalizeSwingData(nowTime) {
                     <span class="swing-title" style="cursor: pointer; text-decoration: underline; text-underline-offset: 4px; white-space: nowrap;" onclick="window.stopSwingReview()" title="Click to view all casts">SWING ${swingCount}</span>
                     
                     <!-- Permanent Icon Toolbar beside the Swing Number -->
-                    <div class="trace-toolbar flex items-center" style="gap: 2px; background: var(--bg-secondary); padding: 2px 3px; border-radius: 6px; border: 1px solid var(--border-color);">
+                    <div class="trace-toolbar flex items-center" style="gap: 2px; background: var(--bg-base); padding: 2px 3px; border-radius: 6px; border: 1px solid var(--border-color);">
                         <!-- Base Trace Icon -->
                         <button class="trace-toggle toggleBase-clone icon-btn ${baseActive}" onclick="window.clickMasterToggle('toggleBase')" title="Toggle Base Trace" style="padding: 3px; border: none; background: transparent; cursor: pointer;">
                             <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="4" y1="12" x2="20" y2="12"></line></svg>
@@ -4989,12 +5076,8 @@ async function finalizeSwingData(nowTime) {
         document.getElementById('history-panel').classList.remove('desktop-closed'); 
     }
     
-    let swingStateTxt = document.getElementById('swing-state');
-    if(swingStateTxt) { 
-        swingStateTxt.innerHTML = "MALLET CONNECTED<br><span class='small-help text-muted' style='font-size: 0.75rem; font-weight: normal;'>Select an activity to begin.</span>"; 
-        swingStateTxt.className = "text-accent text-center font-bold mb-4"; 
-    }
-}    
+    renderConnectedIdleDock();
+}   
 
 let wakeLockSentinel = null;
 
@@ -5062,14 +5145,7 @@ window.bleManager.onStateChange = async (isConnected, name, mac, flashProfile) =
         const resolved = await syncConnectedMallet(mac, bleName, flashProfile);
         const displayTitle = resolved?.name || bleName;
 
-        let swingStateTxt = document.getElementById('swing-state');
-        if (swingStateTxt) { 
-            const calWarning = (resolved && !resolved.is_calibrated)
-                ? "<br><span class='small-help text-warning' style='font-size: 0.75rem; font-weight: bold;'>Mallet uncalibrated — open Mallet menu to calibrate.</span>"
-                : "<br><span class='small-help text-muted' style='font-size: 0.75rem; font-weight: normal; text-decoration: none;'>Select an activity to begin.</span>";
-            swingStateTxt.innerHTML = `${displayTitle.toUpperCase()} CONNECTED${calWarning}`; 
-            swingStateTxt.className = "text-accent text-center font-bold mb-4"; 
-        }
+        renderConnectedIdleDock(resolved);
 
         const nowSec = Math.floor(Date.now() / 1000);
         const canResumeMatch = inGameMode || (activeMatchSession && (nowSec - activeMatchSession.startEpoch) < 10800);
@@ -5371,10 +5447,283 @@ function toggleDeveloperHUD(forceState) {
     }
 }
 
+const MATCH_3D_CAM_PRESETS = ['Behind', 'Side', 'Top'];
+
+function applyMatch3DCameraPreset(presetName) {
+    const headY = pivotBaseY - loadedRadius;
+    if (presetName === 'Side') {
+        const camX = isViewFlipped ? -95 : 95;
+        camera.position.set(camX, headY + 12, 8);
+        controls.target.set(0, headY, 8);
+    } else if (presetName === 'Top') {
+        camera.position.set(0, headY + 105, 18);
+        controls.target.set(0, headY, 18);
+    } else {
+        // Behind mallet looking down the target/launch line
+        const sideX = isViewFlipped ? -24 : 24;
+        camera.position.set(sideX, headY + 26, -54);
+        controls.target.set(0, headY + 2, 18);
+    }
+    controls.update();
+    const camBtn = document.getElementById('match3dCamBtn');
+    if (camBtn) camBtn.innerText = presetName;
+}
+
+window.exitMatch3DView = function(silent = false) {
+    const wasFromDashboard = match3DFromDashboard;
+    viewingMatchStroke3D = false;
+    activeMatch3DCast = null;
+    match3DFromDashboard = false;
+
+    document.getElementById('match-3d-bar')?.classList.add('hidden');
+    releaseDroneCamera(false);
+    resetBallRollAnimation();
+    clearImpactLasers();
+    rawTracePoints.length = 0;
+    updateSmoothTrail(0);
+    virtualBall.visible = false;
+    resetGhostHeadToPivot();
+
+    if (inGameMode) {
+        document.getElementById('game-mode-dashboard')?.classList.remove('hidden');
+        document.getElementById('control-panel')?.classList.add('hidden');
+        return;
+    }
+
+    isReviewingLog = false;
+    document.querySelectorAll('.match-stroke-card.active-cast-row').forEach(el => el.classList.remove('active-cast-row'));
+
+    if (!silent) {
+        if (window.innerWidth <= 768 && !wasFromDashboard) {
+            document.getElementById('history-panel')?.classList.add('mobile-open');
+            document.getElementById('control-panel')?.classList.add('hidden');
+        } else {
+            document.getElementById('control-panel')?.classList.remove('hidden');
+        }
+    }
+};
+
+window.inspectMatchStrike = function(s, meta = {}) {
+    if (!s) return;
+    if (appState === 2 || appState === 3 || appState === 4) return;
+
+    const massG       = Number(meta.massG) || activeMatchSession?.massG || Math.round((AppConfig.massKg || 1.0) * 1000);
+    const massKg      = massG / 1000.0;
+    const lawnSpeed   = Number(meta.lawnSpeed) || activeMatchSession?.lawnSpeed || AppConfig.lawnSpeed || 10.0;
+    const targetDistM = Number(meta.targetDistM) || activeMatchSession?.targetDistM || 10.0;
+    const strokeNum   = meta.strokeNum || 1;
+
+    const speedMps = Number(s.z_vel) || 0;
+    const estDistM = (s.est_dist_m !== null && s.est_dist_m !== undefined)
+        ? Number(s.est_dist_m)
+        : calculateEstimatedDistance(speedMps, massKg, lawnSpeed);
+
+    const dwellMs = (s.dwell_ms !== null && s.dwell_ms !== undefined)
+        ? Number(s.dwell_ms)
+        : calculateTrueDwell(speedMps, s.peak_g || 0, massKg);
+
+    const isSoftShot = (s.off_center_mm === null || s.off_center_mm === undefined) && speedMps < 1.2;
+    const offMm = isSoftShot
+        ? null
+        : ((s.off_center_mm !== null && s.off_center_mm !== undefined)
+            ? Math.abs(Number(s.off_center_mm))
+            : Math.abs(calculateOffCenterImpact(Math.abs(s.peak_twist || 0), speedMps, massG)));
+    const offDir = offMm === null ? '' : (s.off_center_dir || (offMm < 2.0 ? 'C' : ((s.peak_twist || 0) > 0 ? 'R' : 'L')));
+    const rawDevCm = (offMm === null || offDir === 'C' || offMm < 2.0)
+        ? 0
+        : (offDir === 'L' ? -(offMm / 10.0) : (offMm / 10.0));
+
+    const deflDeg = (s.deflection_deg !== null && s.deflection_deg !== undefined)
+        ? Number(s.deflection_deg)
+        : Math.abs(s.peak_twist || 0) * (dwellMs / 1000.0);
+
+    const hasNewSchema = (s.tare_locked !== null && s.tare_locked !== undefined) || (s.downswing_twist_deg !== null && s.downswing_twist_deg !== undefined);
+    const tareLocked   = hasNewSchema ? Boolean(s.tare_locked) : false;
+    const faceAngleDeg = (tareLocked && s.face_angle !== null && s.face_angle !== undefined) ? Number(s.face_angle) : 0;
+    const dsTwistDeg   = (s.downswing_twist_deg !== null && s.downswing_twist_deg !== undefined) ? Number(s.downswing_twist_deg) : 0;
+    const launchDeg    = tareLocked
+        ? ((s.launch_dev_deg !== null && s.launch_dev_deg !== undefined)
+            ? Number(s.launch_dev_deg)
+            : ((0.80 * faceAngleDeg) + (0.40 * deflDeg)))
+        : (0.40 * deflDeg);
+    const launchRads = THREE.MathUtils.degToRad(launchDeg);
+
+    // 1. Reconstruct exact impact quaternion (aligned to address tare when locked, impact heading when unlocked)
+    const q0 = Number(s.q0), q1 = Number(s.q1), q2 = Number(s.q2), q3 = Number(s.q3);
+    const hasQuat = Number.isFinite(q0) && Number.isFinite(q1) && Number.isFinite(q2) && Number.isFinite(q3) &&
+                    (q0 * q0 + q1 * q1 + q2 * q2 + q3 * q3) > 0.01;
+    let pivotQuat;
+    if (hasQuat) {
+        pivotQuat = mapFirmwareQuatToThree(q0, q1, q2, q3);
+        if (s.aoa_deg !== null && s.aoa_deg !== undefined && !isNaN(Number(s.aoa_deg))) {
+            const impEuler = new THREE.Euler().setFromQuaternion(pivotQuat, 'YXZ');
+            impEuler.x = -THREE.MathUtils.degToRad(Number(s.aoa_deg));
+            pivotQuat.setFromEuler(impEuler, 'YXZ');
+        }
+    } else {
+        const pitch = THREE.MathUtils.degToRad(-(Number(s.aoa_deg) || 0));
+        const yaw   = THREE.MathUtils.degToRad(faceAngleDeg);
+        const roll  = THREE.MathUtils.degToRad((s.lean_dir === 'R' ? -1 : 1) * (Number(s.lean_deg) || 0));
+        pivotQuat = new THREE.Quaternion().setFromEuler(new THREE.Euler(pitch, yaw, roll, 'YXZ'));
+    }
+
+    // 2. Dynamic shaft extension from measured dyn_radius_cm
+    const dynRadCm = (s.dyn_radius_cm && Number(s.dyn_radius_cm) > 10) ? Number(s.dyn_radius_cm) : loadedRadius;
+    const extension = Math.max(-40.0, Math.min(40.0, dynRadCm - loadedRadius));
+    const effectiveRadiusCm = loadedRadius + extension;
+
+    // 3. Reset plumb environment & anchor mallet face to exact off-center contact point on the red ball
+    playbackMode = false;
+    isPaused = false;
+    isReviewingLog = true;
+    document.getElementById('playback-panel')?.classList.add('hidden');
+
+    addressPivotX = 0;
+    lockedFaceZ = null;
+    ghostPivot.quaternion.identity();
+    updateSystemGeometry();
+    virtualBall.visible = true;
+
+    const matchCast = {
+        isStrike: true,
+        isMatchUnlocked: !tareLocked,
+        isWhiff: false,
+        rawDev: rawDevCm,
+        dev: Math.abs(rawDevCm),
+        dir: offDir || 'C',
+        localX: rawDevCm,
+        faceAngle: faceAngleDeg,
+        planeTwist: faceAngleDeg,
+        trueLaunchDeg: launchDeg,
+        trueLaunchRads: launchRads,
+        estDist: estDistM,
+        targetDistM: targetDistM,
+        isHit: tareLocked && Math.abs((targetDistM * 100.0) * Math.sin(launchRads)) <= 9.2 && estDistM >= targetDistM,
+        extension: extension,
+        pivotQuat: pivotQuat,
+        pivotPos: new THREE.Vector3(0, pivotBaseY + extension, 0),
+        pos: new THREE.Vector3(),
+        rot: pivotQuat.clone()
+    };
+
+    solveStrikeAnchoredPose(matchCast);
+    activeMatch3DCast = matchCast;
+
+    // 4. Reconstruct measured downswing arc from back_arc_cm + downswing_twist_deg
+    rawTracePoints.length = 0;
+    const backArcCm = Number(s.back_arc_cm) || 0;
+    if (backArcCm >= 3.0) {
+        const backRad    = Math.min(Math.PI * 0.65, backArcCm / effectiveRadiusCm);
+        const dsTwistRad = THREE.MathUtils.degToRad(dsTwistDeg);
+        const impEuler   = new THREE.Euler().setFromQuaternion(matchCast.pivotQuat, 'YXZ');
+        const sweetMm    = (AppConfig.sweetSpot || 1.5) * 10.0;
+        const arcColor   = s.fault_detected
+            ? { r: 0.94, g: 0.27, b: 0.27 }
+            : (offMm !== null && offMm > sweetMm ? { r: 0.96, g: 0.62, b: 0.04 } : { r: 0.06, g: 0.73, b: 0.51 });
+
+        const steps = 24;
+        for (let i = 0; i <= steps; i++) {
+            const u = i / steps;
+            const e = new THREE.Euler(
+                impEuler.x + backRad * (1.0 - u),
+                impEuler.y - dsTwistRad * (1.0 - u),
+                impEuler.z,
+                'YXZ'
+            );
+            const qStep = new THREE.Quaternion().setFromEuler(e, 'YXZ');
+            const headPos = matchCast.pivotPos.clone().add(
+                new THREE.Vector3(0, -effectiveRadiusCm, 0).applyQuaternion(qStep)
+            );
+            rawTracePoints.push({ pos: headPos, rot: qStep, color: arcColor, isForward: true, time: i * 20 });
+        }
+    }
+    visBase = true;
+    visWobble = false;
+    visTwist = false;
+    updateSmoothTrail();
+    window.updateMeshVisibility();
+
+    // 5. Apply mallet pose, ghost square reference, optimum arc & launch lasers
+    finalReviewPivotQuat.copy(matchCast.pivotQuat);
+    finalReviewPivotPos.copy(matchCast.pivotPos);
+    finalReviewExtension = matchCast.extension;
+
+    masterPivot.quaternion.copy(matchCast.pivotQuat);
+    masterPivot.position.copy(matchCast.pivotPos);
+    masterBlock.position.set(0, -effectiveRadiusCm, 0);
+    headJoint.quaternion.identity();
+
+    if (mainMalletMesh) mainMalletMesh.visible = true;
+    if (ghostMalletMesh) ghostMalletMesh.visible = isGhostEnabled;
+    if (isGhostEnabled) positionGhostReferenceBehindBall(matchCast.extension, getDynamicFaceZ());
+    else resetGhostHeadToPivot();
+
+    rebuildArcPts(effectiveRadiusCm, getOptimumArcHalfAngleDeg(effectiveRadiusCm), getDynamicFaceZ());
+    drawStrikeLaser(matchCast);
+    resetBallRollAnimation(false);
+
+    // 6. Frame camera & show compact 3D bar
+    const wasAlreadyViewing = viewingMatchStroke3D;
+    viewingMatchStroke3D = true;
+    match3DFromDashboard = Boolean(meta.fromLiveDashboard);
+
+    if (!wasAlreadyViewing) {
+        match3DCamPresetIdx = 0;
+        applyMatch3DCameraPreset(MATCH_3D_CAM_PRESETS[0]);
+    }
+
+    const titleEl = document.getElementById('match-3d-title');
+    const subEl   = document.getElementById('match-3d-sub');
+    if (titleEl) titleEl.innerText = `STROKE #${strokeNum}${s.is_guided ? ' · GUIDED' : ''}`;
+    if (subEl) {
+        const impTxt  = offMm === null ? 'Soft' : (offMm < 2.0 ? 'Center' : `${Math.round(offMm)}mm ${offDir}`);
+        const faceTxt = tareLocked ? `Face ${faceAngleDeg > 0 ? '+' : ''}${faceAngleDeg.toFixed(1)}°` : 'No Tare';
+        subEl.innerText = `${estDistM.toFixed(1)}m · ${impTxt} · ${faceTxt}`;
+    }
+
+    document.getElementById('match-3d-bar')?.classList.remove('hidden');
+    document.getElementById('control-panel')?.classList.add('hidden');
+
+    if (match3DFromDashboard) {
+        document.getElementById('game-mode-dashboard')?.classList.add('hidden');
+    } else if (window.innerWidth <= 768) {
+        document.getElementById('history-panel')?.classList.remove('mobile-open');
+    }
+};
+
+// Tap the latest stroke card during an active match to inspect it in 3D
+document.getElementById('gm-latest-stats')?.addEventListener('click', (e) => {
+    if (e.target.closest('summary, button, a, input, select')) return;
+    const strikes = activeMatchSession?.strikes;
+    if (!strikes || strikes.length === 0) return;
+    const latest = strikes[strikes.length - 1];
+    window.inspectMatchStrike(latest, {
+        strokeNum: strikes.length,
+        targetDistM: activeMatchSession.targetDistM || 10.0,
+        lawnSpeed: activeMatchSession.lawnSpeed || AppConfig.lawnSpeed || 10.0,
+        massG: activeMatchSession.massG || Math.round(AppConfig.massKg * 1000),
+        fromLiveDashboard: true
+    });
+});
+
+document.getElementById('match3dRollBtn')?.addEventListener('click', () => {
+    if (!activeMatch3DCast) return;
+    startBallRollAnimation(activeMatch3DCast, () => playBombSound(false));
+});
+
+document.getElementById('match3dCamBtn')?.addEventListener('click', () => {
+    match3DCamPresetIdx = (match3DCamPresetIdx + 1) % MATCH_3D_CAM_PRESETS.length;
+    applyMatch3DCameraPreset(MATCH_3D_CAM_PRESETS[match3DCamPresetIdx]);
+});
+
+document.getElementById('match3dCloseBtn')?.addEventListener('click', () => {
+    window.exitMatch3DView(false);
+});
+
 window.fetchCloudMatches = fetchCloudMatches;
 window.fetchCloudStrikes = fetchCloudStrikes;
 window.openMatchEdit = openMatchEdit;
-window.deleteCloudSession = deleteCloudSession; 
+window.deleteCloudSession = deleteCloudSession;
 
 document.getElementById('training-tab-content').addEventListener('click', (e) => {
     const replayBtn = e.target.closest('.replay-btn');

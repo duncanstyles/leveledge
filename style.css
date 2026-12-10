@@ -143,8 +143,32 @@ button { font-family: var(--font-sans); cursor: pointer; outline: none; }
 #ui-layer { position: absolute; top: 80px; width: 100%; z-index: 5; pointer-events: none; text-align: left; padding: 0 20px; box-sizing: border-box; }
 .instructions { font-size: 0.85rem; color: var(--text-muted); margin-bottom: 20px; font-weight: 600; }
 
-#control-panel { position: fixed; bottom: 30px; left: 50%; transform: translateX(-50%); pointer-events: auto; width: 90%; max-width: 350px; display: flex; flex-direction: column; align-items: center; background: var(--bg-panel); padding: 20px; border-radius: var(--radius-lg); box-shadow: var(--shadow-lg); border: 1px solid var(--border-color); z-index: 20; }
-#swing-state { font-size: 1.1rem; font-weight: 600; color: var(--text-main); margin-bottom: 15px; text-align: center; }
+#control-panel {
+    position: fixed; bottom: 24px; left: 50%; transform: translateX(-50%);
+    pointer-events: auto; width: 90%; max-width: 350px; box-sizing: border-box;
+    display: flex; flex-direction: column; align-items: center;
+    background: var(--bg-panel); padding: 16px 18px;
+    border-radius: var(--radius-lg); box-shadow: var(--shadow-lg);
+    border: 1px solid var(--border-color); z-index: 20;
+    transition: padding 0.2s, border-radius 0.2s;
+}
+#control-panel:has(#swing-state.hidden) {
+    width: auto; min-width: 210px; max-width: calc(100vw - 24px);
+    padding: 8px; border-radius: 999px;
+}
+#swing-state { font-size: 1rem; font-weight: 600; color: var(--text-main); margin-bottom: 14px; text-align: center; }
+.dock-btn {
+    display: inline-flex; align-items: center; justify-content: center; gap: 7px;
+    border-radius: 999px; padding: 10px 18px; font-size: 0.85rem; font-weight: 700;
+    white-space: nowrap; transition: 0.2s;
+}
+.dock-btn-secondary {
+    background: var(--bg-base); color: var(--text-main);
+    border: 1px solid var(--border-color);
+}
+.dock-btn-secondary:hover {
+    border-color: var(--accent-primary); color: var(--accent-primary);
+}
 #live-countdown { font-size: 3rem; font-weight: 800; color: var(--accent-primary); margin-bottom: 10px; font-family: var(--font-mono); }
 
 #calibration-container { width: 100%; height: 8px; background: var(--bg-base); border-radius: 4px; overflow: hidden; margin-top: 10px; }
@@ -705,4 +729,21 @@ details.more-metrics .card-basic-stats { margin-top: 6px; margin-bottom: 0; }
         grid-template-columns: 1fr;
     }
 }
+.gap-1 { gap: 4px; }
+.btn-svg { flex-shrink: 0; vertical-align: middle; }
 
+@media (prefers-reduced-motion: reduce) {
+    html {
+        scroll-behavior: auto !important;
+    }
+    .live-dot,
+    .pulse-calibrating,
+    .pulse-active,
+    .pulse-guided,
+    .syncing svg {
+        animation: none !important;
+    }
+    *, *::before, *::after {
+        transition-duration: 0.01ms !important;
+    }
+}
