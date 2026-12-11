@@ -6,7 +6,7 @@
     <title>LevelEdge AI</title>
     <script>
         // UPDATE THE VERSION HERE
-        const APP_VERSION = "9.12.01"; // Change this single variable to update the version everywhere
+        const APP_VERSION = "9.12.05"; // Change this single variable to update the version everywhere
         
         document.addEventListener("DOMContentLoaded", () => {
             document.title = `LevelEdge v${APP_VERSION}`;
@@ -145,11 +145,14 @@
                 <rect x="25" y="70" width="50" height="20" rx="4" fill="currentColor"></rect>
             </svg>
         </button>
+        <button id="openArrowBtn" class="drawer-btn">LVE Arrow
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="3 11 22 2 13 21 11 13 3 11"/></svg>
+        </button>
         <button id="openPlayerBtn" class="drawer-btn">Player
             <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/></svg>
         </button>
-        <button id="openDisplayBtn" class="drawer-btn">Display &amp; Audio
-            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="3" width="20" height="14" rx="2"/><line x1="8" y1="21" x2="16" y2="21"/><line x1="12" y1="17" x2="12" y2="21"/></svg>
+        <button id="openDisplayBtn" class="drawer-btn">Preferences
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="4" y1="21" x2="4" y2="14"/><line x1="4" y1="10" x2="4" y2="3"/><line x1="12" y1="21" x2="12" y2="12"/><line x1="12" y1="8" x2="12" y2="3"/><line x1="20" y1="21" x2="20" y2="16"/><line x1="20" y1="12" x2="20" y2="3"/><line x1="1" y1="14" x2="7" y2="14"/><line x1="9" y1="8" x2="15" y2="8"/><line x1="17" y1="16" x2="23" y2="16"/></svg>
         </button>
         
         <hr class="divider-sm">
@@ -671,12 +674,8 @@
                 <button id="closeMalletBtn" class="btn-primary btn-danger btn-small">CLOSE</button>
             </div>
 
-            <!-- Cloud Mallet Bag & Hardware Status -->
+            <!-- Cloud Mallet Bag -->
             <div class="mb-4 p-4" style="background: var(--bg-base); border-radius: var(--radius-md); border: 1px solid var(--border-color);">
-                <div class="flex justify-between items-center mb-2">
-                    <span class="font-mono text-muted" style="font-size: 0.72rem;" id="malletMacDisplay">HW ID: Not Connected</span>
-                    <span id="malletCalibBadge" class="font-mono font-bold text-warning" style="font-size: 0.75rem;">● UNCALIBRATED</span>
-                </div>
                 <div class="setting-item">
                     <label for="activeMalletSelect">Saved Mallets (Your Bag):</label>
                     <select id="activeMalletSelect">
@@ -695,7 +694,7 @@
 
             <div class="flex-col gap-3">
                 <div class="setting-item">
-                    <label for="malletNameInput">Profile Name:</label>
+                    <label for="malletNameInput">Mallet Name:</label>
                     <input type="text" id="malletNameInput" value="Primary Mallet" style="padding: 8px 10px;">
                 </div>
 
@@ -704,10 +703,7 @@
                     <div class="setting-item"><label for="malletLengthInput">Head (cm)</label><input type="number" id="malletLengthInput" value="27.6" step="0.1"></div>
                     <div class="setting-item"><label for="malletWidthInput">Face (cm)</label><input type="number" id="malletWidthInput" value="6.0" step="0.1"></div>
                     <div class="setting-item"><label for="massInput">Mass (g)</label><input type="number" id="massInput" value="1000" step="50"></div>
-                    <div class="setting-item"><label for="offsetYInput">Offset Y (cm)</label><input type="number" id="offsetYInput" value="5.5" step="0.1"></div>
-                    <div class="setting-item"><label for="offsetZInput">Offset Z (cm)</label><input type="number" id="offsetZInput" value="10.0" step="0.1"></div>
                     <div class="setting-item"><label for="sweetSpotInput">Sweet (±cm)</label><input type="number" id="sweetSpotInput" value="1.5" step="0.1"></div>
-                    <div class="setting-item"><label for="timeoutInput">Sleep (min)</label><input type="number" id="timeoutInput" value="5" step="1"></div>
                 </div>
 
                 <div class="setting-item setting-checkbox">
@@ -715,15 +711,90 @@
                     <input type="checkbox" id="allowSharingCheck" checked>
                 </div>
 
-                <button id="launchWizardBtn" class="btn-primary" style="padding: 10px 16px;">TABLE CALIBRATION WIZARD</button>
-
                 <div class="mallet-actions-grid">
                     <button id="exportProfileBtn" class="drawer-btn justify-center">↓ Export (.LVE)</button>
                     <button id="importProfileBtn" class="drawer-btn justify-center">↑ Import (.LVE)</button>
-                    <button id="btnResetFW" class="drawer-btn justify-center">Reboot Mallet</button>
-                    <button id="btnWipeData" class="btn-primary btn-danger">Wipe Mallet</button>
                 </div>
                 <input type="file" id="importFileInput" accept=".lve" class="hidden">
+            </div>
+        </div>
+    </dialog>
+
+    <dialog id="arrow-modal" class="modal">
+        <div class="settings-container">
+            <div class="modal-header">
+                <h2>LVE ARROW</h2>
+                <button id="closeArrowBtn" class="btn-primary btn-danger btn-small">CLOSE</button>
+            </div>
+
+            <!-- Hardware Status -->
+            <div class="mb-4 p-3" style="background: var(--bg-base); border-radius: var(--radius-md); border: 1px solid var(--border-color);">
+                <div class="flex justify-between items-center">
+                    <span class="font-mono text-muted" style="font-size: 0.72rem;" id="malletMacDisplay">HW ID: Not Connected</span>
+                    <span id="malletCalibBadge" class="font-mono font-bold text-warning" style="font-size: 0.75rem;">● UNCALIBRATED</span>
+                </div>
+            </div>
+
+            <div class="flex-col gap-3">
+                <!-- Mounting Position & Sleep -->
+                <div class="modal-grid-3">
+                    <div class="setting-item"><label for="offsetYInput">Offset Y (cm)</label><input type="number" id="offsetYInput" value="5.5" step="0.1"></div>
+                    <div class="setting-item"><label for="offsetZInput">Offset Z (cm)</label><input type="number" id="offsetZInput" value="10.0" step="0.1"></div>
+                    <div class="setting-item"><label for="timeoutInput">Sleep (min)</label><input type="number" id="timeoutInput" value="5" step="1"></div>
+                </div>
+
+                <!-- Wake Gesture (Persisted on Arrow Flash) -->
+                <div class="setting-item">
+                    <label for="wakeModeSelect">Wake Gesture (From Sleep):</label>
+                    <select id="wakeModeSelect">
+                        <option value="tap" selected>Tap to Wake (Firm Tap)</option>
+                        <option value="spin">Spin to Wake (360° Shaft Twirl)</option>
+                    </select>
+                </div>
+
+                <!-- 4-Toggle LED Settings Matrix (Persisted on Arrow Flash) -->
+                <div class="p-3" style="background: var(--bg-base); border-radius: var(--radius-md); border: 1px solid var(--border-color);">
+                    <div class="font-mono text-muted font-bold mb-2" style="font-size: 0.72rem; text-transform: uppercase;">LED Settings</div>
+                    <div class="flex-col gap-2">
+                        <div class="setting-item setting-checkbox">
+                            <label for="ledBootSleepCheck" style="margin-bottom: 0; font-size: 0.84rem;">Boot &amp; Sleep</label>
+                            <input type="checkbox" id="ledBootSleepCheck" checked>
+                        </div>
+                        <div class="setting-item setting-checkbox">
+                            <label for="ledStatusCheck" style="margin-bottom: 0; font-size: 0.84rem;">Status &amp; Connection</label>
+                            <input type="checkbox" id="ledStatusCheck" checked>
+                        </div>
+                        <div class="setting-item setting-checkbox">
+                            <label for="ledLiveCoachCheck" style="margin-bottom: 0; font-size: 0.84rem;">Live Coach (Swing Trainer)</label>
+                            <input type="checkbox" id="ledLiveCoachCheck" checked>
+                        </div>
+                        <div class="setting-item setting-checkbox">
+                            <label for="ledMatchFeedbackCheck" style="margin-bottom: 0; font-size: 0.84rem;">Match Feedback (Tare &amp; Strike)</label>
+                            <input type="checkbox" id="ledMatchFeedbackCheck" checked>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- Fault Detection -->
+                <div class="setting-item">
+                    <label for="faultSensitivityInput" class="flex justify-between">
+                        <span>Fault Detection (LED):</span>
+                        <span id="faultSensitivityLabel" class="text-accent">Conservative</span>
+                    </label>
+                    <input type="range" id="faultSensitivityInput" min="0" max="2" step="1" value="0" style="padding: 0; margin-top: 5px;">
+                    <div style="position: relative; height: 15px; font-size: 0.65rem; color: var(--text-muted); margin-top: 4px; font-weight: bold;">
+                        <span style="position: absolute; left: 0%;">Off</span>
+                        <span style="position: absolute; left: 50%; transform: translateX(-50%);">Conservative</span>
+                        <span style="position: absolute; right: 0%;">Standard</span>
+                    </div>
+                </div>
+
+                <button id="launchWizardBtn" class="btn-primary" style="padding: 10px 16px;">TABLE CALIBRATION WIZARD</button>
+
+                <div class="mallet-actions-grid">
+                    <button id="btnResetFW" class="drawer-btn justify-center">Reboot Arrow</button>
+                    <button id="btnWipeData" class="btn-primary btn-danger">Wipe Arrow</button>
+                </div>
             </div>
         </div>
     </dialog>
@@ -779,24 +850,6 @@
                         <option value="expert">Expert (5m, 10m, 15m, 20m)</option>
                     </select>
                 </div>
-
-                <div class="setting-item setting-checkbox span-2">
-                    <label for="ledGuidanceCheck">Real-Time LED Guidance:</label>
-                    <input type="checkbox" id="ledGuidanceCheck" checked>
-                </div>
-
-                <div class="setting-item span-2">
-                    <label for="faultSensitivityInput" class="flex justify-between">
-                        <span>Fault Detection (LED):</span>
-                        <span id="faultSensitivityLabel" class="text-accent">Conservative</span>
-                    </label>
-                    <input type="range" id="faultSensitivityInput" min="0" max="2" step="1" value="0" style="padding: 0; margin-top: 5px;">
-                    <div style="position: relative; height: 15px; font-size: 0.65rem; color: var(--text-muted); margin-top: 4px; font-weight: bold;">
-                        <span style="position: absolute; left: 0%;">Off</span>
-                        <span style="position: absolute; left: 50%; transform: translateX(-50%);">Conservative</span>
-                        <span style="position: absolute; right: 0%;">Standard</span>
-                    </div>
-                </div>
             </div>
             
             <input type="hidden" id="twistToleranceInput" value="1.0">
@@ -806,7 +859,7 @@
     <dialog id="display-modal" class="modal">
         <div class="settings-container">
             <div class="modal-header">
-                <h2>DISPLAY & AUDIO</h2>
+                <h2>PREFERENCES</h2>
                 <button id="closeDisplayBtn" class="btn-primary btn-danger btn-small">CLOSE</button>
             </div>
             <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 15px;">

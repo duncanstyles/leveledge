@@ -43,7 +43,7 @@ const AppConfig = {
     handleLengthCm: 91.4,
     sweetSpot: 1.5,
     lawnSpeed: 10.0,
-    ledGuidance: true,
+    ledLiveCoach: true,
     singleSwing: false,
     radiusInput: 127,
     isSubscribed: true,
@@ -112,8 +112,8 @@ function syncAppConfig() {
     let lawnInp = document.getElementById('lawnSpeedInput');
     AppConfig.lawnSpeed = lawnInp ? (parseFloat(lawnInp.value) || 10.0) : 10.0;
     
-    let ledCheck = document.getElementById('ledGuidanceCheck');
-    AppConfig.ledGuidance = ledCheck ? ledCheck.checked : true;
+    let ledCoachCheck = document.getElementById('ledLiveCoachCheck');
+    AppConfig.ledLiveCoach = ledCoachCheck ? ledCoachCheck.checked : true;
     
     let singleCheck = document.getElementById('singleSwingCheck');
     AppConfig.singleSwing = singleCheck ? singleCheck.checked : false;
@@ -132,7 +132,7 @@ function syncAppConfig() {
     AppConfig.faultSensitivity = isNaN(parsedFault) ? 1 : parsedFault;
 }
 
-['trainer-setup-modal', 'match-setup-modal', 'mallet-modal', 'player-modal', 'display-modal', 'dev-options-modal'].forEach(id => {
+['trainer-setup-modal', 'match-setup-modal', 'mallet-modal', 'arrow-modal', 'player-modal', 'display-modal', 'dev-options-modal'].forEach(id => {
     const el = document.getElementById(id);
     if (el) {
         el.addEventListener('input', syncAppConfig);
@@ -199,7 +199,7 @@ document.getElementById('closeTrainerSetupBtn').onclick = () => document.getElem
 document.getElementById('closeMatchSetupBtn').onclick = () => document.getElementById('match-setup-modal').close();
 
 async function syncConfigurationToMallet(ledOverride = null) {
-    let ledGuidance = (ledOverride !== null ? ledOverride : AppConfig.ledGuidance) ? 1 : 0;
+    let ledGuidance = (ledOverride !== null ? ledOverride : AppConfig.ledLiveCoach) ? 1 : 0;
     let radius = AppConfig.radiusInput;
     let mass = AppConfig.massKg * 1000;
     let impact = parseFloat(document.getElementById('impactInput').value) || 1.5;
@@ -1138,7 +1138,7 @@ let isViewFlipped = false;
 const playerSettingsElements = [
     'playerNameInput', 'playerCountryInput', 'radiusInput', 'difficultySelect', 'subscribedCheck', 'faultSensitivityInput',
     'lawnSpeedInput', 'impactInput', 'timeoutInput', 'durationInput', 'flatMagInput',
-    'ledGuidanceCheck', 'showTraceCheck', 'twistToleranceInput',
+    'showTraceCheck', 'twistToleranceInput',
     'darkThemeCheck', 'soundCheck', 'flipViewCheck', 'floorGridToggle', 'verticalGridToggle',
     'optimumArcToggle', 'hideBackswingCheck', 'metronomeCheck', 'metronomeBpm',
     'audioThreshInput', 'practiceInput', 'trainerDistSetup', 'trainerTwistSetup', 'singleSwingCheck',
@@ -1148,7 +1148,9 @@ const playerSettingsElements = [
 
 const malletSpecElements = [
     'malletNameInput', 'handleLengthInput', 'malletLengthInput', 'malletWidthInput',
-    'massInput', 'offsetYInput', 'offsetZInput', 'sweetSpotInput', 'allowSharingCheck'
+    'massInput', 'offsetYInput', 'offsetZInput', 'sweetSpotInput', 'allowSharingCheck',
+    'ledBootSleepCheck', 'ledStatusCheck', 'ledLiveCoachCheck', 'ledMatchFeedbackCheck',
+    'wakeModeSelect'
 ];
 
 document.getElementById('openDisplayBtn').onclick = () => { document.getElementById('display-modal').showModal(); document.getElementById('menu-drawer').classList.remove('open'); };
@@ -1162,7 +1164,7 @@ function renderConnectedIdleDock(malletObj = activeMallet) {
     const swingStateTxt = document.getElementById('swing-state');
     if (!swingStateTxt) return;
     if (malletObj && !malletObj.is_calibrated) {
-        swingStateTxt.innerHTML = `<span class="text-warning" style="font-size: 0.8rem; font-weight: 700;">Mallet uncalibrated — open Mallet menu to calibrate.</span>`;
+        swingStateTxt.innerHTML = `<span class="text-warning" style="font-size: 0.8rem; font-weight: 700;">LVE Arrow uncalibrated — open LVE Arrow menu to calibrate.</span>`;
         swingStateTxt.className = "text-warning text-center font-bold mb-3";
     } else {
         swingStateTxt.innerHTML = "";
@@ -2022,6 +2024,9 @@ if (modalFactoryResetBtn) {
 document.getElementById('openMalletBtn').onclick = () => { document.getElementById('mallet-modal').showModal(); document.getElementById('menu-drawer').classList.remove('open'); };
 document.getElementById('closeMalletBtn').onclick = () => { document.getElementById('mallet-modal').close(); };
 
+document.getElementById('openArrowBtn').onclick = () => { document.getElementById('arrow-modal').showModal(); document.getElementById('menu-drawer').classList.remove('open'); };
+document.getElementById('closeArrowBtn').onclick = () => { document.getElementById('arrow-modal').close(); };
+
 document.getElementById('openPlayerBtn').onclick = () => { document.getElementById('player-modal').showModal(); document.getElementById('menu-drawer').classList.remove('open'); };
 document.getElementById('closePlayerBtn').onclick = () => { document.getElementById('player-modal').close(); };
 
@@ -2202,6 +2207,19 @@ window.applyMalletToUI = function(mallet, isConnectedToThisMallet = false) {
     document.getElementById('offsetZInput').value = mallet.offset_z_cm ?? 10.0;
     document.getElementById('sweetSpotInput').value = mallet.sweet_spot_cm ?? 1.5;
 
+    const pFlags = (mallet.profile_flags ?? 0) & 0x1F;
+    const setLedChk = (id, disableBit) => {
+        const el = document.getElementById(id);
+        if (el) el.checked = (pFlags & disableBit) === 0;
+    };
+    setLedChk('ledBootSleepCheck', 0x0001);
+    setLedChk('ledStatusCheck', 0x0002);
+    setLedChk('ledLiveCoachCheck', 0x0004);
+    setLedChk('ledMatchFeedbackCheck', 0x0008);
+
+    const wakeSel = document.getElementById('wakeModeSelect');
+    if (wakeSel) wakeSel.value = (pFlags & 0x0010) !== 0 ? 'spin' : 'tap';
+
     const shareCheck = document.getElementById('allowSharingCheck');
     if (shareCheck) {
         shareCheck.checked = mallet.allow_sharing ?? true;
@@ -2221,6 +2239,13 @@ window.applyMalletToUI = function(mallet, isConnectedToThisMallet = false) {
         const macLabel = mallet.ble_mac && !mallet.ble_mac.startsWith('LEGACY-') && mallet.ble_mac !== 'OFFLINE-DEFAULT'
             ? mallet.ble_mac : 'Unbound / Offline';
         macDisp.innerText = `HW ID: ${macLabel}${isConnectedToThisMallet ? ' (Connected)' : ''}`;
+    }
+
+    if (isConnectedToThisMallet) {
+        const nameDisp = document.getElementById('device-name-display');
+        if (nameDisp) {
+            nameDisp.innerText = (mallet.name || '').trim() || window.bleManager?.deviceName || 'LVE Mallet';
+        }
     }
 
     const badge = document.getElementById('malletCalibBadge');
@@ -2377,7 +2402,7 @@ playerSettingsElements.forEach(id => {
         saveLocalPlayerPrefs();
         if (id === 'lawnSpeedInput') updateLawnSpeedLabel();
         if (id === 'subscribedCheck' && activePanelMode === 'analytics') setPanelContent('analytics');
-        if ((id === 'timeoutInput' || id === 'ledGuidanceCheck') && window.bleManager?.isConnected()) {
+        if (id === 'timeoutInput' && window.bleManager?.isConnected()) {
             syncConfigurationToMallet();
         }
     });
@@ -2389,6 +2414,15 @@ malletSpecElements.forEach(id => {
         syncAppConfig();
         updateMalletScale();
         saveActiveMalletSpecs();
+        if (id === 'malletNameInput' && window.bleManager?.isConnected()) {
+            const nameDisp = document.getElementById('device-name-display');
+            if (nameDisp) {
+                nameDisp.innerText = el.value.trim() || window.bleManager.deviceName || 'Primary Mallet';
+            }
+        }
+        if (id === 'ledLiveCoachCheck' && window.bleManager?.isConnected() && !inGameMode) {
+            syncConfigurationToMallet();
+        }
     });
 });
 
@@ -2444,17 +2478,36 @@ if (cloudDataCheck) {
     });
 }
 
+const hardwareProfileElements = [
+    'malletNameInput', 'handleLengthInput', 'malletLengthInput', 'malletWidthInput',
+    'massInput', 'sweetSpotInput', 'offsetYInput', 'offsetZInput',
+    'ledBootSleepCheck', 'ledStatusCheck', 'ledLiveCoachCheck', 'ledMatchFeedbackCheck',
+    'wakeModeSelect'
+];
+
 document.getElementById('exportProfileBtn').onclick = () => {
-    let profile = { hwMatrixX: hardwareMountOffset.x, hwMatrixY: hardwareMountOffset.y, hwMatrixZ: hardwareMountOffset.z, hwMatrixW: hardwareMountOffset.w };
-    [...playerSettingsElements, ...malletSpecElements].forEach(id => {
+    let profile = {
+        schemaVersion: 2,
+        isCalibrated: Boolean(activeMallet?.is_calibrated),
+        hwMatrixW: hardwareMountOffset.w,
+        hwMatrixX: hardwareMountOffset.x,
+        hwMatrixY: hardwareMountOffset.y,
+        hwMatrixZ: hardwareMountOffset.z
+    };
+    hardwareProfileElements.forEach(id => {
         let el = document.getElementById(id);
         if (el) profile[id] = el.type === 'checkbox' ? el.checked : el.value;
     });
-    let dataStr = "data:text/json;charset=utf-8," + encodeURIComponent(JSON.stringify(profile));
-    let dlAnchorElem = document.createElement('a'); dlAnchorElem.setAttribute("href", dataStr);
+    let dataStr = "data:text/json;charset=utf-8," + encodeURIComponent(JSON.stringify(profile, null, 2));
+    let dlAnchorElem = document.createElement('a');
+    dlAnchorElem.setAttribute("href", dataStr);
     let safeName = (profile.malletNameInput || "mallet").replace(/[^a-z0-9]/gi, '_').toLowerCase();
-    dlAnchorElem.setAttribute("download", safeName + "_profile.lve"); document.body.appendChild(dlAnchorElem); dlAnchorElem.click(); document.body.removeChild(dlAnchorElem);
-    showToast("Hardware Profile Exported as .LVE"); document.getElementById('mallet-modal').close();
+    dlAnchorElem.setAttribute("download", safeName + "_profile.lve");
+    document.body.appendChild(dlAnchorElem);
+    dlAnchorElem.click();
+    document.body.removeChild(dlAnchorElem);
+    showToast("Hardware Profile Exported as .LVE");
+    document.getElementById('mallet-modal').close();
 };
 
 document.getElementById('importProfileBtn').onclick = () => { document.getElementById('importFileInput').click(); };
@@ -2463,23 +2516,43 @@ document.getElementById('importFileInput').addEventListener('change', (event) =>
     reader.onload = async function(e) {
         try {
             let profile = JSON.parse(e.target.result);
-            if (profile.hwMatrixW !== undefined) hardwareMountOffset.set(profile.hwMatrixX, profile.hwMatrixY, profile.hwMatrixZ, profile.hwMatrixW);
-            [...playerSettingsElements, ...malletSpecElements].forEach(id => { 
-                if (profile[id] !== undefined) { 
-                    let el = document.getElementById(id); 
-                    if (el) { 
-                        if (el.type === 'checkbox') el.checked = profile[id]; 
-                        else {
-                            if (id === 'lawnSpeedInput') { let val = parseFloat(profile[id]); if (val < 4.0) val = 10 + (val - 0.50) / 0.075; el.value = val.toFixed(1); } 
-                            else el.value = profile[id]; 
-                        }
-                    } 
-                } 
+            hardwareProfileElements.forEach(id => {
+                if (profile[id] !== undefined) {
+                    let el = document.getElementById(id);
+                    if (el) {
+                        if (el.type === 'checkbox') el.checked = Boolean(profile[id]);
+                        else el.value = profile[id];
+                    }
+                }
             });
-            saveLocalPlayerPrefs();
+
+            const qW = Number(profile.hwMatrixW), qX = Number(profile.hwMatrixX),
+                  qY = Number(profile.hwMatrixY), qZ = Number(profile.hwMatrixZ);
+            const qNorm = Math.hypot(qW, qX, qY, qZ);
+            const hasValidMatrix = Number.isFinite(qNorm) && Math.abs(qNorm - 1.0) < 0.05;
+
+            if (hasValidMatrix) {
+                hardwareMountOffset.set(qX / qNorm, qY / qNorm, qZ / qNorm, qW / qNorm);
+            }
+
+            syncAppConfig();
+            updateMalletScale();
             await saveActiveMalletSpecs();
-            await saveActiveMalletCalibration(hardwareMountOffset, profile.hwMatrixW !== undefined);
-            updateMalletScale(); updateLawnSpeedLabel(); updateFaultSensitivityLabel(); syncAppConfig(); showToast("Hardware Profile Loaded Successfully."); document.getElementById('importFileInput').value = '';
+            if (window.bleManager?.isConnected()) {
+                const nameDisp = document.getElementById('device-name-display');
+                const customName = document.getElementById('malletNameInput')?.value?.trim();
+                if (nameDisp && customName) nameDisp.innerText = customName;
+            }
+            if (hasValidMatrix) {
+                const isCal = (profile.isCalibrated !== undefined) ? Boolean(profile.isCalibrated) : true;
+                await saveActiveMalletCalibration(hardwareMountOffset, isCal);
+            }
+            if (window.bleManager?.isConnected() && !inGameMode) {
+                await syncConfigurationToMallet();
+            }
+
+            showToast("Hardware Profile Loaded Successfully.");
+            document.getElementById('importFileInput').value = '';
         } catch(err) { showToast("Error parsing .LVE file."); }
     }; reader.readAsText(file);
 });
@@ -2611,7 +2684,8 @@ document.getElementById('launchWizardBtn').onclick = async () => {
         return;
     }
     await sendBleCommand([90]); // Tell firmware to enter STATE_CALIBRATING (40ms / 25Hz full speed)
-    document.getElementById('mallet-modal').close();
+    document.getElementById('arrow-modal')?.close();
+    document.getElementById('mallet-modal')?.close();
     document.getElementById('control-panel')?.classList.add('hidden');
     document.getElementById('menu-drawer')?.classList.remove('open');
     document.getElementById('playback-panel')?.classList.add('hidden');
@@ -2834,12 +2908,22 @@ document.getElementById('btnResetFW').addEventListener('click', async () => {
 });
 
 document.getElementById('btnWipeData').addEventListener('click', async () => {
-    if(confirm("Wipe ALL saved strikes and calibration matrix directly from the mallet memory?")) {
-        let success = await sendBleCommand([87]); 
+    if(confirm("Wipe ALL saved strikes, LED settings, and calibration matrix directly from the LVE Arrow memory?")) {
+        let success = await sendBleCommand([87], true); 
         if (success) {
+            await new Promise(r => setTimeout(r, 650));
             hardwareMountOffset.set(0, 0, 0, 1);
+            ['ledBootSleepCheck', 'ledStatusCheck', 'ledLiveCoachCheck', 'ledMatchFeedbackCheck'].forEach(id => {
+                const el = document.getElementById(id);
+                if (el) el.checked = true;
+            });
+            const wakeSel = document.getElementById('wakeModeSelect');
+            if (wakeSel) wakeSel.value = 'tap';
+            if (activeMallet) activeMallet.profile_flags = 0;
+            syncAppConfig();
+            await saveActiveMalletSpecs();
             await saveActiveMalletCalibration(hardwareMountOffset, false);
-            showToast("Mallet flash memory wiped.");
+            showToast("LVE Arrow flash memory wiped.");
         } else {
             showToast("Bluetooth Error.");
         }
@@ -4230,7 +4314,7 @@ function handleParsedTelemetry(t) {
             });
 
             // Practice casts keep the original live hit tone; real strikes resolve in finalizeSwingData()
-            if (!isTrueStrike && isHit && !inGameMode && AppConfig.ledGuidance) {
+            if (!isTrueStrike && isHit && !inGameMode) {
                 playSuccessSound();
             }
 
@@ -4258,7 +4342,7 @@ function handleParsedTelemetry(t) {
 
             let ss = AppConfig.sweetSpot; 
             let ledCmd = 72; if (devCM > ss) ledCmd = 74; 
-            if (AppConfig.ledGuidance && !inGameMode) { sendBleCommand([ledCmd]); }
+            if (AppConfig.ledLiveCoach && !inGameMode) { sendBleCommand([ledCmd]); }
             if (AppConfig.singleSwing && !impactDetected) { clearTimeout(goTimeout); setTimeout(() => { finalizeSwingData(globalHwTime); }, 800); }
         }
 
@@ -5173,7 +5257,8 @@ window.bleManager.onStateChange = async (isConnected, name, mac, flashProfile) =
 
         // Reconcile calibration & physical specs between Xiao Flash, Supabase Cloud & Local Cache
         const resolved = await syncConnectedMallet(mac, bleName, flashProfile);
-        const displayTitle = resolved?.name || bleName;
+        const displayTitle = (resolved?.name || '').trim() || bleName;
+        nameDisp.innerText = displayTitle;
 
         renderConnectedIdleDock(resolved);
 

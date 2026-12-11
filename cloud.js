@@ -27,6 +27,21 @@ export function setActiveMalletLocal(malletObj) {
     activeMallet = malletObj;
 }
 
+function readProfileFlagsFromDOM() {
+    let flags = 0;
+    const bootEl   = document.getElementById('ledBootSleepCheck');
+    const statusEl = document.getElementById('ledStatusCheck');
+    const coachEl  = document.getElementById('ledLiveCoachCheck');
+    const matchEl  = document.getElementById('ledMatchFeedbackCheck');
+    const wakeEl   = document.getElementById('wakeModeSelect');
+    if (bootEl   && !bootEl.checked)   flags |= 0x0001; // Bit 0: Disable Boot & Sleep LEDs
+    if (statusEl && !statusEl.checked) flags |= 0x0002; // Bit 1: Disable Status & Connection LEDs
+    if (coachEl  && !coachEl.checked)  flags |= 0x0004; // Bit 2: Disable Live Coach LEDs
+    if (matchEl  && !matchEl.checked)  flags |= 0x0008; // Bit 3: Disable Match Feedback LEDs
+    if (wakeEl   && wakeEl.value === 'spin') flags |= 0x0010; // Bit 4: 0 = Tap-to-Wake, 1 = Spin-to-Wake
+    return flags;
+}
+
 function getDefaultMalletObject(mac = 'OFFLINE-DEFAULT', name = 'Primary Mallet') {
     return {
         ble_mac: mac,
@@ -44,6 +59,7 @@ function getDefaultMalletObject(mac = 'OFFLINE-DEFAULT', name = 'Primary Mallet'
         matrix_y: 0.0,
         matrix_z: 0.0,
         is_calibrated: false,
+        profile_flags: readProfileFlagsFromDOM(),
         allow_sharing: true
     };
 }
@@ -72,7 +88,6 @@ function readPreferencesFromDOM() {
         showOptimumArc: !!document.getElementById('optimumArcToggle')?.checked,
         hideBackswing: document.getElementById('hideBackswingCheck')?.checked ?? true,
         showTrace: document.getElementById('showTraceCheck')?.checked ?? true,
-        ledGuidance: document.getElementById('ledGuidanceCheck')?.checked ?? true,
         lawnSpeed: parseFloat(document.getElementById('lawnSpeedInput')?.value) || 10.0,
         impactThreshold: parseFloat(document.getElementById('impactInput')?.value) || 1.5,
         sleepTimeoutMins: parseInt(document.getElementById('timeoutInput')?.value) || 5,
@@ -100,7 +115,6 @@ function applyPreferencesToDOM(prefs) {
     setCheck('optimumArcToggle', prefs.showOptimumArc);
     setCheck('hideBackswingCheck', prefs.hideBackswing);
     setCheck('showTraceCheck', prefs.showTrace);
-    setCheck('ledGuidanceCheck', prefs.ledGuidance);
     setVal('lawnSpeedInput', prefs.lawnSpeed);
     setVal('impactInput', prefs.impactThreshold);
     setVal('timeoutInput', prefs.sleepTimeoutMins);
@@ -222,9 +236,11 @@ export async function fetchPlayerMallets() {
 
 function doesFlashProfileMatch(flashProfile, mallet) {
     if (!flashProfile || !mallet) return false;
+    if (flashProfile.shippingMode) return false; // Force profile write to exit Shipping Mode on app connect
     const eq = (a, b, eps) => Math.abs((a ?? 0) - (b ?? 0)) <= eps;
     return (
         Boolean(flashProfile.isCalibrated) === Boolean(mallet.is_calibrated) &&
+        ((flashProfile.profileFlags ?? 0) & 0x1F) === ((mallet.profile_flags ?? 0) & 0x1F) &&
         eq(flashProfile.w, mallet.matrix_w ?? 1.0, 1e-4) &&
         eq(flashProfile.x, mallet.matrix_x ?? 0.0, 1e-4) &&
         eq(flashProfile.y, mallet.matrix_y ?? 0.0, 1e-4) &&
@@ -276,6 +292,7 @@ export async function syncConnectedMallet(bleMac, bleName, flashProfile) {
                 matrix_y: flashProfile.y,
                 matrix_z: flashProfile.z,
                 is_calibrated: true,
+                profile_flags: (flashProfile.profileFlags ?? 0) & 0x1F,
                 allow_sharing: true
             };
         } else if (localCached) {
@@ -283,6 +300,7 @@ export async function syncConnectedMallet(bleMac, bleName, flashProfile) {
             if (window.bleManager?.isConnected() && !doesFlashProfileMatch(flashProfile, resolved)) {
                 await window.bleManager.writeMalletProfile({
                     isCalibrated: !!resolved.is_calibrated,
+                    profileFlags: (resolved.profile_flags ?? 0) & 0x1F,
                     w: resolved.matrix_w, x: resolved.matrix_x, y: resolved.matrix_y, z: resolved.matrix_z,
                     headLength_cm: resolved.head_length_cm, faceWidth_cm: resolved.face_width_cm,
                     handleLength_cm: resolved.handle_length_cm, mass_g: resolved.mass_g,
@@ -299,8 +317,21 @@ export async function syncConnectedMallet(bleMac, bleName, flashProfile) {
                 mass_g: 1000, sweet_spot_cm: 1.5, offset_y_cm: 5.5, offset_z_cm: 10.0,
                 matrix_w: 1.0, matrix_x: 0.0, matrix_y: 0.0, matrix_z: 0.0,
                 is_calibrated: false,
+                profile_flags: (flashProfile?.profileFlags ?? 0) & 0x1F,
                 allow_sharing: true
             };
+        }
+
+        if (window.bleManager?.isConnected() && window.bleManager.hardwareProfile?.shippingMode) {
+            await window.bleManager.writeMalletProfile({
+                isCalibrated: !!resolved.is_calibrated,
+                profileFlags: (resolved.profile_flags ?? 0) & 0x1F,
+                w: resolved.matrix_w, x: resolved.matrix_x, y: resolved.matrix_y, z: resolved.matrix_z,
+                headLength_cm: resolved.head_length_cm, faceWidth_cm: resolved.face_width_cm,
+                handleLength_cm: resolved.handle_length_cm, mass_g: resolved.mass_g,
+                offsetY_cm: resolved.offset_y_cm, offsetZ_cm: resolved.offset_z_cm,
+                sweetSpot_cm: resolved.sweet_spot_cm
+            });
         }
 
         activeMallet = resolved;
@@ -339,6 +370,7 @@ export async function syncConnectedMallet(bleMac, bleName, flashProfile) {
                 matrix_y: useFlash ? flashProfile.y : leg.matrix_y,
                 matrix_z: useFlash ? flashProfile.z : leg.matrix_z,
                 is_calibrated: useFlash ? true : leg.is_calibrated,
+                profile_flags: useFlash ? ((flashProfile.profileFlags ?? 0) & 0x1F) : ((leg.profile_flags ?? 0) & 0x1F),
                 updated_at: new Date().toISOString()
             };
 
@@ -369,6 +401,7 @@ export async function syncConnectedMallet(bleMac, bleName, flashProfile) {
                 matrix_y: hasFlashCal ? flashProfile.y : 0.0,
                 matrix_z: hasFlashCal ? flashProfile.z : 0.0,
                 is_calibrated: hasFlashCal,
+                profile_flags: (flashProfile?.profileFlags ?? 0) & 0x1F,
                 calibrated_at: hasFlashCal ? new Date().toISOString() : null,
                 allow_sharing: true
             };
@@ -398,6 +431,7 @@ export async function syncConnectedMallet(bleMac, bleName, flashProfile) {
                         matrix_y: flashProfile?.y ?? 0.0,
                         matrix_z: flashProfile?.z ?? 0.0,
                         is_calibrated: !!flashProfile?.isCalibrated,
+                        profile_flags: (flashProfile?.profileFlags ?? 0) & 0x1F,
                         allow_sharing: false
                     };
                     activeMallet = privateMallet;
@@ -449,6 +483,7 @@ export async function syncConnectedMallet(bleMac, bleName, flashProfile) {
                     matrix_y: flashProfile.y,
                     matrix_z: flashProfile.z,
                     is_calibrated: true,
+                    profile_flags: (flashProfile.profileFlags ?? 0) & 0x1F,
                     calibrated_at: new Date().toISOString(),
                     updated_at: new Date().toISOString()
                 })
@@ -467,6 +502,7 @@ export async function syncConnectedMallet(bleMac, bleName, flashProfile) {
     if (window.bleManager?.isConnected() && !doesFlashProfileMatch(flashProfile, cloudMallet)) {
         await window.bleManager.writeMalletProfile({
             isCalibrated: !!cloudMallet.is_calibrated,
+            profileFlags: (cloudMallet.profile_flags ?? 0) & 0x1F,
             w: cloudMallet.matrix_w,
             x: cloudMallet.matrix_x,
             y: cloudMallet.matrix_y,
@@ -561,6 +597,7 @@ export async function saveActiveMalletSpecs() {
         sweet_spot_cm: parseFloat(document.getElementById('sweetSpotInput')?.value) || 1.5,
         offset_y_cm: parseFloat(document.getElementById('offsetYInput')?.value) || 5.5,
         offset_z_cm: parseFloat(document.getElementById('offsetZInput')?.value) || 10.0,
+        profile_flags: readProfileFlagsFromDOM(),
         allow_sharing: document.getElementById('allowSharingCheck')?.checked ?? true,
         updated_at: new Date().toISOString()
     };
@@ -579,6 +616,7 @@ export async function saveActiveMalletSpecs() {
         (!activeMallet.ble_mac || window.bleManager.deviceMac === activeMallet.ble_mac)) {
         await window.bleManager.writeMalletProfile({
             isCalibrated: !!activeMallet.is_calibrated,
+            profileFlags: specs.profile_flags,
             w: activeMallet.matrix_w ?? 1.0,
             x: activeMallet.matrix_x ?? 0.0,
             y: activeMallet.matrix_y ?? 0.0,
@@ -636,6 +674,7 @@ export async function saveActiveMalletCalibration(quat, isCalibrated = true) {
         const m = activeMallet;
         await window.bleManager.writeMalletProfile({
             isCalibrated: isCalibrated,
+            profileFlags: (m.profile_flags ?? 0) & 0x1F,
             w: quat.w,
             x: quat.x,
             y: quat.y,

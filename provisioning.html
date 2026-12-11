@@ -128,6 +128,16 @@
             border-color: var(--accent-primary);
         }
 
+        button.btn-danger {
+            background: var(--danger);
+            color: #ffffff;
+        }
+
+        button.btn-warning {
+            background: var(--warning);
+            color: #0f172a;
+        }
+
         button:hover:not(:disabled) { opacity: 0.9; }
         button:disabled {
             background: var(--border-color);
@@ -222,7 +232,8 @@
         <div id="bleDeviceMeta" class="device-meta">
             Mallet: <strong id="bleDeviceName">--</strong> &nbsp;|&nbsp;
             MAC: <strong id="bleDeviceMac">--</strong> &nbsp;|&nbsp;
-            FW: <strong id="bleDeviceFw">--</strong>
+            FW: <strong id="bleDeviceFw">--</strong> &nbsp;|&nbsp;
+            Mode: <strong id="bleDeviceMode">--</strong>
         </div>
 
         <div class="btn-row">
@@ -249,6 +260,22 @@
                 <div id="progressBar"></div>
             </div>
         </div>
+    </div>
+
+    <div class="step-card">
+        <div class="step-title">
+            <span>4. Factory Wipe &amp; Shipping Prep (Bluetooth)</span>
+            <span id="prepStatus" class="status-badge">● Ready</span>
+        </div>
+        <p class="text-muted">
+            Wipes all stored settings, calibration, and 816 strike slots, and/or arms <strong>Deep-Sleep Shipping Mode</strong> (IMU powered off until customer plugs in USB-C and connects to the app).
+        </p>
+
+        <div class="btn-row">
+            <button id="btnBenchWipe" type="button" class="btn-secondary">🧹 WIPE ALL DATA</button>
+            <button id="btnBenchShip" type="button" class="btn-warning">📦 SHIPPING DEEP SLEEP</button>
+        </div>
+        <button id="btnBenchWipeAndShip" type="button" class="btn-danger">🚀 WIPE &amp; ENTER SHIPPING MODE</button>
     </div>
 
     <div class="step-title" style="margin-bottom: 0.5rem;">Console Log</div>
@@ -282,6 +309,11 @@
     const bleDeviceName = document.getElementById('bleDeviceName');
     const bleDeviceMac = document.getElementById('bleDeviceMac');
     const bleDeviceFw = document.getElementById('bleDeviceFw');
+    const bleDeviceMode = document.getElementById('bleDeviceMode');
+    const prepStatus = document.getElementById('prepStatus');
+    const btnBenchWipe = document.getElementById('btnBenchWipe');
+    const btnBenchShip = document.getElementById('btnBenchShip');
+    const btnBenchWipeAndShip = document.getElementById('btnBenchWipeAndShip');
     const usbStatus = document.getElementById('usbStatus');
     const progressWrap = document.getElementById('progressWrap');
     const progressStage = document.getElementById('progressStage');
@@ -393,7 +425,14 @@
         }
     }
 
-    function updateBleUi(isConnected, name = null, mac = null) {
+    function formatProfileMode(hp) {
+        if (!hp) return "Unknown";
+        if (hp.shippingMode) return "Shipping (Deep Sleep)";
+        const wakeTxt = ((hp.profileFlags ?? 0) & 0x0010) ? "Spin-to-Wake" : "Tap-to-Wake";
+        return `${hp.isCalibrated ? "Calibrated" : "Uncalibrated"} · ${wakeTxt}`;
+    }
+
+    function updateBleUi(isConnected, name = null, mac = null, hwProfile = null) {
         if (isConnected) {
             bleStatus.innerText = "● Connected";
             bleStatus.className = "status-badge text-success";
@@ -401,6 +440,7 @@
             bleDeviceName.innerText = name || window.bleManager?.deviceName || "LVE Mallet";
             bleDeviceMac.innerText = mac || window.bleManager?.deviceMac || "--";
             bleDeviceFw.innerText = window.bleManager?.firmwareVersion ? `v${window.bleManager.firmwareVersion}` : "Checking...";
+            bleDeviceMode.innerText = formatProfileMode(hwProfile || window.bleManager?.hardwareProfile);
             bleDeviceMeta.style.display = "block";
         } else {
             bleStatus.innerText = "● Disconnected";
@@ -410,6 +450,7 @@
             bleDeviceName.innerText = "--";
             bleDeviceMac.innerText = "--";
             bleDeviceFw.innerText = "--";
+            bleDeviceMode.innerText = "--";
         }
     }
 
@@ -420,15 +461,21 @@
         bleStatus.className = "status-badge text-warning";
         btnBleConnect.disabled = true;
         btnRebootBootloader.disabled = true;
+        btnBenchWipe.disabled = true;
+        btnBenchShip.disabled = true;
+        btnBenchWipeAndShip.disabled = true;
     } else if (!window.bleManager) {
         fwLog("WARNING: bleManager.js failed to load. Bluetooth bootloader reboot is disabled.");
         bleStatus.innerText = "● BLE Missing";
         bleStatus.className = "status-badge text-danger";
         btnBleConnect.disabled = true;
         btnRebootBootloader.disabled = true;
+        btnBenchWipe.disabled = true;
+        btnBenchShip.disabled = true;
+        btnBenchWipeAndShip.disabled = true;
     } else {
-        window.bleManager.onStateChange = async (isConnected, name, mac) => {
-            updateBleUi(isConnected, name, mac);
+        window.bleManager.onStateChange = async (isConnected, name, mac, hwProfile) => {
+            updateBleUi(isConnected, name, mac, hwProfile);
             if (isConnected) {
                 fwLog(`BLE connected to ${name || 'LVE Mallet'} (${mac || 'unknown MAC'}).`);
                 if (!window.bleManager.firmwareVersion) {
@@ -524,6 +571,111 @@
             btnRebootBootloader.disabled = false;
             btnBleConnect.disabled = false;
             btnRebootBootloader.innerText = "🔄 REBOOT INTO BOOTLOADER";
+        }
+    };
+
+    // --- Step 4: Bench Wipe & Shipping Mode Handlers ---
+    function setPrepButtonsDisabled(disabled) {
+        btnBenchWipe.disabled = disabled;
+        btnBenchShip.disabled = disabled;
+        btnBenchWipeAndShip.disabled = disabled;
+        btnBleConnect.disabled = disabled;
+        btnRebootBootloader.disabled = disabled;
+    }
+
+    async function ensureBleConnectedForPrep() {
+        if (!window.bleManager) throw new Error("bleManager.js unavailable.");
+        if (!window.bleManager.isConnected()) {
+            fwLog("Connecting via Bluetooth...");
+            await window.bleManager.connect();
+        }
+        if (!window.bleManager.isConnected()) {
+            throw new Error("Mallet not connected over Bluetooth.");
+        }
+    }
+
+    btnBenchWipe.onclick = async () => {
+        if (!confirm("Wipe ALL settings, calibration matrix, and stored strikes from this Arrow?")) return;
+        setPrepButtonsDisabled(true);
+        prepStatus.innerText = "● Wiping...";
+        prepStatus.className = "status-badge text-warning";
+
+        try {
+            await ensureBleConnectedForPrep();
+            fwLog(`Sending Factory Wipe ('W') to ${window.bleManager.deviceName}...`);
+            const sent = await window.bleManager.sendCommand([0x57], true);
+            if (!sent) throw new Error("Failed to send 'W' wipe command.");
+
+            // Allow 500ms firmware red LED hold + battery packet to finish before disconnecting to commit flash
+            fwLog("Wipe accepted — disconnecting briefly so Arrow commits flash erase...");
+            await new Promise(r => setTimeout(r, 850));
+            window.bleManager.intentionalDisconnect = true;
+            window.bleManager.disconnect();
+
+            prepStatus.innerText = "● Wiped";
+            prepStatus.className = "status-badge text-success";
+            fwLog("SUCCESS: All settings, calibration, and strike pages wiped (Shipping Mode armed).");
+        } catch (err) {
+            prepStatus.innerText = "● Error";
+            prepStatus.className = "status-badge text-danger";
+            fwLog(`WIPE FAILED: ${err.message}`);
+        } finally {
+            setPrepButtonsDisabled(false);
+        }
+    };
+
+    btnBenchShip.onclick = async () => {
+        setPrepButtonsDisabled(true);
+        prepStatus.innerText = "● Entering Shipping...";
+        prepStatus.className = "status-badge text-warning";
+
+        try {
+            await ensureBleConnectedForPrep();
+            window.bleManager.intentionalDisconnect = true;
+            fwLog(`Sending Shipping Deep-Sleep command ('X', 0x01) to ${window.bleManager.deviceName}...`);
+            const sent = await window.bleManager.sendCommand([0x58, 0x01], true);
+            if (!sent) throw new Error("Failed to send Shipping Sleep command.");
+
+            prepStatus.innerText = "● Shipping Armed";
+            prepStatus.className = "status-badge text-success";
+            fwLog("SUCCESS: 3x cyan flash confirmed. Unplug USB-C now — Arrow will drop straight into ~2uA Shipping Deep Sleep.");
+        } catch (err) {
+            prepStatus.innerText = "● Error";
+            prepStatus.className = "status-badge text-danger";
+            fwLog(`SHIPPING SLEEP FAILED: ${err.message}`);
+        } finally {
+            setPrepButtonsDisabled(false);
+        }
+    };
+
+    btnBenchWipeAndShip.onclick = async () => {
+        if (!confirm("Wipe ALL settings, calibration, and strikes, then place this Arrow into Shipping Deep Sleep?")) return;
+        setPrepButtonsDisabled(true);
+        prepStatus.innerText = "● Wiping & Shipping...";
+        prepStatus.className = "status-badge text-warning";
+
+        try {
+            await ensureBleConnectedForPrep();
+            fwLog(`Step 1/2: Sending Factory Wipe ('W') to ${window.bleManager.deviceName}...`);
+            const wiped = await window.bleManager.sendCommand([0x57], true);
+            if (!wiped) throw new Error("Failed to send 'W' wipe command.");
+
+            await new Promise(r => setTimeout(r, 850));
+
+            window.bleManager.intentionalDisconnect = true;
+            fwLog("Step 2/2: Sending Shipping Deep-Sleep command ('X', 0x01)...");
+            const shipped = await window.bleManager.sendCommand([0x58, 0x01], true);
+            if (!shipped) throw new Error("Failed to send Shipping Sleep command.");
+
+            prepStatus.innerText = "● Wiped & Ready to Box";
+            prepStatus.className = "status-badge text-success";
+            fwLog("SUCCESS: Arrow wiped, flash committed, and Shipping Mode armed (3x cyan flash). Unplug USB-C to box.");
+        } catch (err) {
+            prepStatus.innerText = "● Error";
+            prepStatus.className = "status-badge text-danger";
+            fwLog(`WIPE & SHIP FAILED: ${err.message}`);
+        } finally {
+            setPrepButtonsDisabled(false);
         }
     };
 

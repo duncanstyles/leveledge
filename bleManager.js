@@ -63,9 +63,12 @@ class LevelEdgeBLEManager {
 
     _parseProfileDataView(dv) {
         if (!dv || dv.byteLength < 48) return null;
+        const rawFlags = dv.getUint16(2, true);
         const profile = {
             version: dv.getUint8(0),
             isCalibrated: dv.getUint8(1) === 1,
+            profileFlags: rawFlags & 0x001F,
+            shippingMode: (rawFlags & 0x0020) !== 0,
             w: dv.getFloat32(4, true),
             x: dv.getFloat32(8, true),
             y: dv.getFloat32(12, true),
@@ -207,9 +210,10 @@ class LevelEdgeBLEManager {
             try {
                 const buffer = new ArrayBuffer(48);
                 const dv = new DataView(buffer);
+                const flags = ((p.profileFlags ?? 0) & 0x001F) | (p.shippingMode ? 0x0020 : 0);
                 dv.setUint8(0, 1); // Schema version 1
                 dv.setUint8(1, p.isCalibrated ? 1 : 0);
-                dv.setUint16(2, 0, true);
+                dv.setUint16(2, flags, true);
                 dv.setFloat32(4, p.w ?? 1.0, true);
                 dv.setFloat32(8, p.x ?? 0.0, true);
                 dv.setFloat32(12, p.y ?? 0.0, true);
@@ -224,7 +228,13 @@ class LevelEdgeBLEManager {
 
                 await new Promise(resolve => setTimeout(resolve, 35));
                 await this.profileChar.writeValueWithResponse(buffer);
-                this.hardwareProfile = { ...p, version: 1, isCalibrated: !!p.isCalibrated };
+                this.hardwareProfile = {
+                    ...p,
+                    version: 1,
+                    isCalibrated: !!p.isCalibrated,
+                    profileFlags: flags & 0x001F,
+                    shippingMode: (flags & 0x0020) !== 0
+                };
                 return true;
             } catch (e) {
                 console.error("Failed writing mallet flash profile:", e);

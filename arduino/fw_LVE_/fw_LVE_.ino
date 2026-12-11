@@ -1,7 +1,8 @@
 /* =====================================================================================
  * PROJECT: LevelEdge Croquet
- * Firmware v0.9.12.03:
- *   - Indicate Tare in match mode
+ * Firmware v0.9.12.06:
+ *   - Toggleable Spin-to-Wake (2-stage silent check + full IMU reset on confirm)
+ *   - Persistent Shipping Deep-Sleep Mode (blank/wiped flash & 'X', 0x01 bench command)
  * ===================================================================================== */
 #include <ArduinoBLE.h>
 #include <LSM6DS3.h>
@@ -9,12 +10,19 @@
 #include <mbed.h>
 #include "FastMadgwick.h"
 
-const char* FW_VERSION = "9.12.03";
+const char* FW_VERSION = "9.12.06";
 
 // --- FEATURE TOGGLES ---
 const bool  ENABLE_WATCHDOG      = false;
-const bool  ENABLE_TAP_TO_WAKE   = true;  // true = tap to wake & reboot from SYSTEMOFF, false = full IMU power-off
-const float TAP_WAKE_THRESHOLD_G = 1.2f;  // Tap firmness in G (0.1 to 3.9G; higher = firmer tap required)
+const bool  ENABLE_TAP_TO_WAKE   = true;  // true = allow Upright Tap (+ optional Spin confirm) from SYSTEMOFF
+const float TAP_WAKE_THRESHOLD_G = 0.40f; // Stage 1 +/-4g slope threshold (0.65G slope = light-medium upright tap)
+const float WAKE_UPRIGHT_Z       = -0.94f;// cos(20 deg): vertical shaft gate for Stage 2a bailout
+const unsigned long TAP_WAKE_SETTLE_MS  = 240UL;  // Wait up to ~3 samples (12.5 Hz) for tap ringing to calm
+const float SPIN_WAKE_MIN_DPS    = 100.0f;// Minimum shaft spin rate during Spin-to-Confirm
+const float SPIN_WAKE_TRIGGER_DEG= 120.0f;// Cumulative spin angle post-tap (~1 brisk 180 deg twirl)
+const unsigned long SPIN_WAKE_BAIL_MS   = 1200UL;  // Reject upright knocks/match strikes if no spin starts
+const float         SPIN_WAKE_BAIL_DEG  = 40.0f;  // Minimum spin required by bail-out check
+const unsigned long SPIN_WAKE_WINDOW_MS = 2000UL; // Maximum silent Spin-to-Confirm duration
 
 // --- INTERNAL FLASH STORAGE ---
 // Calibration Profile: 4 KB sector safely below 0x000ED000 LittleFS & 0x000F4000 Bootloader
@@ -45,7 +53,7 @@ CalibrationMatrix hardwareMatrix = {1.0f, 0.0f, 0.0f, 0.0f};
 struct __attribute__((packed)) MalletBleProfile {
     uint8_t  version;         // Byte 0: Schema version (1)
     uint8_t  isCalibrated;    // Byte 1: 0 = uncalibrated, 1 = calibrated
-    uint16_t reserved;        // Bytes 2-3: 4-byte alignment padding
+    uint16_t profileFlags;    // Bytes 2-3: Persisted flags (0 = LED enabled, 1 = suppressed)
     float    w;               // Bytes 4-7:   Calibration quaternion W
     float    x;               // Bytes 8-11:  Calibration quaternion X
     float    y;               // Bytes 12-15: Calibration quaternion Y
@@ -58,6 +66,16 @@ struct __attribute__((packed)) MalletBleProfile {
     float    offsetZ_cm;      // Bytes 40-43: Sensor forward offset Z (default 10.0)
     float    sweetSpot_cm;    // Bytes 44-47: Sweet spot tolerance +/- cm (default 1.5)
 };
+static_assert(sizeof(MalletBleProfile) == 48, "MalletBleProfile must be 48 bytes");
+
+// --- MalletBleProfile.profileFlags Bitmask (0 = default ON, 1 = suppressed) ---
+const uint16_t FLAG_DISABLE_BOOT_SLEEP_LED     = (1u << 0); // Bit 0: Boot R/G/B, 'R'/'X' & sleep white flash
+const uint16_t FLAG_DISABLE_STATUS_LED         = (1u << 1); // Bit 1: Disconnected blue, idle heartbeat, save/sync pulses
+const uint16_t FLAG_DISABLE_LIVE_COACH_LED     = (1u << 2); // Bit 2: Swing Trainer live & 3.0s post-strike green/red
+const uint16_t FLAG_DISABLE_MATCH_FEEDBACK_LED = (1u << 3); // Bit 3: Passive Match tare-ready green & 2.0s strike green
+const uint16_t FLAG_WAKE_SPIN_MODE             = (1u << 4); // Bit 4: 0 = Tap-to-Wake, 1 = Spin-to-Wake
+const uint16_t FLAG_SHIPPING_MODE              = (1u << 5); // Bit 5: 1 = Shipping Deep Sleep (no wake until USB + app setup)
+const uint16_t PROFILE_FLAGS_VALID_MASK        = 0x003Fu;
 
 struct __attribute__((packed)) MalletFlashRecord {
     uint32_t magic;
@@ -158,6 +176,18 @@ const unsigned long SPIN_COOLDOWN_MS              = 1200UL;
 const unsigned long MATCH_GUIDED_ALIGN_TIMEOUT_MS = 10000UL;   // 10s escape hatch for accidental twirls
 const unsigned long MATCH_GUIDED_ARMED_TIMEOUT_MS = 30000UL;   // 30s guided shot clock
 const int           MATCH_GUIDED_HOLD_SAMPLES     = 250;       // 0.5s dead-still align hold
+
+inline bool isLedEnabled(uint16_t disableFlagBit) {
+    return (malletProfile.profileFlags & disableFlagBit) == 0;
+}
+
+inline bool isSpinToWakeEnabled() {
+    return (malletProfile.profileFlags & FLAG_WAKE_SPIN_MODE) != 0;
+}
+
+inline bool isShippingModeEnabled() {
+    return (malletProfile.profileFlags & FLAG_SHIPPING_MODE) != 0;
+}
 
 inline void feedWatchdog() {
     if (ENABLE_WATCHDOG) {
@@ -439,6 +469,7 @@ bool isSwinging = false;
 int stillnessCount = 0;
 unsigned long strikeHoldEndTime = 0;
 uint8_t lastStrikeLedColor = 0;
+bool lastStrikeWasGuided = false;
 bool inImpactWindow = false;
 bool impactIsMatchShot = false;
 unsigned long topOfBackswingTime = 0;
@@ -565,7 +596,7 @@ void resetTimeMachineBuffer(unsigned long currentMillis) {
 
 void injectGravitySnapshot();
 void enterSafeChargingMode();
-void powerDown();
+void powerDown(bool silent = false, bool imuAlreadyArmed = false);
 void flushAllPendingFlash(bool resumeAdvertising, bool forceRamSpill = false);
 
 void setLEDColor(uint8_t r, uint8_t g, uint8_t b) {
@@ -878,7 +909,7 @@ uint32_t computeCRC32(const uint8_t* data, size_t len) {
 void resetMalletProfileToDefaults() {
     malletProfile.version = PROFILE_SCHEMA_VER;
     malletProfile.isCalibrated = 0;
-    malletProfile.reserved = 0;
+    malletProfile.profileFlags = FLAG_SHIPPING_MODE; // Unprovisioned / wiped stays in Shipping Mode until app configures it
     malletProfile.w = 1.0f;
     malletProfile.x = 0.0f;
     malletProfile.y = 0.0f;
@@ -894,6 +925,7 @@ void resetMalletProfileToDefaults() {
 
 bool malletProfileDiffers(const MalletBleProfile& a, const MalletBleProfile& b) {
     if (a.isCalibrated != b.isCalibrated) return true;
+    if (a.profileFlags != b.profileFlags) return true;
     if (fabsf(a.w - b.w) > 1e-4f || fabsf(a.x - b.x) > 1e-4f ||
         fabsf(a.y - b.y) > 1e-4f || fabsf(a.z - b.z) > 1e-4f) return true;
     if (fabsf(a.headLength_cm - b.headLength_cm) > 1e-2f ||
@@ -938,6 +970,7 @@ void loadMalletProfileFromFlash() {
                 rec.crc32 == expectedCrc &&
                 !isnan(qNorm) && fabsf(qNorm - 1.0f) < 0.05f) {
                 memcpy(&malletProfile, &rec.data, sizeof(MalletBleProfile));
+                malletProfile.profileFlags &= PROFILE_FLAGS_VALID_MASK;
             }
         }
         flash.deinit();
@@ -994,14 +1027,14 @@ void flushAllPendingFlash(bool resumeAdvertising, bool forceRamSpill) {
     if (needsProfile) {
         if (saveMalletProfileToFlash()) {
             pendingFlashSave = false;
-            if (!inMatchMode) {
+            if (!inMatchMode && isLedEnabled(FLAG_DISABLE_STATUS_LED)) {
                 setLEDColor(0, 255, 0);
                 delay(100);
                 setLEDColor(0, 0, 0);
             }
         } else {
             pendingFlashSave = false;
-            if (!inMatchMode) {
+            if (!inMatchMode && isLedEnabled(FLAG_DISABLE_STATUS_LED)) {
                 setLEDColor(255, 0, 0);
                 delay(150);
                 setLEDColor(0, 0, 0);
@@ -1083,11 +1116,10 @@ void updateLEDStateMachine() {
     unsigned long currentMillis = millis();
 
     // Match Mode LED:
-    //   - Preparing / Guided Align: Solid Red
-    //   - Passive Address (Tare Buffered): Solid Green -> OFF immediately when swing starts
-    //   - Passive Casts / No Tare: OFF
-    //   - Passive Strike Recorded: Flashing Green (2.0s) or Flashing Magenta on Fault (2.0s)
-    //   - Guided Armed (Practice Game): Live Trainer Green/Red cast & strike coaching
+    //   - Preparing / Guided Align: Solid Red (always on)
+    //   - Passive Address (Tare Buffered): Solid Green (Match Feedback toggle) -> OFF on swing
+    //   - Passive Strike Recorded: Flashing Green 2.0s (Match Feedback toggle) or Magenta Fault (always on)
+    //   - Guided Armed (Practice Game): Live Trainer Green/Red cast & strike coaching (always on)
     if (inMatchMode) {
         if (currentAppState == STATE_MATCH_CALIBRATING ||
             currentAppState == STATE_MATCH_GUIDED_ALIGN) {
@@ -1096,6 +1128,10 @@ void updateLEDStateMachine() {
         }
         if (strikeHoldEndTime > 0 && currentMillis < strikeHoldEndTime) {
             bool isFault = (lastStrikeLedColor == 3 && faultSensitivity > 0);
+            if (!isFault && !lastStrikeWasGuided && !isLedEnabled(FLAG_DISABLE_MATCH_FEEDBACK_LED)) {
+                setLEDColor(0, 0, 0);
+                return;
+            }
             if (currentMillis % 120 < 60) {
                 if (isFault) setLEDColor(255, 0, 255);
                 else if (lastStrikeLedColor == 2) setLEDColor(255, 0, 0);
@@ -1121,7 +1157,8 @@ void updateLEDStateMachine() {
             return;
         }
         if (currentAppState == STATE_MATCH_PASSIVE && matchTareLedReady && !inImpactWindow) {
-            setLEDColor(0, 255, 0);
+            if (isLedEnabled(FLAG_DISABLE_MATCH_FEEDBACK_LED)) setLEDColor(0, 255, 0);
+            else setLEDColor(0, 0, 0);
             return;
         }
         setLEDColor(0, 0, 0);
@@ -1129,12 +1166,13 @@ void updateLEDStateMachine() {
     }
 
     if (strikeHoldEndTime > 0 && currentMillis < strikeHoldEndTime) {
-        if (!led_guidance_enabled && lastStrikeLedColor != 3) {
+        bool isFault = (lastStrikeLedColor == 3 && faultSensitivity > 0);
+        if (!isFault && !isLedEnabled(FLAG_DISABLE_LIVE_COACH_LED)) {
             setLEDColor(0, 0, 0);
             return;
         }
         if (currentMillis % 100 < 50) {
-            if (lastStrikeLedColor == 3) setLEDColor(255, 0, 255);      // Magenta: possible fault
+            if (isFault) setLEDColor(255, 0, 255);                      // Magenta: possible fault
             else if (lastStrikeLedColor == 2) setLEDColor(255, 0, 0);   // Red: face angle off
             else setLEDColor(0, 255, 0);                                // Green: clean strike
         } else {
@@ -1145,7 +1183,9 @@ void updateLEDStateMachine() {
 
     switch (currentAppState) {
         case STATE_DISCONNECTED:
-            if (currentMillis - lastLedBlinkTime >= 500) {
+            if (!isLedEnabled(FLAG_DISABLE_STATUS_LED)) {
+                setLEDColor(0, 0, 0);
+            } else if (currentMillis - lastLedBlinkTime >= 500) {
                 lastLedBlinkTime = currentMillis;
                 ledBlinkState = !ledBlinkState;
                 if (ledBlinkState) setLEDColor(0, 0, 255);
@@ -1153,7 +1193,7 @@ void updateLEDStateMachine() {
             }
             break;
         case STATE_IDLE:
-            if (currentMillis % 2000 < 50) setLEDColor(0, 255, 0);
+            if (isLedEnabled(FLAG_DISABLE_STATUS_LED) && (currentMillis % 2000 < 50)) setLEDColor(0, 255, 0);
             else setLEDColor(0, 0, 0);
             break;
         case STATE_CALIBRATING: setLEDColor(255, 0, 0); break;
@@ -1161,7 +1201,7 @@ void updateLEDStateMachine() {
 
         case STATE_ARMED:
         case STATE_SWINGING:
-            if (!led_guidance_enabled) {
+            if (!isLedEnabled(FLAG_DISABLE_LIVE_COACH_LED)) {
                 setLEDColor(0, 0, 0);
             } else {
                 float currentPitchDeg = prevPitchRads * RAD_TO_DEG;
@@ -1211,7 +1251,8 @@ void handleBleCommand(const uint8_t* data, int len, unsigned long currentMillis,
     if (len <= 0) return;
 
     if (data[0] == 'R') {
-        setLEDColor(255, 0, 0);
+        if (isLedEnabled(FLAG_DISABLE_BOOT_SLEEP_LED)) setLEDColor(255, 0, 0);
+        else setLEDColor(0, 0, 0);
         if (bleInitialized) {
             BLE.disconnect();
             BLE.stopAdvertise();
@@ -1318,7 +1359,7 @@ void handleBleCommand(const uint8_t* data, int len, unsigned long currentMillis,
     else if (data[0] == 'D') {
         if (currentAppState == STATE_IDLE || currentAppState == STATE_REVIEW || currentAppState == STATE_MATCH_PASSIVE) {
             startStrikeSync(currentMillis);
-            if (!inMatchMode) {
+            if (!inMatchMode && isLedEnabled(FLAG_DISABLE_STATUS_LED)) {
                 setLEDColor(0, 0, 255);
                 delay(200);
                 setLEDColor(0, 0, 0);
@@ -1435,9 +1476,24 @@ void handleBleCommand(const uint8_t* data, int len, unsigned long currentMillis,
     }
     else if (data[0] == 'X') {
         feedWatchdog();
+        bool requestShipping = (len >= 2 && data[1] == 0x01);
 
-        setLEDColor(0, 0, 255);
-        delay(1000);
+        if (requestShipping) {
+            malletProfile.profileFlags |= FLAG_SHIPPING_MODE;
+            pendingFlashSave = true;
+            // Brief 3x cyan bench confirmation for Shipping Deep Sleep
+            for (int i = 0; i < 3; i++) {
+                setLEDColor(0, 255, 255);
+                delay(120);
+                setLEDColor(0, 0, 0);
+                delay(100);
+            }
+        } else if (isLedEnabled(FLAG_DISABLE_BOOT_SLEEP_LED)) {
+            setLEDColor(0, 0, 255);
+            delay(1000);
+        } else {
+            setLEDColor(0, 0, 0);
+        }
 
         if (bleInitialized) {
             BLE.disconnect();
@@ -1446,8 +1502,13 @@ void handleBleCommand(const uint8_t* data, int len, unsigned long currentMillis,
         }
         flushAllPendingFlash(false, true);
 
-        NRF_POWER->GPREGRET = 0x88;
-        NVIC_SystemReset();
+        if (requestShipping && (NRF_POWER->USBREGSTATUS & 1)) {
+            // Stay silent while still on bench USB; enters Shipping SYSTEMOFF the instant USB is unplugged
+            enterSafeChargingMode();
+        } else {
+            NRF_POWER->GPREGRET = 0x88;
+            NVIC_SystemReset();
+        }
     }
 }
 
@@ -2477,6 +2538,7 @@ void updateKinematics(unsigned long currentMillis, unsigned long currentMicros, 
                     stillnessCount   = 0;
 
                     if (impactIsMatchShot) {
+                        lastStrikeWasGuided = impactIsGuidedShot;
                         if (impactIsGuidedShot) {
                             // Guided shot: Trainer-style Green/Red/Magenta result LED, then return to Passive
                             if (impactFaultDetected && faultSensitivity > 0) {
@@ -2488,17 +2550,20 @@ void updateKinematics(unsigned long currentMillis, unsigned long currentMicros, 
                             }
                             strikeHoldEndTime = currentMillis + MATCH_GUIDED_STRIKE_HOLD_MS;
                         } else {
-                            // Passive Match Mode: simple Green "recorded" pulse (or Magenta on fault)
+                            // Passive Match Mode: 2.0s Green confirmation flash (Match Feedback) or Magenta on fault
                             if (impactFaultDetected && faultSensitivity > 0) {
                                 lastStrikeLedColor = 3;
                                 strikeHoldEndTime  = currentMillis + MATCH_FAULT_LED_HOLD_MS;
-                            } else {
+                            } else if (isLedEnabled(FLAG_DISABLE_MATCH_FEEDBACK_LED)) {
                                 lastStrikeLedColor = 1;
                                 strikeHoldEndTime  = currentMillis + MATCH_STRIKE_LED_HOLD_MS;
+                            } else {
+                                lastStrikeLedColor = 0;
+                                strikeHoldEndTime  = 0;
                             }
                         }
 
-                        // Reset tare & return to dark Passive Match Mode for next shot
+                        // Reset tare & return to Passive Match Mode for next shot
                         impactIsMatchShot  = false;
                         impactIsGuidedShot = false;
                         impactHadTareLock  = false;
@@ -2516,6 +2581,7 @@ void updateKinematics(unsigned long currentMillis, unsigned long currentMicros, 
                         currentAppState      = STATE_MATCH_PASSIVE;
                         forceBleTelemetryNow = true;
                     } else {
+                        lastStrikeWasGuided = false;
                         isArmed    = false;
                         isSwinging = false;
                         if (impactFaultDetected) {
@@ -2605,13 +2671,218 @@ void setupBLEIdentity() {
     }
 }
 
+// Stage 2 silent Wake Gatekeeper (BLE OFF, LEDs OFF).
+// Stage 2a: Upright check (<= ~20 deg from vertical) using live 12.5 Hz sleep accel (gyro OFF).
+// Stage 2b (if requireSpin == true): Spin-to-Confirm check using 208 Hz gyro.
+// Returns:
+//   2 = Rejected tilt > ~20 deg while IMU sleep config is untouched (fast sleep, no IMU re-init)
+//   0 = Rejected after modifying IMU registers (silent reset via 0x8A to re-arm sleep)
+//   1 = Wake confirmed (proceed to full boot & IMU hardware power-cycle)
+int verifyWakeGesture(bool requireSpin) {
+    pinMode(PIN_LSM6DS3TR_C_POWER, OUTPUT);
+    digitalWrite(PIN_LSM6DS3TR_C_POWER, HIGH);
+    delay(5);
+
+    Wire1.begin();
+    Wire1.setClock(400000);
+
+    auto readImuReg = [](uint8_t reg, uint8_t &val) -> bool {
+        Wire1.beginTransmission(0x6A);
+        Wire1.write(reg);
+        if (Wire1.endTransmission(false) != 0) return false;
+        if (Wire1.requestFrom((uint8_t)0x6A, (uint8_t)1) < 1) return false;
+        val = Wire1.read();
+        return true;
+    };
+
+    auto writeImuReg = [](uint8_t reg, uint8_t val) {
+        Wire1.beginTransmission(0x6A);
+        Wire1.write(reg);
+        Wire1.write(val);
+        Wire1.endTransmission();
+    };
+
+    auto readAccelMallet = [&](float &aMagOut, Vec3 &aMOut, const Quat &invQ) -> bool {
+        Wire1.beginTransmission(0x6A);
+        Wire1.write(0x28); // OUTX_L_XL (6 bytes, +/-4g = 0.000122 g/LSB)
+        if (Wire1.endTransmission(false) != 0) return false;
+        if (Wire1.requestFrom((uint8_t)0x6A, (uint8_t)6) < 6) return false;
+        uint8_t aBuf[6];
+        for (int i = 0; i < 6; i++) aBuf[i] = Wire1.read();
+        float rawAx = (int16_t)(aBuf[0] | (aBuf[1] << 8)) * 0.000122f;
+        float rawAy = (int16_t)(aBuf[2] | (aBuf[3] << 8)) * 0.000122f;
+        float rawAz = (int16_t)(aBuf[4] | (aBuf[5] << 8)) * 0.000122f;
+        float sAx = rawAy, sAy = rawAx, sAz = -rawAz;
+        aMagOut = sqrtf(sAx*sAx + sAy*sAy + sAz*sAz);
+        aMOut   = applyQuat({sAx, sAy, sAz}, invQ);
+        return true;
+    };
+
+    // Works for both calibrated and uncalibrated pods because default {1,0,0,0} matches the shaft axis
+    Quat hwMatQ = {hardwareMatrix.x, hardwareMatrix.y, hardwareMatrix.z, hardwareMatrix.w};
+    Quat invHwQ = invertQuat(hwMatQ);
+
+    // Stage 2a: Upright check while IMU sleep registers (26 Hz, +/-4g) are still intact
+    uint8_t ctrl1 = 0;
+    bool sleepRegsIntact = readImuReg(0x10, ctrl1) && (ctrl1 == 0x28);
+    bool uprightConfirmed = false;
+
+    if (sleepRegsIntact) {
+        unsigned long settleStart = millis();
+        bool checkedInitial = false;
+        bool lastLooksUpright = false;
+
+        while ((millis() - settleStart) <= TAP_WAKE_SETTLE_MS) {
+            uint8_t status = 0;
+            bool freshSample = !checkedInitial || (readImuReg(0x1E, status) && ((status & 0x01) != 0));
+            if (freshSample) {
+                checkedInitial = true;
+                float aMag = 0.0f;
+                Vec3 aM = {0.0f, 0.0f, 0.0f};
+                if (readAccelMallet(aMag, aM, invHwQ)) {
+                    lastLooksUpright = (aM.z <= -0.90f && aM.z >= -1.25f);
+                    if (aMag >= 0.85f && aMag <= 1.15f) {
+                        // Calm gravity sample: judge 20 deg vertical cone immediately
+                        uprightConfirmed = ((aM.z / aMag) <= WAKE_UPRIGHT_Z);
+                        break;
+                    }
+                }
+            }
+            delay(15);
+        }
+
+        // If Spin-to-Confirm is enabled and player started twirling immediately (XY centripetal G > 0.15G),
+        // let Stage 2b's gyro decide as long as shaft Z stayed near -1G.
+        if (!uprightConfirmed && requireSpin && lastLooksUpright) {
+            uprightConfirmed = true;
+        }
+
+        if (!uprightConfirmed) {
+            uint8_t dummy = 0;
+            readImuReg(0x1B, dummy); // Clear WAKE_UP_SRC
+            Wire1.end();
+            return 2; // Fast sleep: sleep registers untouched
+        }
+
+        if (!requireSpin) {
+            Wire1.end();
+            return 1; // Upright Tap-to-Wake confirmed
+        }
+    }
+
+    // Stage 2b: Fast SW_RESET for gyro Spin-to-Confirm (or fallback upright check if IMU had reset)
+    writeImuReg(0x12, 0x01); // CTRL3_C: SW_RESET
+    delay(10);
+    writeImuReg(0x12, 0x44); // CTRL3_C: BDU = 1, IF_INC = 1
+    writeImuReg(0x15, 0x00); // CTRL6_C: High-performance accel
+    writeImuReg(0x10, 0x58); // CTRL1_XL: 208 Hz, +/-4g (0.122 mg/LSB)
+
+    if (!sleepRegsIntact) {
+        delay(15);
+        unsigned long settleStart = millis();
+        while ((millis() - settleStart) <= TAP_WAKE_SETTLE_MS) {
+            float aMag = 0.0f;
+            Vec3 aM = {0.0f, 0.0f, 0.0f};
+            if (readAccelMallet(aMag, aM, invHwQ) && aMag >= 0.85f && aMag <= 1.15f) {
+                uprightConfirmed = ((aM.z / aMag) <= WAKE_UPRIGHT_Z);
+                break;
+            }
+            delay(10);
+        }
+        if (!uprightConfirmed) {
+            Wire1.end();
+            return 0; // Re-arm sleep registers via 0x8A
+        }
+        if (!requireSpin) {
+            Wire1.end();
+            return 1;
+        }
+    }
+
+    writeImuReg(0x11, 0x5C); // CTRL2_G:  208 Hz, +/-2000 dps (70 mdps/LSB)
+    delay(80);               // Gyro turn-on settling
+
+    unsigned long startMs = millis();
+    unsigned long prevUs  = micros();
+    float accumDeg = 0.0f;
+    int8_t wakeSpinDir = 0;
+
+    while ((millis() - startMs) < SPIN_WAKE_WINDOW_MS) {
+        delay(5);
+        unsigned long nowUs = micros();
+        float dt = (nowUs - prevUs) / 1000000.0f;
+        prevUs = nowUs;
+        if (dt < 0.001f || dt > 0.05f) dt = 0.005f;
+
+        Wire1.beginTransmission(0x6A);
+        Wire1.write(0x22); // OUTX_L_G (12 bytes: Gx..Gz, Ax..Az)
+        if (Wire1.endTransmission(false) != 0) continue;
+        if (Wire1.requestFrom((uint8_t)0x6A, (uint8_t)12) < 12) continue;
+
+        uint8_t buf[12];
+        for (int i = 0; i < 12; i++) buf[i] = Wire1.read();
+
+        float rawGx = (int16_t)(buf[0]  | (buf[1]  << 8)) * 0.070f;
+        float rawGy = (int16_t)(buf[2]  | (buf[3]  << 8)) * 0.070f;
+        float rawGz = (int16_t)(buf[4]  | (buf[5]  << 8)) * 0.070f;
+        float rawAx = (int16_t)(buf[6]  | (buf[7]  << 8)) * 0.000122f;
+        float rawAy = (int16_t)(buf[8]  | (buf[9]  << 8)) * 0.000122f;
+        float rawAz = (int16_t)(buf[10] | (buf[11] << 8)) * 0.000122f;
+
+        float sGx = rawGy, sGy = rawGx, sGz = -rawGz;
+        float sAx = rawAy, sAy = rawAx, sAz = -rawAz;
+        float aMag = sqrtf(sAx*sAx + sAy*sAy + sAz*sAz);
+
+        if (aMag > 0.5f && aMag < 2.2f) {
+            Vec3 wM = applyQuat({sGx, sGy, sGz}, invHwQ);
+            Vec3 aM = applyQuat({sAx, sAy, sAz}, invHwQ);
+            float otherW = hypotf(wM.x, wM.y);
+            bool upright = (aM.z <= -0.90f); // ~20 deg envelope + small vertical hand margin, immune to XY centripetal G
+            if (upright && fabsf(wM.z) >= SPIN_WAKE_MIN_DPS && fabsf(wM.z) > 1.6f * otherW) {
+                int8_t dir = (wM.z > 0.0f) ? 1 : -1;
+                if (wakeSpinDir != dir) {
+                    wakeSpinDir = dir;
+                    accumDeg    = 0.0f;
+                }
+                accumDeg += fabsf(wM.z) * dt;
+                if (accumDeg >= SPIN_WAKE_TRIGGER_DEG) {
+                    Wire1.end();
+                    return 1;
+                }
+            }
+        }
+
+        if ((millis() - startMs) >= SPIN_WAKE_BAIL_MS && accumDeg < SPIN_WAKE_BAIL_DEG) {
+            break;
+        }
+    }
+
+    Wire1.end();
+    return 0;
+}
+
 void setup() {
-    // 0. Immediately pull P0.14 LOW and cut IMU power on every boot
+    uint32_t resetReas = NRF_POWER->RESETREAS;
+    uint32_t gpreg     = NRF_POWER->GPREGRET;
+    bool usbPresent    = (NRF_POWER->USBREGSTATUS & 1) != 0;
+
+    PinName intPin = digitalPinToPinName(IMU_INT_PIN);
+    NRF_GPIO_Type* intPort = (intPin < 32) ? NRF_P0 : NRF_P1;
+    uint32_t intMask = 1UL << (intPin & 0x1F);
+    bool intLatched  = (intPort->LATCH & intMask) != 0;
+    NRF_P0->LATCH = 0xFFFFFFFF;
+    NRF_P1->LATCH = 0xFFFFFFFF;
+
+    bool isSoftOrPinReset = (resetReas & (POWER_RESETREAS_SREQ_Msk | POWER_RESETREAS_RESETPIN_Msk)) != 0;
+    bool wokeFromOff = (gpreg == 0) && !usbPresent && !isSoftOrPinReset &&
+                       (((resetReas & POWER_RESETREAS_OFF_Msk) != 0) || intLatched);
+
+    // 0. Pull P0.14 LOW immediately; keep IMU powered only if waking from SYSTEMOFF for a fast Spin check
     pinMode(PIN_VBAT_ENABLE, OUTPUT);
     digitalWrite(PIN_VBAT_ENABLE, LOW);
 
     pinMode(PIN_LSM6DS3TR_C_POWER, OUTPUT);
-    digitalWrite(PIN_LSM6DS3TR_C_POWER, LOW);
+    digitalWrite(PIN_LSM6DS3TR_C_POWER, wokeFromOff ? HIGH : LOW);
 
     // 1. Permanently park external QSPI NOR flash in Deep Power Down (0xB9)
     NRF_QSPI->ENABLE = 0;
@@ -2642,18 +2913,42 @@ void setup() {
     pinMode(PIN_QSPI_IO2, INPUT_PULLDOWN);
     pinMode(PIN_QSPI_IO3, INPUT_PULLDOWN);
 
-    if (NRF_POWER->GPREGRET == 0x88) {
-        NRF_POWER->GPREGRET = 0;
-        powerDown();
-    }
+    // Load persisted profile early so Wake Mode, Shipping Mode & Boot/Sleep LEDs apply immediately
+    loadMalletProfileFromFlash();
 
     pinMode(LEDR, OUTPUT); pinMode(LEDG, OUTPUT); pinMode(LEDB, OUTPUT);
-    setLEDColor(255, 0, 0);
-    delay(250);
+    setLEDColor(0, 0, 0);
+
+    if (gpreg == 0x88 || gpreg == 0x8A) {
+        NRF_POWER->GPREGRET = 0;
+        powerDown(gpreg == 0x8A, false);
+    }
+
+    // Stage 2 silent Wake Gatekeeper (runs for both Upright Tap-to-Wake and Tap + Spin to Confirm):
+    //   2 = horizontal bailout (sleep directly without dropping IMU power or re-configuring)
+    //   0 = rejected after gyro/IMU check (clean reset via 0x8A to re-arm Stage 1)
+    //   1 = wake confirmed (continue to full boot & IMU hardware reset)
+    if (wokeFromOff && ENABLE_TAP_TO_WAKE && !isShippingModeEnabled()) {
+        int wakeResult = verifyWakeGesture(isSpinToWakeEnabled());
+        if (wakeResult == 2) {
+            powerDown(true, true);
+        } else if (wakeResult == 0) {
+            NRF_POWER->GPREGRET = 0x8A;
+            NVIC_SystemReset();
+        }
+    }
+
+    auto bootLedStep = [](uint8_t r, uint8_t g, uint8_t b) {
+        if (isLedEnabled(FLAG_DISABLE_BOOT_SLEEP_LED)) {
+            setLEDColor(r, g, b);
+            delay(250);
+        }
+    };
+
+    bootLedStep(255, 0, 0);
     NRF_POWER->RESETREAS = 0xFFFFFFFF;
 
-    setLEDColor(0, 255, 0);
-    delay(250);
+    bootLedStep(0, 255, 0);
 
     pinMode(PIN_WIRE_SDA, INPUT);
     pinMode(PIN_WIRE_SCL, OUTPUT);
@@ -2665,8 +2960,7 @@ void setup() {
     }
     pinMode(PIN_WIRE_SCL, INPUT);
 
-    setLEDColor(0, 0, 255);
-    delay(250);
+    bootLedStep(0, 0, 255);
 
     if (ENABLE_WATCHDOG) {
         NRF_WDT->CONFIG = 0x01;
@@ -2678,8 +2972,7 @@ void setup() {
     pinMode(PIN_WIRE_SDA, OUTPUT); digitalWrite(PIN_WIRE_SDA, LOW);
     pinMode(PIN_WIRE_SCL, OUTPUT); digitalWrite(PIN_WIRE_SCL, LOW);
 
-    setLEDColor(255, 0, 0);
-    delay(250);
+    bootLedStep(255, 0, 0);
 
     pinMode(IMU_INT_PIN, INPUT_PULLDOWN);
     pinMode(PIN_LSM6DS3TR_C_POWER, OUTPUT);
@@ -2688,16 +2981,12 @@ void setup() {
     digitalWrite(PIN_LSM6DS3TR_C_POWER, HIGH);
     delay(250);
 
-    setLEDColor(0, 255, 0);
-    delay(250);
+    bootLedStep(0, 255, 0);
 
     pinMode(PIN_WIRE_SDA, INPUT);
     pinMode(PIN_WIRE_SCL, INPUT);
 
-    setLEDColor(0, 0, 255);
-    delay(250);
-
-    loadMalletProfileFromFlash();
+    bootLedStep(0, 0, 255);
 
     myIMU.settings.accelRange      = 16;
     myIMU.settings.accelSampleRate = 833;
@@ -2712,8 +3001,8 @@ void setup() {
     Wire.setClock(400000);
     Wire.setTimeout(5);
 
-    setLEDColor(255, 0, 0);
-    delay(250);
+    bootLedStep(255, 0, 0);
+    setLEDColor(0, 0, 0);
 
     gyroBiasX = 0.0f; gyroBiasY = 0.0f; gyroBiasZ = 0.0f;
     prevValidBiasX = 0.0f; prevValidBiasY = 0.0f; prevValidBiasZ = 0.0f;
@@ -2736,10 +3025,17 @@ void setup() {
     BLE.addService(telemetryService);
 
     syncProfileToBleCharacteristics();
-    resetTimeMachineBuffer(millis());
 
     BLE.setAdvertisingInterval(160);
     BLE.advertise();
+
+    // Unconditional 1s green boot-ready confirmation (ignores LED disable flags)
+    setLEDColor(0, 255, 0);
+    delay(1000);
+    setLEDColor(0, 0, 0);
+    feedWatchdog();
+
+    resetTimeMachineBuffer(millis());
     lastActivityTime = millis();
     previousImuMicros = micros();
 }
@@ -2905,6 +3201,7 @@ void loop() {
                     candidate.y = incomingMat.y;
                     candidate.z = incomingMat.z;
                     candidate.isCalibrated = 1;
+                    candidate.profileFlags &= ~FLAG_SHIPPING_MODE;
 
                     if (malletProfileDiffers(malletProfile, candidate)) {
                         hardwareMatrix = incomingMat;
@@ -2932,7 +3229,7 @@ void loop() {
                     isfinite(incoming.faceWidth_cm) && incoming.faceWidth_cm > 0.0f &&
                     isfinite(incoming.handleLength_cm) && incoming.handleLength_cm > 0.0f) {
                     incoming.version = PROFILE_SCHEMA_VER;
-                    incoming.reserved = 0;
+                    incoming.profileFlags &= PROFILE_FLAGS_VALID_MASK;
 
                     if (malletProfileDiffers(malletProfile, incoming)) {
                         memcpy(&malletProfile, &incoming, sizeof(MalletBleProfile));
@@ -3035,41 +3332,52 @@ void enterSafeChargingMode() {
     NVIC_SystemReset();
 }
 
-void powerDown() {
-    if (ENABLE_TAP_TO_WAKE) {
+void powerDown(bool silent, bool imuAlreadyArmed) {
+    bool allowMotionWake = ENABLE_TAP_TO_WAKE && !isShippingModeEnabled();
+
+    if (allowMotionWake) {
         // Keep IMU powered and configure LSM6DS3TR-C for ~10uA Low-Power Wake-Up on INT1
         pinMode(PIN_LSM6DS3TR_C_POWER, OUTPUT);
         digitalWrite(PIN_LSM6DS3TR_C_POWER, HIGH);
-        delay(50);
 
-        Wire1.begin();
-        Wire1.setClock(100000);
+        if (!imuAlreadyArmed) {
+            delay(50);
 
-        auto writeImuReg = [](uint8_t reg, uint8_t val) {
+            Wire1.begin();
+            Wire1.setClock(100000);
+
+            auto writeImuReg = [](uint8_t reg, uint8_t val) {
+                Wire1.beginTransmission(0x6A);
+                Wire1.write(reg);
+                Wire1.write(val);
+                Wire1.endTransmission();
+            };
+
+            uint8_t wakeThs = (uint8_t)constrain((int)roundf((TAP_WAKE_THRESHOLD_G / 4.0f) * 64.0f), 1, 63);
+
+            writeImuReg(0x5E, 0x00);    // MD1_CFG:     Mute INT1 during setup & settling
+            writeImuReg(0x12, 0x44);    // CTRL3_C:     BDU = 1, IF_INC = 1 (clean multi-byte accel reads)
+            writeImuReg(0x11, 0x00);    // CTRL2_G:     Power down gyroscope completely
+            writeImuReg(0x15, 0x10);    // CTRL6_C:     XL_HM_MODE = 1 (Low-Power accel mode)
+            writeImuReg(0x17, 0x00);    // CTRL8_XL:    Standard slope filter (keeps gravity in OUTX_L_XL)
+            writeImuReg(0x10, 0x28);    // CTRL1_XL:    26 Hz ODR, +/-4g range
+            writeImuReg(0x5C, 0x00);    // WAKE_UP_DUR: 0 duration (instant trigger on tap)
+            writeImuReg(0x5B, wakeThs); // WAKE_UP_THS: Firmness threshold (wakeThs * 4g / 64)
+            writeImuReg(0x58, 0x80);    // TAP_CFG:     Enable interrupts + slope filter (ignores gravity)
+
+            // Let ~2 samples settle so a cold-boot 0->1G step never false-triggers lower tap thresholds
+            delay(180);
+
+            // Read WAKE_UP_SRC (0x1B) to clear any startup flag, then route Wake-Up to INT1
             Wire1.beginTransmission(0x6A);
-            Wire1.write(reg);
-            Wire1.write(val);
-            Wire1.endTransmission();
-        };
+            Wire1.write(0x1B);
+            Wire1.endTransmission(false);
+            Wire1.requestFrom((uint8_t)0x6A, (uint8_t)1);
+            if (Wire1.available()) (void)Wire1.read();
 
-        uint8_t wakeThs = (uint8_t)constrain((int)roundf((TAP_WAKE_THRESHOLD_G / 4.0f) * 64.0f), 1, 63);
-
-        writeImuReg(0x11, 0x00);    // CTRL2_G:     Power down gyroscope completely
-        writeImuReg(0x15, 0x10);    // CTRL6_C:     XL_HM_MODE = 1 (Low-Power accel mode)
-        writeImuReg(0x10, 0x18);    // CTRL1_XL:    12.5 Hz ODR, +/-4g range
-        writeImuReg(0x5C, 0x00);    // WAKE_UP_DUR: 0 duration (instant trigger on tap)
-        writeImuReg(0x5B, wakeThs); // WAKE_UP_THS: Firmness threshold (wakeThs * 4g / 64)
-        writeImuReg(0x58, 0x80);    // TAP_CFG:     Enable interrupts + slope filter (ignores gravity)
-        writeImuReg(0x5E, 0x20);    // MD1_CFG:     Route Wake-Up interrupt to INT1
-
-        // Read WAKE_UP_SRC (0x1B) to clear any pending interrupt before sleep
-        Wire1.beginTransmission(0x6A);
-        Wire1.write(0x1B);
-        Wire1.endTransmission(false);
-        Wire1.requestFrom((uint8_t)0x6A, (uint8_t)1);
-        if (Wire1.available()) (void)Wire1.read();
-
-        Wire1.end();
+            writeImuReg(0x5E, 0x20);    // MD1_CFG:     Route Wake-Up interrupt to INT1
+            Wire1.end();
+        }
     } else {
         pinMode(PIN_LSM6DS3TR_C_POWER, OUTPUT);
         digitalWrite(PIN_LSM6DS3TR_C_POWER, LOW);
@@ -3111,11 +3419,13 @@ void powerDown() {
     NRF_PWM2->ENABLE = 0; NRF_PWM3->ENABLE = 0;
     pinMode(LEDR, OUTPUT); pinMode(LEDG, OUTPUT); pinMode(LEDB, OUTPUT);
 
-    digitalWrite(LEDR, LOW);
-    digitalWrite(LEDG, LOW);
-    digitalWrite(LEDB, LOW);
+    if (!silent && isLedEnabled(FLAG_DISABLE_BOOT_SLEEP_LED)) {
+        digitalWrite(LEDR, LOW);
+        digitalWrite(LEDG, LOW);
+        digitalWrite(LEDB, LOW);
 
-    for (volatile long i = 0; i < 15000000; i++);
+        for (volatile long i = 0; i < 15000000; i++);
+    }
 
     digitalWrite(LEDR, HIGH);
     digitalWrite(LEDG, HIGH);
@@ -3123,19 +3433,30 @@ void powerDown() {
 
     for (volatile long i = 0; i < 100000; i++);
 
-    if (ENABLE_TAP_TO_WAKE) {
+    PinName intPin = digitalPinToPinName(IMU_INT_PIN);
+    NRF_GPIO_Type* intPort = (intPin < 32) ? NRF_P0 : NRF_P1;
+    uint32_t intBit = intPin & 0x1F;
+    if (allowMotionWake) {
+        // Wait for any active Stage 1 wake pulse on INT1 to drop LOW before arming SENSE_High
+        pinMode(IMU_INT_PIN, INPUT);
+        unsigned long intWaitStart = millis();
+        while (digitalRead(IMU_INT_PIN) == HIGH && (millis() - intWaitStart) < 100UL) {
+            delay(5);
+        }
+
         // Configure IMU_INT_PIN as INPUT (no pull) with SENSE_High right before SYSTEMOFF
-        PinName intPin = digitalPinToPinName(IMU_INT_PIN);
-        NRF_GPIO_Type* intPort = (intPin < 32) ? NRF_P0 : NRF_P1;
-        uint32_t intBit = intPin & 0x1F;
         intPort->PIN_CNF[intBit] =
             (GPIO_PIN_CNF_DIR_Input     << GPIO_PIN_CNF_DIR_Pos) |
             (GPIO_PIN_CNF_INPUT_Connect << GPIO_PIN_CNF_INPUT_Pos) |
             (GPIO_PIN_CNF_PULL_Disabled << GPIO_PIN_CNF_PULL_Pos) |
             (GPIO_PIN_CNF_SENSE_High    << GPIO_PIN_CNF_SENSE_Pos);
-        NRF_P0->LATCH = 0xFFFFFFFF;
-        NRF_P1->LATCH = 0xFFFFFFFF;
+    } else {
+        // Shipping Mode: fully disconnect INT1 so zero current can leak into the unpowered IMU
+        intPort->PIN_CNF[intBit] = 2;
     }
+    NRF_P0->LATCH = 0xFFFFFFFF;
+    NRF_P1->LATCH = 0xFFFFFFFF;
+
     __DSB();
 
     for (int i = 0; i < 48; i++) {
@@ -3147,8 +3468,11 @@ void powerDown() {
     NRF_RTC1->TASKS_STOP = 1;
     NRF_RTC2->TASKS_STOP = 1;
 
+    // Clear cumulative reset reasons so the next wake cleanly identifies OFF vs VBUS vs RESETPIN
+    NRF_POWER->RESETREAS = 0xFFFFFFFF;
     __DSB();
     NRF_POWER->SYSTEMOFF = 1;
+
     __DSB();
     __ISB();
 
