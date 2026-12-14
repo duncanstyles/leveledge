@@ -22,7 +22,7 @@ $fs = 0.4;
 //   "print_plate" - Base & Lid laid flat on Z=0 ready for STL export (100% support-free)
 //   "base"        - Flat bottom base resting on Z=0 (STL export)
 //   "lid"         - Interlocking lid flipped print-ready on Z=0 (STL export)
-render_target = "base";
+render_target = "exploded";
 
 // LED sealing strategy:
 //   "epoxy_lens"    - Curved-rim hourglass epoxy well (optional divider bridge via led_bridge_w)

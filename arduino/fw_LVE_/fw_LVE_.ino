@@ -1,8 +1,7 @@
 /* =====================================================================================
  * PROJECT: LevelEdge Croquet
- * Firmware v0.9.12.06:
- *   - Toggleable Spin-to-Wake (2-stage silent check + full IMU reset on confirm)
- *   - Persistent Shipping Deep-Sleep Mode (blank/wiped flash & 'X', 0x01 bench command)
+ * Firmware v0.9.12.08:
+ *   - Don't record strikes from the back face
  * ===================================================================================== */
 #include <ArduinoBLE.h>
 #include <LSM6DS3.h>
@@ -10,19 +9,16 @@
 #include <mbed.h>
 #include "FastMadgwick.h"
 
-const char* FW_VERSION = "9.12.06";
+const char* FW_VERSION = "9.12.08";
 
 // --- FEATURE TOGGLES ---
-const bool  ENABLE_WATCHDOG      = false;
-const bool  ENABLE_TAP_TO_WAKE   = true;  // true = allow Upright Tap (+ optional Spin confirm) from SYSTEMOFF
-const float TAP_WAKE_THRESHOLD_G = 0.40f; // Stage 1 +/-4g slope threshold (0.65G slope = light-medium upright tap)
-const float WAKE_UPRIGHT_Z       = -0.94f;// cos(20 deg): vertical shaft gate for Stage 2a bailout
-const unsigned long TAP_WAKE_SETTLE_MS  = 240UL;  // Wait up to ~3 samples (12.5 Hz) for tap ringing to calm
-const float SPIN_WAKE_MIN_DPS    = 100.0f;// Minimum shaft spin rate during Spin-to-Confirm
-const float SPIN_WAKE_TRIGGER_DEG= 120.0f;// Cumulative spin angle post-tap (~1 brisk 180 deg twirl)
-const unsigned long SPIN_WAKE_BAIL_MS   = 1200UL;  // Reject upright knocks/match strikes if no spin starts
-const float         SPIN_WAKE_BAIL_DEG  = 40.0f;  // Minimum spin required by bail-out check
-const unsigned long SPIN_WAKE_WINDOW_MS = 2000UL; // Maximum silent Spin-to-Confirm duration
+const bool          ENABLE_WATCHDOG      = false;
+const bool          ENABLE_TAP_TO_WAKE   = true;   // true = Upright Double-Tap to wake from SYSTEMOFF
+const float         TAP_WAKE_THRESHOLD_G = 0.65f;  // Stage 1: 26 Hz +/-4g slope (>0.50g cold-boot slope)
+const float         WAKE_UPRIGHT_Z       = -0.94f; // cos(20 deg): vertical shaft gate for Stage 2a
+const unsigned long TAP_WAKE_SETTLE_MS   = 240UL;  // Max wait for Tap 1 upright check
+const unsigned long DOUBLE_TAP_WINDOW_MS = 900UL;  // Max wait for Tap 2 (~1.0s total gap from Tap 1)
+const float         DOUBLE_TAP_DELTA_G   = 0.50f;  // Tap 2 impulse threshold (|aMag - 1.0g|)
 
 // --- INTERNAL FLASH STORAGE ---
 // Calibration Profile: 4 KB sector safely below 0x000ED000 LittleFS & 0x000F4000 Bootloader
@@ -73,7 +69,7 @@ const uint16_t FLAG_DISABLE_BOOT_SLEEP_LED     = (1u << 0); // Bit 0: Boot R/G/B
 const uint16_t FLAG_DISABLE_STATUS_LED         = (1u << 1); // Bit 1: Disconnected blue, idle heartbeat, save/sync pulses
 const uint16_t FLAG_DISABLE_LIVE_COACH_LED     = (1u << 2); // Bit 2: Swing Trainer live & 3.0s post-strike green/red
 const uint16_t FLAG_DISABLE_MATCH_FEEDBACK_LED = (1u << 3); // Bit 3: Passive Match tare-ready green & 2.0s strike green
-const uint16_t FLAG_WAKE_SPIN_MODE             = (1u << 4); // Bit 4: 0 = Tap-to-Wake, 1 = Spin-to-Wake
+const uint16_t FLAG_WAKE_SPIN_MODE             = (1u << 4); // Bit 4: Reserved (legacy Spin-to-Wake)
 const uint16_t FLAG_SHIPPING_MODE              = (1u << 5); // Bit 5: 1 = Shipping Deep Sleep (no wake until USB + app setup)
 const uint16_t PROFILE_FLAGS_VALID_MASK        = 0x003Fu;
 
@@ -181,10 +177,6 @@ inline bool isLedEnabled(uint16_t disableFlagBit) {
     return (malletProfile.profileFlags & disableFlagBit) == 0;
 }
 
-inline bool isSpinToWakeEnabled() {
-    return (malletProfile.profileFlags & FLAG_WAKE_SPIN_MODE) != 0;
-}
-
 inline bool isShippingModeEnabled() {
     return (malletProfile.profileFlags & FLAG_SHIPPING_MODE) != 0;
 }
@@ -266,7 +258,6 @@ BLECharacteristic profileChar("19B30007-E8F2-537E-4F6C-D104768A1214", BLERead | 
 unsigned long previousBleMillis = 0;
 unsigned long previousImuMicros = 0;
 bool          forceBleTelemetryNow = false;
-const long BLE_INTERVAL = 40;
 const long IMU_INTERVAL_MICROS = 2000;
 
 float radius_m = 1.27;
@@ -328,12 +319,7 @@ Vec3 applyQuat(Vec3 v, Quat q) {
     return {res.x, res.y, res.z};
 }
 
-float dotVec(Vec3 a, Vec3 b) { return a.x*b.x + a.y*b.y + a.z*b.z; }
 Vec3 crossVec(Vec3 a, Vec3 b) { return {a.y*b.z - a.z*b.y, a.z*b.x - a.x*b.z, a.x*b.y - a.y*b.x}; }
-void normVec(Vec3 &v) {
-    float l = sqrtf(v.x*v.x + v.y*v.y + v.z*v.z);
-    if(l > 0.0001f) { v.x/=l; v.y/=l; v.z/=l; }
-}
 
 float wrapAngleDeg(float deg) {
     while (deg > 180.0f)  deg -= 360.0f;
@@ -386,35 +372,6 @@ float computeTwistDeg(float t_q0, float t_q1, float t_q2, float t_q3) {
     if (deg > 90.0f) deg -= 180.0f;
     else if (deg < -90.0f) deg += 180.0f;
     return deg;
-}
-
-// Hertzian contact dwell time (ms) matching kinematics.js — immune to 16G clipping
-float computeHertzianDwellMs(float speedMps) {
-    if (speedMps <= 0.01f) return 1.5f;
-    float dwellMs = 2.5f / powf(speedMps, 0.2f);
-    return constrain(dwellMs, 0.5f, 5.0f);
-}
-
-// Inertia-scaled off-center impact distance (mm) matching kinematics.js
-float computeOffCenterMm(float peakTwistDps, float speedMps) {
-    if (speedMps <= 0.5f || fabsf(peakTwistDps) < 10.0f) return 0.0f;
-
-    const float REF_BALL_MASS_G   = 454.0f;
-    const float REF_MALLET_MASS_G = 1350.0f;
-    const float REF_HEAD_LEN_CM   = 25.0f;
-    const float REF_FACE_WID_CM   = 6.0f;
-    const float REF_INERTIA_TERM  = (REF_MALLET_MASS_G + REF_BALL_MASS_G) *
-                                    (REF_HEAD_LEN_CM * REF_HEAD_LEN_CM + REF_FACE_WID_CM * REF_FACE_WID_CM);
-
-    float mG   = (isfinite(malletProfile.mass_g) && malletProfile.mass_g > 200.0f) ? malletProfile.mass_g : REF_MALLET_MASS_G;
-    float lenC = (isfinite(malletProfile.headLength_cm) && malletProfile.headLength_cm > 5.0f) ? malletProfile.headLength_cm : REF_HEAD_LEN_CM;
-    float widC = (isfinite(malletProfile.faceWidth_cm) && malletProfile.faceWidth_cm > 2.0f) ? malletProfile.faceWidth_cm : REF_FACE_WID_CM;
-
-    float inertiaTerm  = (mG + REF_BALL_MASS_G) * (lenC * lenC + widC * widC);
-    float inertiaScale = inertiaTerm / REF_INERTIA_TERM;
-    float distMm       = (fabsf(peakTwistDps) / speedMps) * 0.1125f * inertiaScale;
-    float maxDevMm     = (widC * 10.0f) * 0.5f;
-    return constrain(distMm, 0.0f, maxDevMm);
 }
 
 float zVelocity = 0.0;
@@ -1881,15 +1838,15 @@ void updateKinematics(unsigned long currentMillis, unsigned long currentMicros, 
                         matchCandFrontY   = (1.0f - MATCH_TARE_EMA_ALPHA) * matchCandFrontY + MATCH_TARE_EMA_ALPHA * fy;
                         matchCandPitchDeg = (1.0f - MATCH_TARE_EMA_ALPHA) * matchCandPitchDeg + MATCH_TARE_EMA_ALPHA * oldPitch;
                     }
-                    matchCalmCount++;
+                    if (matchCalmCount < 20000) matchCalmCount++;
                     if (matchCalmCount >= MATCH_TARE_CALM_SAMPLES) {
                         matchCandidateValid = true;
                         matchCandidateMs    = currentMillis;
                         if (!matchTareLocked) {
-                            matchTareLedReady = true;
+                            matchTareLedReady = (matchCalmCount < MATCH_TARE_CALM_SAMPLES + 15000); // Auto-off after 30s still
                         }
                     }
-                    // Deliberate re-aim pause refreshes an existing locked tare and re-lights Solid Green
+                    // Deliberate re-aim pause refreshes an existing locked tare and re-lights Solid Green for 30s
                     if (matchTareLocked && matchCalmCount >= MATCH_TARE_REARM_SAMPLES) {
                         float yawRad = atan2f(matchCandFrontY, matchCandFrontX);
                         matchTareQuat       = {0.0f, 0.0f, -sinf(yawRad * 0.5f), cosf(yawRad * 0.5f)};
@@ -1897,7 +1854,7 @@ void updateKinematics(unsigned long currentMillis, unsigned long currentMicros, 
                         matchTarePitchDeg   = matchCandPitchDeg;
                         matchTareLockMs     = currentMillis;
                         matchTareLastActMs  = currentMillis;
-                        matchTareLedReady   = true;
+                        matchTareLedReady   = (matchCalmCount < MATCH_TARE_REARM_SAMPLES + 15000); // Auto-off after 30s still
                         topOfBackswingTime  = 0;
                     }
                 }
@@ -2132,16 +2089,20 @@ void updateKinematics(unsigned long currentMillis, unsigned long currentMicros, 
             bool triggerImpact = false;
 
             if (!inImpactWindow && deltaG >= impactThreshold && (currentMillis - lastImpactTime > cooldownMs)) {
+                float preOmegaY = tmOmegaY[(tmIdx + TM_BUF_SIZE - 3) % TM_BUF_SIZE]; // 4ms pre-impact: <0 = front face, >0 = back face
+
                 if (!matchPassiveActive) {
-                    // Swing Trainer or Match Guided Armed: already intentionally armed
-                    triggerImpact = true;
+                    // Swing Trainer or Match Guided Armed: block back-face strikes
+                    if (preOmegaY < -5.0f) {
+                        triggerImpact = true;
+                    }
                 } else {
                     // Passive Match Mode 4-Rule Gate (Rules 1-3 at trigger; Rule 4 checked at window close)
                     float backswingExcursionDeg = (backswingStartPitch - minPitch) * RAD_TO_DEG;
                     bool hasBackswing = (backswingExcursionDeg >= MATCH_MIN_BACKSWING_DEG) &&
                                         (topOfBackswingTime > 0) &&
                                         ((currentMillis - topOfBackswingTime) <= MATCH_MAX_BACKSWING_AGE_MS);
-                    bool hasForwardMotion = (omegaSigned > 0.0f) && (fabsf(omegaMallet.y) >= MATCH_MIN_FWD_OMEGA_DPS);
+                    bool hasForwardMotion = (omegaSigned > 0.0f) && (preOmegaY <= -MATCH_MIN_FWD_OMEGA_DPS);
                     float yawDeltaDeg = fabsf(wrapAngleDeg(worldYawDeg - topOfBackswingYawDeg));
                     bool yawStable = (yawDeltaDeg <= MATCH_MAX_YAW_CHANGE_DEG);
 
@@ -2214,11 +2175,12 @@ void updateKinematics(unsigned long currentMillis, unsigned long currentMicros, 
                 impactHasSettled    = false;
 
                 // Gravity-compensated pre-impact acceleration using 4-sample (8ms) boxcar averages
+                // Anchored to faceBack (onsetBack + 2) so delayed triggers stay strictly pre-impact
                 float vEnd = 0.25f * (
-                    tmFwdVel[(tmIdx + TM_BUF_SIZE - 4) % TM_BUF_SIZE] +
-                    tmFwdVel[(tmIdx + TM_BUF_SIZE - 5) % TM_BUF_SIZE] +
-                    tmFwdVel[(tmIdx + TM_BUF_SIZE - 6) % TM_BUF_SIZE] +
-                    tmFwdVel[(tmIdx + TM_BUF_SIZE - 7) % TM_BUF_SIZE]
+                    tmFwdVel[(tmIdx + TM_BUF_SIZE - (faceBack + 1)) % TM_BUF_SIZE] +
+                    tmFwdVel[(tmIdx + TM_BUF_SIZE - (faceBack + 2)) % TM_BUF_SIZE] +
+                    tmFwdVel[(tmIdx + TM_BUF_SIZE - (faceBack + 3)) % TM_BUF_SIZE] +
+                    tmFwdVel[(tmIdx + TM_BUF_SIZE - (faceBack + 4)) % TM_BUF_SIZE]
                 );
 
                 float vStart = 0.25f * (
@@ -2227,22 +2189,22 @@ void updateKinematics(unsigned long currentMillis, unsigned long currentMicros, 
                     tmFwdVel[(tmIdx + TM_BUF_SIZE - 18) % TM_BUF_SIZE] +
                     tmFwdVel[(tmIdx + TM_BUF_SIZE - 19) % TM_BUF_SIZE]
                 );
-                float dtSec = 0.024f;
+                float dtSec = (15 - faceBack) * 0.002f;
 
-                int idxMid23 = (tmIdx + TM_BUF_SIZE - 11) % TM_BUF_SIZE; // t - 22ms
-                int idxEnd11 = (tmIdx + TM_BUF_SIZE - 5)  % TM_BUF_SIZE; // t - 10ms
+                int idxMid23 = (tmIdx + TM_BUF_SIZE - (10 + (faceBack / 2))) % TM_BUF_SIZE;
                 float activePitchOffset = (impactIsMatchShot && !impactIsGuidedShot) ? 0.0f : pitchOffset;
                 float midPitchRads = (tmPitch[idxMid23] + activePitchOffset) * DEG_TO_RAD;
 
                 if (tmPitch[earlyIdx] > tmPitch[idxMid23]) {
                     vStart = 0.25f * (
-                        tmFwdVel[(tmIdx + TM_BUF_SIZE - 10) % TM_BUF_SIZE] +
-                        tmFwdVel[(tmIdx + TM_BUF_SIZE - 11) % TM_BUF_SIZE] +
-                        tmFwdVel[(tmIdx + TM_BUF_SIZE - 12) % TM_BUF_SIZE] +
-                        tmFwdVel[(tmIdx + TM_BUF_SIZE - 13) % TM_BUF_SIZE]
+                        tmFwdVel[(tmIdx + TM_BUF_SIZE - (faceBack + 7))  % TM_BUF_SIZE] +
+                        tmFwdVel[(tmIdx + TM_BUF_SIZE - (faceBack + 8))  % TM_BUF_SIZE] +
+                        tmFwdVel[(tmIdx + TM_BUF_SIZE - (faceBack + 9))  % TM_BUF_SIZE] +
+                        tmFwdVel[(tmIdx + TM_BUF_SIZE - (faceBack + 10)) % TM_BUF_SIZE]
                     );
                     dtSec = 0.012f;
-                    midPitchRads = (0.5f * (tmPitch[idxMid23] + tmPitch[idxEnd11]) + activePitchOffset) * DEG_TO_RAD;
+                    int idxShortMid = (tmIdx + TM_BUF_SIZE - (faceBack + 5)) % TM_BUF_SIZE;
+                    midPitchRads = (tmPitch[idxShortMid] + activePitchOffset) * DEG_TO_RAD;
                 }
 
                 float dvGravity = -9.81f * sinf(midPitchRads) * dtSec;
@@ -2671,17 +2633,17 @@ void setupBLEIdentity() {
     }
 }
 
-// Stage 2 silent Wake Gatekeeper (BLE OFF, LEDs OFF).
-// Stage 2a: Upright check (<= ~20 deg from vertical) using live 12.5 Hz sleep accel (gyro OFF).
-// Stage 2b (if requireSpin == true): Spin-to-Confirm check using 208 Hz gyro.
+// Stage 2 silent Wake Gatekeeper (BLE OFF, Gyro OFF, LEDs OFF).
+// Stage 2a: Upright check (<= ~20 deg from vertical).
+// Stage 2b: Second-tap confirm within DOUBLE_TAP_WINDOW_MS using 208 Hz accel only.
 // Returns:
-//   2 = Rejected tilt > ~20 deg while IMU sleep config is untouched (fast sleep, no IMU re-init)
-//   0 = Rejected after modifying IMU registers (silent reset via 0x8A to re-arm sleep)
-//   1 = Wake confirmed (proceed to full boot & IMU hardware power-cycle)
-int verifyWakeGesture(bool requireSpin) {
+//   2 = Rejected tilt > ~20 deg while IMU sleep config is untouched (fast sleep)
+//   0 = Rejected after modifying/re-initing IMU registers (re-arm sleep directly)
+//   1 = Upright Double-Tap confirmed (proceed to full boot)
+int verifyWakeGesture() {
     pinMode(PIN_LSM6DS3TR_C_POWER, OUTPUT);
     digitalWrite(PIN_LSM6DS3TR_C_POWER, HIGH);
-    delay(5);
+    delay(25);
 
     Wire1.begin();
     Wire1.setClock(400000);
@@ -2718,11 +2680,10 @@ int verifyWakeGesture(bool requireSpin) {
         return true;
     };
 
-    // Works for both calibrated and uncalibrated pods because default {1,0,0,0} matches the shaft axis
     Quat hwMatQ = {hardwareMatrix.x, hardwareMatrix.y, hardwareMatrix.z, hardwareMatrix.w};
     Quat invHwQ = invertQuat(hwMatQ);
 
-    // Stage 2a: Upright check while IMU sleep registers (26 Hz, +/-4g) are still intact
+    // Stage 2a (fast path): if 26 Hz sleep regs survived wake reset, reject tilted bumps immediately
     uint8_t ctrl1 = 0;
     bool sleepRegsIntact = readImuReg(0x10, ctrl1) && (ctrl1 == 0x28);
     bool uprightConfirmed = false;
@@ -2730,7 +2691,6 @@ int verifyWakeGesture(bool requireSpin) {
     if (sleepRegsIntact) {
         unsigned long settleStart = millis();
         bool checkedInitial = false;
-        bool lastLooksUpright = false;
 
         while ((millis() - settleStart) <= TAP_WAKE_SETTLE_MS) {
             uint8_t status = 0;
@@ -2739,22 +2699,12 @@ int verifyWakeGesture(bool requireSpin) {
                 checkedInitial = true;
                 float aMag = 0.0f;
                 Vec3 aM = {0.0f, 0.0f, 0.0f};
-                if (readAccelMallet(aMag, aM, invHwQ)) {
-                    lastLooksUpright = (aM.z <= -0.90f && aM.z >= -1.25f);
-                    if (aMag >= 0.85f && aMag <= 1.15f) {
-                        // Calm gravity sample: judge 20 deg vertical cone immediately
-                        uprightConfirmed = ((aM.z / aMag) <= WAKE_UPRIGHT_Z);
-                        break;
-                    }
+                if (readAccelMallet(aMag, aM, invHwQ) && aMag >= 0.65f && aMag <= 1.45f) {
+                    uprightConfirmed = ((aM.z / aMag) <= WAKE_UPRIGHT_Z);
+                    break;
                 }
             }
             delay(15);
-        }
-
-        // If Spin-to-Confirm is enabled and player started twirling immediately (XY centripetal G > 0.15G),
-        // let Stage 2b's gyro decide as long as shaft Z stayed near -1G.
-        if (!uprightConfirmed && requireSpin && lastLooksUpright) {
-            uprightConfirmed = true;
         }
 
         if (!uprightConfirmed) {
@@ -2763,102 +2713,63 @@ int verifyWakeGesture(bool requireSpin) {
             Wire1.end();
             return 2; // Fast sleep: sleep registers untouched
         }
-
-        if (!requireSpin) {
-            Wire1.end();
-            return 1; // Upright Tap-to-Wake confirmed
-        }
     }
 
-    // Stage 2b: Fast SW_RESET for gyro Spin-to-Confirm (or fallback upright check if IMU had reset)
-    writeImuReg(0x12, 0x01); // CTRL3_C: SW_RESET
+    // Switch accel to 208 Hz (+/-4g, gyro stays OFF) for crisp Tap 2 detection
+    writeImuReg(0x12, 0x01); // CTRL3_C: SW_RESET (also keeps CTRL2_G = 0x00)
     delay(10);
     writeImuReg(0x12, 0x44); // CTRL3_C: BDU = 1, IF_INC = 1
     writeImuReg(0x15, 0x00); // CTRL6_C: High-performance accel
-    writeImuReg(0x10, 0x58); // CTRL1_XL: 208 Hz, +/-4g (0.122 mg/LSB)
+    writeImuReg(0x10, 0x58); // CTRL1_XL: 208 Hz, +/-4g
+    delay(15);
 
+    // Stage 2a (cold-boot fallback): wait for 2 consecutive valid samples (~10 ms) & check upright
     if (!sleepRegsIntact) {
-        delay(15);
         unsigned long settleStart = millis();
+        int validStreak = 0;
         while ((millis() - settleStart) <= TAP_WAKE_SETTLE_MS) {
             float aMag = 0.0f;
             Vec3 aM = {0.0f, 0.0f, 0.0f};
-            if (readAccelMallet(aMag, aM, invHwQ) && aMag >= 0.85f && aMag <= 1.15f) {
-                uprightConfirmed = ((aM.z / aMag) <= WAKE_UPRIGHT_Z);
-                break;
+            if (readAccelMallet(aMag, aM, invHwQ) && aMag >= 0.65f && aMag <= 1.45f) {
+                validStreak++;
+                if (validStreak >= 2) {
+                    uprightConfirmed = ((aM.z / aMag) <= WAKE_UPRIGHT_Z);
+                    break;
+                }
+            } else {
+                validStreak = 0;
             }
-            delay(10);
+            delay(5);
         }
+
         if (!uprightConfirmed) {
             Wire1.end();
-            return 0; // Re-arm sleep registers via 0x8A
-        }
-        if (!requireSpin) {
-            Wire1.end();
-            return 1;
+            return 0; // Horizontal / tilted in car or bag: re-arm sleep immediately
         }
     }
 
-    writeImuReg(0x11, 0x5C); // CTRL2_G:  208 Hz, +/-2000 dps (70 mdps/LSB)
-    delay(80);               // Gyro turn-on settling
+    // Stage 2b: Require a brief calm pause, then listen for Tap 2 (gyro & BLE stay OFF)
+    unsigned long tap2Start = millis();
+    int calmReady = 0;
 
-    unsigned long startMs = millis();
-    unsigned long prevUs  = micros();
-    float accumDeg = 0.0f;
-    int8_t wakeSpinDir = 0;
-
-    while ((millis() - startMs) < SPIN_WAKE_WINDOW_MS) {
-        delay(5);
-        unsigned long nowUs = micros();
-        float dt = (nowUs - prevUs) / 1000000.0f;
-        prevUs = nowUs;
-        if (dt < 0.001f || dt > 0.05f) dt = 0.005f;
-
-        Wire1.beginTransmission(0x6A);
-        Wire1.write(0x22); // OUTX_L_G (12 bytes: Gx..Gz, Ax..Az)
-        if (Wire1.endTransmission(false) != 0) continue;
-        if (Wire1.requestFrom((uint8_t)0x6A, (uint8_t)12) < 12) continue;
-
-        uint8_t buf[12];
-        for (int i = 0; i < 12; i++) buf[i] = Wire1.read();
-
-        float rawGx = (int16_t)(buf[0]  | (buf[1]  << 8)) * 0.070f;
-        float rawGy = (int16_t)(buf[2]  | (buf[3]  << 8)) * 0.070f;
-        float rawGz = (int16_t)(buf[4]  | (buf[5]  << 8)) * 0.070f;
-        float rawAx = (int16_t)(buf[6]  | (buf[7]  << 8)) * 0.000122f;
-        float rawAy = (int16_t)(buf[8]  | (buf[9]  << 8)) * 0.000122f;
-        float rawAz = (int16_t)(buf[10] | (buf[11] << 8)) * 0.000122f;
-
-        float sGx = rawGy, sGy = rawGx, sGz = -rawGz;
-        float sAx = rawAy, sAy = rawAx, sAz = -rawAz;
-        float aMag = sqrtf(sAx*sAx + sAy*sAy + sAz*sAz);
-
-        if (aMag > 0.5f && aMag < 2.2f) {
-            Vec3 wM = applyQuat({sGx, sGy, sGz}, invHwQ);
-            Vec3 aM = applyQuat({sAx, sAy, sAz}, invHwQ);
-            float otherW = hypotf(wM.x, wM.y);
-            bool upright = (aM.z <= -0.90f); // ~20 deg envelope + small vertical hand margin, immune to XY centripetal G
-            if (upright && fabsf(wM.z) >= SPIN_WAKE_MIN_DPS && fabsf(wM.z) > 1.6f * otherW) {
-                int8_t dir = (wM.z > 0.0f) ? 1 : -1;
-                if (wakeSpinDir != dir) {
-                    wakeSpinDir = dir;
-                    accumDeg    = 0.0f;
-                }
-                accumDeg += fabsf(wM.z) * dt;
-                if (accumDeg >= SPIN_WAKE_TRIGGER_DEG) {
-                    Wire1.end();
-                    return 1;
-                }
+    while ((millis() - tap2Start) < DOUBLE_TAP_WINDOW_MS) {
+        float aMag = 0.0f;
+        Vec3 aM = {0.0f, 0.0f, 0.0f};
+        if (readAccelMallet(aMag, aM, invHwQ)) {
+            float devG = fabsf(aMag - 1.0f);
+            if (calmReady < 8) {
+                if (devG < 0.30f) calmReady++;
+                else calmReady = 0;
+            } else if (devG >= DOUBLE_TAP_DELTA_G) {
+                Wire1.end();
+                return 1; // Double-tap confirmed
             }
         }
-
-        if ((millis() - startMs) >= SPIN_WAKE_BAIL_MS && accumDeg < SPIN_WAKE_BAIL_DEG) {
-            break;
-        }
+        delay(5);
     }
 
     Wire1.end();
-    return 0;
+    return 0; // Single knock / footsteps: go silently back to sleep
 }
 
 void setup() {
@@ -2877,7 +2788,7 @@ void setup() {
     bool wokeFromOff = (gpreg == 0) && !usbPresent && !isSoftOrPinReset &&
                        (((resetReas & POWER_RESETREAS_OFF_Msk) != 0) || intLatched);
 
-    // 0. Pull P0.14 LOW immediately; keep IMU powered only if waking from SYSTEMOFF for a fast Spin check
+    // 0. Pull P0.14 LOW immediately; keep IMU powered only if waking from SYSTEMOFF for a fast tap check
     pinMode(PIN_VBAT_ENABLE, OUTPUT);
     digitalWrite(PIN_VBAT_ENABLE, LOW);
 
@@ -2919,22 +2830,21 @@ void setup() {
     pinMode(LEDR, OUTPUT); pinMode(LEDG, OUTPUT); pinMode(LEDB, OUTPUT);
     setLEDColor(0, 0, 0);
 
-    if (gpreg == 0x88 || gpreg == 0x8A) {
+    if (gpreg == 0x88) {
         NRF_POWER->GPREGRET = 0;
-        powerDown(gpreg == 0x8A, false);
+        powerDown(false, false);
     }
 
-    // Stage 2 silent Wake Gatekeeper (runs for both Upright Tap-to-Wake and Tap + Spin to Confirm):
+    // Stage 2 silent Wake Gatekeeper:
     //   2 = horizontal bailout (sleep directly without dropping IMU power or re-configuring)
-    //   0 = rejected after gyro/IMU check (clean reset via 0x8A to re-arm Stage 1)
+    //   0 = rejected after IMU check (clean reset to re-arm Stage 1)
     //   1 = wake confirmed (continue to full boot & IMU hardware reset)
     if (wokeFromOff && ENABLE_TAP_TO_WAKE && !isShippingModeEnabled()) {
-        int wakeResult = verifyWakeGesture(isSpinToWakeEnabled());
+        int wakeResult = verifyWakeGesture();
         if (wakeResult == 2) {
             powerDown(true, true);
         } else if (wakeResult == 0) {
-            NRF_POWER->GPREGRET = 0x8A;
-            NVIC_SystemReset();
+            powerDown(true, false);
         }
     }
 
@@ -2998,8 +2908,8 @@ void setup() {
 
     if (myIMU.begin() != 0) while (1);
 
-    Wire.setClock(400000);
-    Wire.setTimeout(5);
+    Wire1.setClock(400000);
+    Wire1.setTimeout(5);
 
     bootLedStep(255, 0, 0);
     setLEDColor(0, 0, 0);
@@ -3292,6 +3202,12 @@ void loop() {
     __WFE();
 }
 
+inline void disconnectPin(uint32_t arduinoPin) {
+    PinName pn = digitalPinToPinName(arduinoPin);
+    NRF_GPIO_Type* port = (pn < 32) ? NRF_P0 : NRF_P1;
+    port->PIN_CNF[pn & 0x1F] = 2; // Input disconnected, no pull
+}
+
 void enterSafeChargingMode() {
     feedWatchdog();
 
@@ -3300,8 +3216,10 @@ void enterSafeChargingMode() {
 
     pinMode(PIN_LSM6DS3TR_C_POWER, OUTPUT);
     digitalWrite(PIN_LSM6DS3TR_C_POWER, LOW);
-    NRF_P0->PIN_CNF[PIN_WIRE_SDA] = 2;
-    NRF_P0->PIN_CNF[PIN_WIRE_SCL] = 2;
+    disconnectPin(PIN_WIRE_SDA);
+    disconnectPin(PIN_WIRE_SCL);
+    NRF_P0->PIN_CNF[7]  = 2;
+    NRF_P0->PIN_CNF[27] = 2;
 
     NRF_PWM0->ENABLE = 0;
     NRF_PWM1->ENABLE = 0;
@@ -3328,7 +3246,13 @@ void enterSafeChargingMode() {
         delay(250);
     }
 
-    NRF_POWER->GPREGRET = 0x88;
+    if (isShippingModeEnabled()) {
+        // Shipping Mode: enter Shipping SYSTEMOFF immediately on bench unplug
+        NRF_POWER->GPREGRET = 0x88;
+    } else {
+        // Normal charging: full reboot into active mode on USB unplug
+        NRF_POWER->GPREGRET = 0;
+    }
     NVIC_SystemReset();
 }
 
@@ -3354,19 +3278,22 @@ void powerDown(bool silent, bool imuAlreadyArmed) {
             };
 
             uint8_t wakeThs = (uint8_t)constrain((int)roundf((TAP_WAKE_THRESHOLD_G / 4.0f) * 64.0f), 1, 63);
+            uint8_t sleepCtrl1 = 0x28; // 26 Hz ODR, +/-4g
 
-            writeImuReg(0x5E, 0x00);    // MD1_CFG:     Mute INT1 during setup & settling
-            writeImuReg(0x12, 0x44);    // CTRL3_C:     BDU = 1, IF_INC = 1 (clean multi-byte accel reads)
-            writeImuReg(0x11, 0x00);    // CTRL2_G:     Power down gyroscope completely
-            writeImuReg(0x15, 0x10);    // CTRL6_C:     XL_HM_MODE = 1 (Low-Power accel mode)
-            writeImuReg(0x17, 0x00);    // CTRL8_XL:    Standard slope filter (keeps gravity in OUTX_L_XL)
-            writeImuReg(0x10, 0x28);    // CTRL1_XL:    26 Hz ODR, +/-4g range
-            writeImuReg(0x5C, 0x00);    // WAKE_UP_DUR: 0 duration (instant trigger on tap)
-            writeImuReg(0x5B, wakeThs); // WAKE_UP_THS: Firmness threshold (wakeThs * 4g / 64)
-            writeImuReg(0x58, 0x80);    // TAP_CFG:     Enable interrupts + slope filter (ignores gravity)
+            writeImuReg(0x12, 0x01);       // CTRL3_C:     SW_RESET so prior 208/833 Hz config never leaks
+            delay(15);
+            writeImuReg(0x5E, 0x00);       // MD1_CFG:     Mute INT1 during setup & settling
+            writeImuReg(0x12, 0x44);       // CTRL3_C:     BDU = 1, IF_INC = 1
+            writeImuReg(0x11, 0x00);       // CTRL2_G:     Power down gyroscope completely
+            writeImuReg(0x15, 0x10);       // CTRL6_C:     XL_HM_MODE = 1 (Low-Power accel mode)
+            writeImuReg(0x17, 0x00);       // CTRL8_XL:    Standard slope filter
+            writeImuReg(0x10, sleepCtrl1); // CTRL1_XL:    26 Hz ODR, +/-4g
+            writeImuReg(0x5C, 0x00);       // WAKE_UP_DUR: 0 duration (instant trigger on tap)
+            writeImuReg(0x5B, wakeThs);    // WAKE_UP_THS: 0.65g threshold (wakeThs * 4g / 64)
+            writeImuReg(0x58, 0x80);       // TAP_CFG:     Enable interrupts + slope filter
 
-            // Let ~2 samples settle so a cold-boot 0->1G step never false-triggers lower tap thresholds
-            delay(180);
+            // Let >6 samples settle at 26 Hz so cold-boot 0->1G step clears completely
+            delay(250);
 
             // Read WAKE_UP_SRC (0x1B) to clear any startup flag, then route Wake-Up to INT1
             Wire1.beginTransmission(0x6A);
@@ -3375,7 +3302,8 @@ void powerDown(bool silent, bool imuAlreadyArmed) {
             Wire1.requestFrom((uint8_t)0x6A, (uint8_t)1);
             if (Wire1.available()) (void)Wire1.read();
 
-            writeImuReg(0x5E, 0x20);    // MD1_CFG:     Route Wake-Up interrupt to INT1
+            writeImuReg(0x5E, 0x20);       // MD1_CFG:     Route Wake-Up interrupt to INT1
+            delay(40);                     // Let INT1 settle before closing Wire1
             Wire1.end();
         }
     } else {
@@ -3383,10 +3311,15 @@ void powerDown(bool silent, bool imuAlreadyArmed) {
         digitalWrite(PIN_LSM6DS3TR_C_POWER, LOW);
     }
 
-    NRF_P0->PIN_CNF[PIN_WIRE_SDA] = 2;
-    NRF_P0->PIN_CNF[PIN_WIRE_SCL] = 2;
-    NRF_P0->PIN_CNF[PIN_PDM_CLK] = 2;
-    NRF_P0->PIN_CNF[PIN_PDM_DIN] = 2;
+    disconnectPin(PIN_WIRE_SDA);
+    disconnectPin(PIN_WIRE_SCL);
+    disconnectPin(PIN_PDM_CLK);
+    disconnectPin(PIN_PDM_DIN);
+    if (!allowMotionWake) {
+        // Also disconnect internal IMU I2C (P0.07 / P0.27) when IMU power is cut
+        NRF_P0->PIN_CNF[7]  = 2;
+        NRF_P0->PIN_CNF[27] = 2;
+    }
 
     NRF_QSPI->TASKS_DEACTIVATE = 1;
     NRF_QSPI->ENABLE = 0;
@@ -3440,8 +3373,8 @@ void powerDown(bool silent, bool imuAlreadyArmed) {
         // Wait for any active Stage 1 wake pulse on INT1 to drop LOW before arming SENSE_High
         pinMode(IMU_INT_PIN, INPUT);
         unsigned long intWaitStart = millis();
-        while (digitalRead(IMU_INT_PIN) == HIGH && (millis() - intWaitStart) < 100UL) {
-            delay(5);
+        while (digitalRead(IMU_INT_PIN) == HIGH && (millis() - intWaitStart) < 1000UL) {
+            delay(25);
         }
 
         // Configure IMU_INT_PIN as INPUT (no pull) with SENSE_High right before SYSTEMOFF
