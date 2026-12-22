@@ -11,9 +11,13 @@ import {
     saveActiveMalletFirmwareVersion,
     selectMalletFromBag, removeMalletFromBag, releaseMalletOwnership,
     createCloudMatch, updateCloudMatchLiveState, upsertMatchStrikeToCloud, getMatchLiveUrl,
+    createCloudTrainingSession, updateCloudTrainingSession, deleteCloudTrainingSession,
+    upsertTrainingStrikeToCloud, fetchCloudTrainingSessions, fetchCloudTrainingSessionDetail,
+    fetchSessionCasts, getLoadedTrainingSessionMeta, getAiTrainingSessionFeedback,
     fetchCloudMatches, fetchCloudStrikes, savePracticeCastsToCloud, updatePracticeStrikeInCloud,
     fetchCloudTraining, deleteCloudSession, getAiCoachFeedback
 } from './cloud.js';
+import { computeTrainingStats } from './dashboard.js';
 
 import { 
     scene, camera, renderer, controls, defaultRad, pivotBaseY, loadedRadius, setLoadedRadius,
@@ -184,9 +188,75 @@ document.getElementById('matchLedToggle').addEventListener('change', (e) => {
     }
 });
 
+let isEditingActiveSession = false;
+
+function hasOnCourtFirmwareSupport() {
+    const fw = window.bleManager?.firmwareVersion;
+    if (!fw || fw === 'Not Connected') return true;
+    return !isNewerVersion('10.00.01', fw);
+}
+
+function setTrainerModalMode(mode) {
+    const modeInput = document.getElementById('trainerModeInput');
+    const onCourtBtn = document.getElementById('modeOnCourtBtn');
+    const singleBtn = document.getElementById('modeSingleShotBtn');
+    const helpEl = document.getElementById('trainerSetupHelp');
+    const warnEl = document.getElementById('onCourtFwWarning');
+    const confirmBtn = document.getElementById('confirmStartTrainerBtn');
+
+    const isOnCourt = mode === 'on_court';
+    if (modeInput) modeInput.value = isOnCourt ? 'on_court' : 'single_shot';
+
+    if (onCourtBtn) {
+        onCourtBtn.className = isOnCourt ? 'btn-primary flex-1' : 'drawer-btn flex-1 justify-center';
+        onCourtBtn.style.border = isOnCourt ? '' : 'none';
+    }
+    if (singleBtn) {
+        singleBtn.className = !isOnCourt ? 'btn-primary flex-1' : 'drawer-btn flex-1 justify-center';
+        singleBtn.style.border = !isOnCourt ? '' : 'none';
+    }
+
+    const fwOk = hasOnCourtFirmwareSupport();
+    if (warnEl) warnEl.classList.toggle('hidden', !isOnCourt || fwOk);
+
+    if (helpEl) {
+        helpEl.innerHTML = isOnCourt
+            ? `HANDS-FREE ON-COURT SESSION<br><span class="small-help text-muted" style="font-size: 0.72rem; font-weight: normal;">Hold still until red light goes off. Set mallet behind any ball until Green to auto-arm.</span>`
+            : `PLACE MALLET BEHIND BALL<br><span class="small-help text-muted" style="font-size: 0.7rem; font-weight: normal;">Aim square to target line. Do not hold handle.</span>`;
+    }
+
+    if (confirmBtn && !isEditingActiveSession) {
+        confirmBtn.disabled = isOnCourt && !fwOk;
+        confirmBtn.innerText = isOnCourt ? 'START ON-COURT SESSION' : 'START SINGLE-SHOT';
+    }
+}
+
+document.getElementById('modeOnCourtBtn')?.addEventListener('click', () => setTrainerModalMode('on_court'));
+document.getElementById('modeSingleShotBtn')?.addEventListener('click', () => setTrainerModalMode('single_shot'));
+
 document.getElementById('openTrainerModalBtn').onclick = () => {
+    isEditingActiveSession = false;
+    document.getElementById('trainerSetupTitle').innerText = 'SWING TRAINER SETUP';
+    document.getElementById('trainerModeWrap')?.classList.remove('hidden');
+    document.getElementById('trainerSetupHelp')?.classList.remove('hidden');
+    const defaultMode = hasOnCourtFirmwareSupport() ? 'on_court' : 'single_shot';
+    setTrainerModalMode(defaultMode);
     document.getElementById('trainer-setup-modal').showModal();
 };
+
+document.getElementById('tsSessionSettingsBtn')?.addEventListener('click', () => {
+    isEditingActiveSession = true;
+    document.getElementById('trainerSetupTitle').innerText = 'SESSION SETTINGS';
+    document.getElementById('trainerModeWrap')?.classList.add('hidden');
+    document.getElementById('onCourtFwWarning')?.classList.add('hidden');
+    document.getElementById('trainerSetupHelp')?.classList.add('hidden');
+    const confirmBtn = document.getElementById('confirmStartTrainerBtn');
+    if (confirmBtn) {
+        confirmBtn.disabled = false;
+        confirmBtn.innerText = 'APPLY SETTINGS';
+    }
+    document.getElementById('trainer-setup-modal').showModal();
+});
 
 document.getElementById('openMatchModalBtn').onclick = () => {
     let matchLed = document.getElementById('matchLedToggle');
@@ -195,7 +265,10 @@ document.getElementById('openMatchModalBtn').onclick = () => {
     document.getElementById('match-setup-modal').showModal();
 };
 
-document.getElementById('closeTrainerSetupBtn').onclick = () => document.getElementById('trainer-setup-modal').close();
+document.getElementById('closeTrainerSetupBtn').onclick = () => {
+    isEditingActiveSession = false;
+    document.getElementById('trainer-setup-modal').close();
+};
 document.getElementById('closeMatchSetupBtn').onclick = () => document.getElementById('match-setup-modal').close();
 
 async function syncConfigurationToMallet(ledOverride = null) {
@@ -207,18 +280,37 @@ async function syncConfigurationToMallet(ledOverride = null) {
     let timeout = parseInt(document.getElementById('timeoutInput').value) || 5;
     let sweetSpot = AppConfig.sweetSpot;
     let twist = parseFloat(document.getElementById('twistToleranceInput').value) || 1.0;
+    let shotClockSec = Math.max(3, Math.min(60, Math.round(AppConfig.practiceLimitSec || 10)));
 
-    let payload = [ 67, radius, mass / 10, impact * 10, offsetY * 10, timeout, sweetSpot * 10, ledGuidance, Math.round(twist * 10), AppConfig.faultSensitivity ];
+    let payload = [
+        67, radius, mass / 10, impact * 10, offsetY * 10, timeout,
+        sweetSpot * 10, ledGuidance, Math.round(twist * 10),
+        AppConfig.faultSensitivity, shotClockSec
+    ];
     await sendBleCommand(payload, true);
 }
 
 document.getElementById('confirmStartTrainerBtn').onclick = async () => {
     document.getElementById('twistToleranceInput').value = parseFloat(document.getElementById('trainerTwistSetup').value) || 1.0;
     syncAppConfig();
-    
+    saveLocalPlayerPrefs();
+
+    if (isEditingActiveSession) {
+        isEditingActiveSession = false;
+        document.getElementById('trainer-setup-modal').close();
+        await applyMidSessionSettingsUpdate();
+        return;
+    }
+
+    const mode = document.getElementById('trainerModeInput')?.value || 'on_court';
     await syncConfigurationToMallet();
     document.getElementById('trainer-setup-modal').close();
-    startTrainerSequence();
+
+    if (mode === 'on_court') {
+        await startTrainingSessionSequence();
+    } else {
+        startTrainerSequence();
+    }
 };
 
 document.getElementById('confirmStartMatchBtn').onclick = async () => {
@@ -614,10 +706,759 @@ async function flushPendingMatchStrikes() {
     }
 }
 
-window.addEventListener('online', () => { flushPendingMatchStrikes(); });
+// ============================================================================
+// HANDS-FREE ON-COURT TRAINING SESSION & OFFLINE RELAY ENGINE
+// ============================================================================
+const ACTIVE_TRAINING_STORAGE_KEY = 'LVE_ActiveTrainingSession';
+const PENDING_TRAINING_STRIKES_KEY = 'LVE_PendingTrainingStrikes';
+
+let inTrainingSession = false;
+let activeTrainingSession = null;
+let pendingTrainingStrikeQueue = [];
+let isFlushingTrainingStrikes = false;
+let trainSubState = 0; // 0=Calibrating(70), 1=Waiting(71), 2=Ready(72), 3=Swinging(4)
+let trainingSingleSwingTimerId = null;
+let lastAutoResendTMs = 0;
+let lastLiveSessionId = null;
+
+window.getLiveSwingBufferMeta = () => ({
+    count: swingDatabase.length,
+    sessionId: activeTrainingSession?.id || lastLiveSessionId,
+    inTrainingSession
+});
+
+window.syncTrainingDisplayBars = function() {
+    const states = {
+        toggleBase: document.getElementById('toggleBase')?.classList.contains('active') ?? true,
+        toggleWobble: document.getElementById('toggleWobble')?.classList.contains('active') ?? false,
+        toggleTwist: document.getElementById('toggleTwist')?.classList.contains('active') ?? false,
+        toggleBackswing: !(document.getElementById('hideBackswingCheck')?.checked ?? true),
+        toggleOptimumArc: Boolean(document.getElementById('optimumArcToggle')?.checked),
+        togglePlaneGrid: Boolean(document.getElementById('verticalGridToggle')?.checked),
+        toggleFloorGrid: Boolean(document.getElementById('floorGridToggle')?.checked)
+    };
+    Object.entries(states).forEach(([key, active]) => {
+        document.querySelectorAll('.' + key + '-clone').forEach(el => {
+            if (el.disabled) return;
+            el.classList.toggle('active', active);
+            el.style.color = active ? 'var(--accent-primary)' : '';
+        });
+    });
+};
+
+window.clickMasterToggle = function(type) {
+    const checkboxMap = {
+        toggleBackswing: 'hideBackswingCheck',
+        toggleOptimumArc: 'optimumArcToggle',
+        togglePlaneGrid: 'verticalGridToggle',
+        toggleFloorGrid: 'floorGridToggle'
+    };
+    if (checkboxMap[type]) {
+        const chk = document.getElementById(checkboxMap[type]);
+        if (chk) {
+            chk.checked = !chk.checked;
+            chk.dispatchEvent(new Event('change'));
+        }
+        window.syncTrainingDisplayBars();
+        return;
+    }
+    const master = document.getElementById(type);
+    if (master) {
+        master.click();
+        window.syncTrainingDisplayBars();
+    }
+};
+
+window.buildTrainingDisplayBarHTML = function({ isReconstructed = false } = {}) {
+    const baseActive = document.getElementById('toggleBase')?.classList.contains('active') ? 'active' : '';
+    const wobbleActive = !isReconstructed && document.getElementById('toggleWobble')?.classList.contains('active') ? 'active' : '';
+    const twistActive = !isReconstructed && document.getElementById('toggleTwist')?.classList.contains('active') ? 'active' : '';
+    const backswingActive = !document.getElementById('hideBackswingCheck')?.checked ? 'active' : '';
+    const optimumArcActive = document.getElementById('optimumArcToggle')?.checked ? 'active' : '';
+    const planeGridActive = document.getElementById('verticalGridToggle')?.checked ? 'active' : '';
+    const floorGridActive = document.getElementById('floorGridToggle')?.checked ? 'active' : '';
+
+    const activeStyle = (isOn) => `color: ${isOn ? 'var(--accent-primary)' : 'inherit'}; padding: 5px 7px; border: none; background: transparent; cursor: pointer;`;
+    const ribbonDisabledAttr = 'disabled style="padding: 5px 7px; border: none; background: transparent; opacity: 0.28; cursor: not-allowed;"';
+    const wobbleTitle = isReconstructed ? 'Wobble Ribbon (Live 25 Hz swings only)' : 'Toggle Wobble Ribbon';
+    const twistTitle = isReconstructed ? 'Twist Ribbon (Live 25 Hz swings only)' : 'Toggle Twist Ribbon';
+
+    return `
+        <div class="trace-toolbar flex justify-around items-center w-full" style="gap: 4px; background: var(--bg-base); padding: 4px 6px; border-radius: 8px; border: 1px solid var(--border-color); box-sizing: border-box;">
+            <button type="button" class="trace-toggle toggleBase-clone icon-btn ${baseActive}" onclick="event.stopPropagation(); window.clickMasterToggle('toggleBase')" title="Toggle Base Trace" style="${activeStyle(!!baseActive)}">
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="4" y1="12" x2="20" y2="12"></line></svg>
+            </button>
+            <button type="button" class="trace-toggle toggleWobble-clone icon-btn ${wobbleActive}" ${isReconstructed ? '' : `onclick="event.stopPropagation(); window.clickMasterToggle('toggleWobble')"`} title="${wobbleTitle}" ${isReconstructed ? ribbonDisabledAttr : `style="${activeStyle(!!wobbleActive)}"`}>
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="22 12 18 12 15 21 9 3 6 12 2 12"></polyline></svg>
+            </button>
+            <button type="button" class="trace-toggle toggleTwist-clone icon-btn ${twistActive}" ${isReconstructed ? '' : `onclick="event.stopPropagation(); window.clickMasterToggle('toggleTwist')"`} title="${twistTitle}" ${isReconstructed ? ribbonDisabledAttr : `style="${activeStyle(!!twistActive)}"`}>
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"></path><polyline points="3 3 3 8 8 8"></polyline></svg>
+            </button>
+            <button type="button" class="trace-toggle toggleBackswing-clone icon-btn ${backswingActive}" onclick="event.stopPropagation(); window.clickMasterToggle('toggleBackswing')" title="Toggle Backswing Trace" style="${activeStyle(!!backswingActive)}">
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><circle cx="18.5" cy="18.5" r="2.5" fill="currentColor" stroke="none"></circle><path d="M14.5 18.5Q6.5 18 6 7"></path><polyline points="2.5 11 6 6.5 10 10.5"></polyline></svg>
+            </button>
+            <button type="button" class="trace-toggle toggleOptimumArc-clone icon-btn ${optimumArcActive}" onclick="event.stopPropagation(); window.clickMasterToggle('toggleOptimumArc')" title="Toggle Optimum Swing Arc" style="${activeStyle(!!optimumArcActive)}">
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 9a10 10 0 0 0 16 0"></path></svg>
+            </button>
+            <button type="button" class="trace-toggle togglePlaneGrid-clone icon-btn ${planeGridActive}" onclick="event.stopPropagation(); window.clickMasterToggle('togglePlaneGrid')" title="Toggle Swing Plane Grid" style="${activeStyle(!!planeGridActive)}">
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="2"></rect><line x1="3" y1="9" x2="21" y2="9"></line><line x1="3" y1="15" x2="21" y2="15"></line><line x1="9" y1="3" x2="9" y2="21"></line><line x1="15" y1="3" x2="15" y2="21"></line></svg>
+            </button>
+            <button type="button" class="trace-toggle toggleFloorGrid-clone icon-btn ${floorGridActive}" onclick="event.stopPropagation(); window.clickMasterToggle('toggleFloorGrid')" title="Toggle Floor Grid" style="${activeStyle(!!floorGridActive)}">
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="5 12 19 12 22 20 2 20"></polygon><line x1="3.5" y1="16" x2="20.5" y2="16"></line><line x1="9.5" y1="12" x2="8.5" y2="20"></line><line x1="14.5" y1="12" x2="15.5" y2="20"></line></svg>
+            </button>
+        </div>`;
+};
+
+function renderLiveDisplayBar() {
+    const slot = document.getElementById('live-display-bar-slot');
+    if (slot) slot.innerHTML = window.buildTrainingDisplayBarHTML({ isReconstructed: false });
+}
+function loadTrainingRelayState() {
+    try {
+        const raw = localStorage.getItem(ACTIVE_TRAINING_STORAGE_KEY);
+        if (raw) activeTrainingSession = JSON.parse(raw);
+    } catch (e) { activeTrainingSession = null; }
+
+    try {
+        const rawQ = localStorage.getItem(PENDING_TRAINING_STRIKES_KEY);
+        if (rawQ) pendingTrainingStrikeQueue = JSON.parse(rawQ);
+        if (!Array.isArray(pendingTrainingStrikeQueue)) pendingTrainingStrikeQueue = [];
+    } catch (e) { pendingTrainingStrikeQueue = []; }
+}
+
+function saveActiveTrainingSession() {
+    try {
+        if (activeTrainingSession) {
+            localStorage.setItem(ACTIVE_TRAINING_STORAGE_KEY, JSON.stringify(activeTrainingSession));
+        } else {
+            localStorage.removeItem(ACTIVE_TRAINING_STORAGE_KEY);
+        }
+    } catch (e) {}
+}
+
+function savePendingTrainingStrikeQueue() {
+    try {
+        localStorage.setItem(PENDING_TRAINING_STRIKES_KEY, JSON.stringify(pendingTrainingStrikeQueue));
+    } catch (e) {}
+}
+
+loadTrainingRelayState();
+
+window.getActiveTrainingSessionMeta = () => activeTrainingSession;
+
+function showTrainingPanelSubview(subview) {
+    // subview: 'overview' | 'live'
+    const overviewEl = document.getElementById('cloud-sessions-container');
+    const liveEl = document.getElementById('live-swings-view');
+    if (overviewEl) overviewEl.classList.toggle('hidden', subview === 'live');
+    if (liveEl) liveEl.classList.toggle('hidden', subview !== 'live');
+    if (subview === 'live') renderLiveDisplayBar();
+}
+
+window.openLiveSessionDrilldown = () => {
+    showTrainingPanelSubview('live');
+};
+
+function updateTrainingSyncBadge() {
+    const badge = document.getElementById('ts-sync-badge');
+    if (!badge) return;
+    const pendingCount = pendingTrainingStrikeQueue.length;
+    if (!currentUser) {
+        badge.innerText = pendingCount > 0 ? `🔒 Sign in (${pendingCount})` : '🔒 Local Only';
+        badge.className = 'gm-pill gm-pill-offline';
+    } else if (pendingCount > 0) {
+        badge.innerText = `⏳ ${pendingCount} Pending`;
+        badge.className = 'gm-pill gm-pill-offline';
+    } else {
+        badge.innerText = '☁️ All Synced';
+        badge.className = 'gm-pill gm-pill-synced';
+    }
+}
+
+function updateTrainingDockStatus(mode) {
+    // mode: 'calibrating' | 'waiting' | 'ready' | 'swinging' | 'offline'
+    const pill = document.getElementById('ts-status-pill');
+    const distVal = document.getElementById('tsDockDistVal');
+    if (distVal) {
+        const d = parseFloat(document.getElementById('trainerDistSetup')?.value) || activeTrainingSession?.targetDistM || 5;
+        distVal.innerText = `${Number.isInteger(d) ? d : d.toFixed(1)}m`;
+    }
+    if (!pill) return;
+
+    if (mode === 'calibrating') {
+        pill.innerText = '● CALIBRATING — HOLD STILL';
+        pill.className = 'gm-pill gm-pill-calibrating';
+    } else if (mode === 'ready') {
+        pill.innerText = '● ALIGNED — SWING';
+        pill.className = 'gm-pill gm-pill-active';
+    } else if (mode === 'swinging') {
+        pill.innerText = '● RECORDING SWING';
+        pill.className = 'gm-pill gm-pill-calibrating';
+    } else if (mode === 'offline') {
+        pill.innerText = '● OFFLINE BUFFERING';
+        pill.className = 'gm-pill gm-pill-offline';
+    } else {
+        pill.innerText = '● READY — SET MALLET BEHIND BALL';
+        pill.className = 'gm-pill gm-pill-guided';
+    }
+    updateTrainingSyncBadge();
+}
+
+async function applyMidSessionSettingsUpdate() {
+    const targetDistM = parseFloat(document.getElementById('trainerDistSetup')?.value) || 5.0;
+    const lawnSpeed = parseFloat(document.getElementById('lawnSpeedInput')?.value) || 10.0;
+    const singleSwing = Boolean(document.getElementById('singleSwingCheck')?.checked);
+    const shotClockS = parseFloat(document.getElementById('practiceInput')?.value) || 10.0;
+    const metroOn = Boolean(document.getElementById('metronomeCheck')?.checked);
+    const metroBpm = metroOn ? (parseInt(document.getElementById('metronomeBpm')?.value, 10) || 60) : null;
+
+    if (activeTrainingSession) {
+        activeTrainingSession.targetDistM = targetDistM;
+        activeTrainingSession.lawnSpeed = lawnSpeed;
+        activeTrainingSession.singleSwing = singleSwing;
+        activeTrainingSession.shotClockS = shotClockS;
+        activeTrainingSession.metronomeBpm = metroBpm;
+        saveActiveTrainingSession();
+
+        if (activeTrainingSession.id && currentUser) {
+            await updateCloudTrainingSession(activeTrainingSession.id, {
+                target_dist_m: targetDistM,
+                lawn_speed: lawnSpeed,
+                single_swing: singleSwing,
+                shot_clock_s: shotClockS,
+                metronome_bpm: metroBpm
+            });
+        }
+    }
+
+    if (window.bleManager?.isConnected()) {
+        await syncConfigurationToMallet();
+    }
+    updateTrainingDockStatus(
+        !window.bleManager?.isConnected() ? 'offline' :
+        (trainSubState === 0 ? 'calibrating' : (trainSubState === 2 ? 'ready' : (trainSubState === 3 ? 'swinging' : 'waiting')))
+    );
+    rebuildArcPts(loadedRadius, getOptimumArcHalfAngleDeg(loadedRadius));
+    showToast(`Session updated (${targetDistM}m · ${shotClockS}s)`);
+}
+
+function adjustActiveSessionTargetDist(deltaM) {
+    const distEl = document.getElementById('trainerDistSetup');
+    if (!distEl) return;
+    const cur = parseFloat(distEl.value) || 5;
+    const next = Math.max(1, Math.min(25, cur + deltaM));
+    if (next === cur) return;
+    distEl.value = String(next);
+    distEl.dispatchEvent(new Event('input'));
+    const twistVal = parseFloat(document.getElementById('trainerTwistSetup')?.value) || 1.0;
+    document.getElementById('twistToleranceInput').value = twistVal;
+    syncAppConfig();
+    saveLocalPlayerPrefs();
+    applyMidSessionSettingsUpdate();
+}
+
+document.getElementById('tsDistMinusBtn')?.addEventListener('click', () => adjustActiveSessionTargetDist(-1));
+document.getElementById('tsDistPlusBtn')?.addEventListener('click', () => adjustActiveSessionTargetDist(1));
+
+async function startTrainingSessionSequence() {
+    if (!window.bleManager?.isConnected()) {
+        showToast("Connect mallet first.");
+        return;
+    }
+
+    clearTimeout(goTimeout);
+    clearTimeout(window.finalizeTimerId);
+    clearTimeout(trainingSingleSwingTimerId);
+    window.finalizeTimerId = null;
+    trainingSingleSwingTimerId = null;
+
+    if (viewingMatchStroke3D) window.exitMatch3DView(true);
+
+    const startEpoch = Math.floor(Date.now() / 1000);
+    const targetDistM = parseFloat(document.getElementById('trainerDistSetup')?.value) || 5.0;
+    const lawnSpeed = AppConfig.lawnSpeed || 10.0;
+    const massG = Math.round((AppConfig.massKg || 1.0) * 1000);
+    const singleSwing = !!AppConfig.singleSwing;
+    const shotClockS = AppConfig.practiceLimitSec || 10.0;
+    const metroBpm = AppConfig.metronomeEnabled ? (AppConfig.metronomeBpm || 60) : null;
+
+    let cloudSession = null;
+    if (currentUser) {
+        const { data, error } = await createCloudTrainingSession({
+            sessionTimeId: startEpoch,
+            lawnSpeed,
+            targetDistM,
+            massG,
+            singleSwing,
+            shotClockS,
+            metronomeBpm: metroBpm,
+            isActive: true
+        });
+        if (error) {
+            showToast("Cloud offline — session will buffer locally.");
+        } else {
+            cloudSession = data;
+        }
+    }
+
+    const payload = [
+        84, // 'T'
+        startEpoch & 0xFF,
+        (startEpoch >>> 8) & 0xFF,
+        (startEpoch >>> 16) & 0xFF,
+        (startEpoch >>> 24) & 0xFF
+    ];
+    const ok = await sendBleCommand(payload, true);
+    if (!ok) {
+        if (cloudSession?.id) {
+            await updateCloudTrainingSession(cloudSession.id, { is_active: false, ended_at: new Date().toISOString() });
+        }
+        showToast("BLE Error starting On-Court Session.");
+        return;
+    }
+
+    lastAutoResendTMs = Date.now();
+    inTrainingSession = true;
+    inGameMode = false;
+    appState = 70;
+    trainSubState = 0;
+    isLive = false;
+    isReviewingLog = false;
+    playbackMode = false;
+    isPaused = false;
+    impactDetected = false;
+
+    // Fresh local session log
+    swingCount = 0;
+    swingDatabase = [];
+    castData = [];
+    preRollBuffer = [];
+    recordedFrames = [];
+    rawTracePoints.length = 0;
+    updateSmoothTrail(0);
+    clearImpactLasers();
+    resetBallRollAnimation();
+    const listDiv = document.getElementById('history-list');
+    if (listDiv) {
+        listDiv.innerHTML = '<div class="text-muted italic text-center mt-5" style="font-size: 0.85rem;">On-Court Session active. Set mallet behind ball until Green, then swing!</div>';
+    }
+
+    activeTrainingSession = {
+        id: cloudSession?.id || null,
+        startEpoch,
+        startedAtIso: cloudSession?.started_at || new Date(startEpoch * 1000).toISOString(),
+        lawnSpeed,
+        targetDistM,
+        massG,
+        singleSwing,
+        shotClockS,
+        metronomeBpm: metroBpm,
+        sweetSpotCm: AppConfig.sweetSpot || 1.5,
+        headLengthCm: AppConfig.malletLengthCm || 27.6,
+        faceWidthCm: AppConfig.malletWidthCm || 6.0,
+        swingCount: 0,
+        strikeCount: 0,
+        seenStrikeEpochs: [],
+        localRows: []
+    };
+    saveActiveTrainingSession();
+
+    document.getElementById('ready-group')?.classList.add('hidden');
+    document.getElementById('cancelArmBtn')?.classList.add('hidden');
+    document.getElementById('swing-state')?.classList.add('hidden');
+    document.getElementById('active-training-dock')?.classList.remove('hidden');
+    document.getElementById('control-panel')?.classList.remove('hidden');
+
+    updateTrainingDockStatus('calibrating');
+    showToast("Calibrating — hold mallet still until red light goes off.");
+}
+
+async function endTrainingSessionSequence() {
+    clearTimeout(goTimeout);
+    clearTimeout(window.finalizeTimerId);
+    clearTimeout(trainingSingleSwingTimerId);
+    window.finalizeTimerId = null;
+    trainingSingleSwingTimerId = null;
+
+    // Clear session flag BEFORE sending 'L' so the mallet's IDLE (1) ACK packet doesn't trigger auto-resend 'T'
+    inTrainingSession = false;
+    trainSubState = 0;
+    isLive = false;
+    impactDetected = false;
+    nextMetronomeTime = 0;
+    appState = window.bleManager?.isConnected() ? 1 : 0;
+
+    if (window.bleManager?.isConnected()) {
+        const sentL = await sendBleCommand([76], true); // 'L'
+        if (!sentL) await sendBleCommand([76], true);
+    }
+    await flushPendingTrainingStrikes();
+
+    const endedAtIso = new Date().toISOString();
+    const endedSnapshot = activeTrainingSession ? { ...activeTrainingSession, ended_at: endedAtIso } : null;
+
+    lastLiveSessionId = endedSnapshot?.id || null;
+
+    if (endedSnapshot?.id && currentUser) {
+        await updateCloudTrainingSession(endedSnapshot.id, {
+            is_active: false,
+            ended_at: endedAtIso
+        });
+    }
+
+    pendingTrainingStrikeQueue.forEach(q => {
+        if (q.forActiveSession) q.forActiveSession = false;
+    });
+    savePendingTrainingStrikeQueue();
+
+    inTrainingSession = false;
+    activeTrainingSession = null;
+    saveActiveTrainingSession();
+    trainSubState = 0;
+    isLive = false;
+    impactDetected = false;
+    nextMetronomeTime = 0;
+    appState = window.bleManager?.isConnected() ? 1 : 0;
+
+    document.getElementById('active-training-dock')?.classList.add('hidden');
+    document.getElementById('live-tracking-card')?.classList.add('hidden');
+    DisplayElements.countdown?.classList.add('hidden');
+    document.getElementById('control-panel')?.classList.remove('hidden');
+
+    if (window.bleManager?.isConnected()) {
+        document.getElementById('ready-group')?.classList.remove('hidden');
+        renderConnectedIdleDock();
+    } else {
+        document.getElementById('connect-group')?.classList.remove('hidden');
+    }
+
+    showToast("On-Court Training Session Ended.");
+
+    if (endedSnapshot && ((endedSnapshot.localRows?.length || 0) > 0 || endedSnapshot.id)) {
+        await window.openSessionReportCard(endedSnapshot.id, {
+            meta: {
+                id: endedSnapshot.id,
+                started_at: endedSnapshot.startedAtIso,
+                ended_at: endedAtIso,
+                lawn_speed: endedSnapshot.lawnSpeed,
+                target_dist_m: endedSnapshot.targetDistM,
+                mallet_mass_g: endedSnapshot.massG,
+                notes: ''
+            },
+            rows: endedSnapshot.id ? null : (endedSnapshot.localRows || [])
+        });
+    }
+    if (activePanelMode === 'history' && currentUser) {
+        fetchCloudTrainingSessions();
+    }
+}
+
+document.getElementById('endTrainingSessionBtn')?.addEventListener('click', () => {
+    endTrainingSessionSequence();
+});
+
+async function flushPendingTrainingStrikes() {
+    if (isFlushingTrainingStrikes) return;
+    if (pendingTrainingStrikeQueue.length === 0) {
+        updateTrainingSyncBadge();
+        return;
+    }
+    if (!currentUser) {
+        updateTrainingSyncBadge();
+        return;
+    }
+
+    isFlushingTrainingStrikes = true;
+    try {
+        while (pendingTrainingStrikeQueue.length > 0) {
+            const item = pendingTrainingStrikeQueue[0];
+
+            if (!item.sessionId) {
+                const matchesActive = Boolean(
+                    activeTrainingSession?.id &&
+                    item.forActiveSession &&
+                    (!item.meta?.startEpoch || item.meta.startEpoch === activeTrainingSession.startEpoch)
+                );
+                if (matchesActive) {
+                    item.sessionId = activeTrainingSession.id;
+                } else {
+                    const targetFlag = Boolean(item.forActiveSession);
+                    const useActiveMeta = Boolean(activeTrainingSession && targetFlag);
+                    const { data: created, error } = await createCloudTrainingSession({
+                        sessionTimeId: useActiveMeta ? activeTrainingSession.startEpoch : (item.meta?.startEpoch || item.strike_epoch),
+                        lawnSpeed: useActiveMeta ? activeTrainingSession.lawnSpeed : (item.meta?.lawnSpeed || AppConfig.lawnSpeed || 10.0),
+                        targetDistM: useActiveMeta ? activeTrainingSession.targetDistM : (item.meta?.targetDistM || 5.0),
+                        massG: useActiveMeta ? activeTrainingSession.massG : (item.meta?.massG || Math.round(AppConfig.massKg * 1000)),
+                        singleSwing: useActiveMeta ? !!activeTrainingSession.singleSwing : false,
+                        shotClockS: useActiveMeta ? (activeTrainingSession.shotClockS || 10.0) : 10.0,
+                        metronomeBpm: useActiveMeta ? (activeTrainingSession.metronomeBpm || null) : null,
+                        isActive: useActiveMeta && inTrainingSession,
+                        notes: useActiveMeta ? null : 'Recovered Training Session'
+                    });
+                    if (error || !created) {
+                        showToast(`Session create error: ${error?.message || 'Unknown error'}`);
+                        break;
+                    }
+                    if (useActiveMeta && activeTrainingSession) {
+                        activeTrainingSession.id = created.id;
+                        saveActiveTrainingSession();
+                    }
+                    pendingTrainingStrikeQueue.forEach(q => {
+                        if (!q.sessionId && Boolean(q.forActiveSession) === targetFlag) {
+                            q.sessionId = created.id;
+                            q.payload.session_id = created.id;
+                        }
+                    });
+                    savePendingTrainingStrikeQueue();
+                }
+            }
+
+            const res = await upsertTrainingStrikeToCloud(item.sessionId, item.payload);
+            if (!res.ok) {
+                showToast(`Training sync error: ${res.error?.message || 'Upload failed'}`);
+                break;
+            }
+
+            pendingTrainingStrikeQueue.shift();
+            savePendingTrainingStrikeQueue();
+            updateTrainingSyncBadge();
+
+            if (window.bleManager?.isConnected() && (item.hwMatchTime || item.strike_epoch)) {
+                await window.bleManager.acknowledgeStrike(item.hwMatchTime || item.strike_epoch);
+            }
+        }
+    } finally {
+        isFlushingTrainingStrikes = false;
+        updateTrainingSyncBadge();
+    }
+}
+
+function handleHistoricalTrainingStrike(s) {
+    const rawHwMatchTime = (s.matchID >>> 0);
+    const strikeEpoch = (rawHwMatchTime >= 1700000000) ? rawHwMatchTime : Math.floor(Date.now() / 1000);
+
+    const cfgR = (AppConfig.radiusInput || loadedRadius || 127) / 100.0;
+    const strokeSpeedMps = (Number.isFinite(s.dynRadius) && s.dynRadius > 0.1 && cfgR > 0.05)
+        ? s.zVel * (s.dynRadius / cfgR)
+        : s.zVel;
+
+    const belongsToActive = Boolean(
+        activeTrainingSession &&
+        strikeEpoch >= (activeTrainingSession.startEpoch - 5) &&
+        (strikeEpoch - activeTrainingSession.startEpoch) < 10800
+    );
+
+    const alreadySeen = belongsToActive &&
+        Array.isArray(activeTrainingSession.seenStrikeEpochs) &&
+        activeTrainingSession.seenStrikeEpochs.includes(strikeEpoch);
+    const alreadyQueued = pendingTrainingStrikeQueue.some(q => q.strike_epoch === strikeEpoch);
+
+    if (alreadySeen && !alreadyQueued && currentUser) {
+        if (rawHwMatchTime > 0) window.bleManager?.acknowledgeStrike(rawHwMatchTime);
+        return;
+    }
+
+    const massG = (belongsToActive ? activeTrainingSession.massG : null) || Math.round((AppConfig.massKg || 1.0) * 1000);
+    const massKg = massG / 1000.0;
+    const lawnSpeed = (belongsToActive ? activeTrainingSession.lawnSpeed : null) || AppConfig.lawnSpeed || 10.0;
+    const targetDistM = (belongsToActive ? activeTrainingSession.targetDistM : null) || parseFloat(document.getElementById('trainerDistSetup')?.value) || 5.0;
+    const headLenCm = (belongsToActive ? activeTrainingSession.headLengthCm : null) || AppConfig.malletLengthCm || 27.6;
+    const faceWidCm = (belongsToActive ? activeTrainingSession.faceWidthCm : null) || AppConfig.malletWidthCm || 6.0;
+    const sweetSpotCm = (belongsToActive ? activeTrainingSession.sweetSpotCm : null) || AppConfig.sweetSpot || 1.5;
+
+    const hertzDwellMs = parseFloat(calculateTrueDwell(strokeSpeedMps, s.peakG, massKg).toFixed(2));
+    const rawOffMm = strokeSpeedMps >= 0.5
+        ? calculateOffCenterImpact(Math.abs(s.peakTwist || 0), strokeSpeedMps, massG, headLenCm, faceWidCm)
+        : 0;
+    const offCenterMm = parseFloat(Math.abs(rawOffMm).toFixed(1));
+    const rawDevCm = offCenterMm < 2.0 ? 0 : ((s.peakTwist || 0) > 0 ? (offCenterMm / 10.0) : -(offCenterMm / 10.0));
+    const dir = offCenterMm < 2.0 ? 'C' : ((s.peakTwist || 0) > 0 ? 'R' : 'L');
+
+    const faceDeg = (s.faceAngle !== null && s.faceAngle !== undefined) ? s.faceAngle : 0;
+    const pathDeg = s.pathAngle || 0;
+    const pathRads = THREE.MathUtils.degToRad(pathDeg);
+    const accData = calcAccuracyData(rawDevCm, faceDeg, pathRads, s.peakTwist || 0, hertzDwellMs);
+    const estDistM = parseFloat(calculateEstimatedDistance(strokeSpeedMps, massKg, lawnSpeed).toFixed(2));
+    const isHit = Math.abs((targetDistM * 100.0) * Math.sin(accData.trueLaunchRads)) <= 9.2 && estDistM >= targetDistM;
+    const passRating = getStarRating(rawDevCm, accData.trueLaunchDeg, true);
+
+    const qThree = mapFirmwareQuatToThree(s.q0, s.q1, s.q2, s.q3);
+    const euler = new THREE.Euler().setFromQuaternion(qThree, 'YXZ');
+    const rawLeanDeg = THREE.MathUtils.radToDeg(euler.z);
+    const leanDeg = Math.abs(rawLeanDeg) < 0.1 ? 0.0 : parseFloat(Math.abs(rawLeanDeg).toFixed(1));
+    const leanDir = rawLeanDeg > 0.1 ? 'L' : (rawLeanDeg < -0.1 ? 'R' : '');
+
+    const cfgRadiusCm = AppConfig.radiusInput || loadedRadius || 127;
+    const dynRadCm = (s.dynRadius && s.dynRadius > 0.1) ? parseFloat((s.dynRadius * 100.0).toFixed(1)) : null;
+    const backArcCm = parseFloat((s.backArc || 0).toFixed(1));
+    const backLiftCm = calculateBackswingLiftCm(backArcCm, cfgRadiusCm, dynRadCm);
+    const pDelta = s.downwardSwingTime > 0
+        ? calculatePendulumDelta(4.0 * (s.downwardSwingTime / 1000.0), AppConfig.handleLengthCm || 91.4)
+        : null;
+
+    const swingId = crypto.randomUUID();
+    const rowPayload = {
+        swing_id: swingId,
+        session_id: belongsToActive ? (activeTrainingSession.id || null) : null,
+        strike_epoch: strikeEpoch,
+        is_offline_backfill: true,
+        mallet_id: activeMallet?.id || null,
+        timestamp: new Date(strikeEpoch * 1000).toISOString(),
+        cast_index: 0,
+        is_strike: true,
+        raw_dev_cm: parseFloat(rawDevCm.toFixed(2)),
+        path_dev_cm: parseFloat(Math.abs(rawDevCm).toFixed(2)),
+        dir: dir,
+        off_center_mm: offCenterMm,
+        shaft_lean_deg: leanDeg,
+        lean_dir: leanDir,
+        plane_twist: parseFloat(faceDeg.toFixed(2)),
+        impact_twist: parseFloat(faceDeg.toFixed(2)),
+        face_to_path_deg: parseFloat((faceDeg - pathDeg).toFixed(2)),
+        strike_angle_deg: parseFloat((s.aoaAngle || 0).toFixed(2)),
+        deflection_deg: parseFloat(accData.collisionDeflection.toFixed(2)),
+        true_launch_deg: parseFloat(accData.trueLaunchDeg.toFixed(2)),
+        true_launch_rads: accData.trueLaunchRads,
+        speed_mps: parseFloat(strokeSpeedMps.toFixed(2)),
+        est_dist_m: estDistM,
+        tempo_bpm: null,
+        est_acc_range: accData.estAccRange,
+        true_acc_range: accData.trueAccRange,
+        path_angle_rads: pathRads,
+        pass_force: parseFloat(calculateImpactForce(strokeSpeedMps, massKg).toFixed(1)),
+        applied_force_n: null,
+        accel_pct: s.decelFactor ?? 0,
+        p_delta: pDelta !== null ? parseFloat(pDelta.toFixed(2)) : null,
+        swing_radius_cm: dynRadCm,
+        backswing_arc_cm: backArcCm,
+        backswing_lift_cm: backLiftCm !== null ? parseFloat(backLiftCm.toFixed(1)) : null,
+        backswing_time_ms: s.backswingTime || null,
+        downswing_time_ms: s.downwardSwingTime || null,
+        peak_g: parseFloat((s.peakG || 0).toFixed(2)),
+        peak_twist_dps: parseFloat((s.peakTwist || 0).toFixed(1)),
+        dwell_ms: hertzDwellMs,
+        momentum_kgms: parseFloat((massKg * strokeSpeedMps).toFixed(2)),
+        target_dist_m: targetDistM,
+        target_lateral_cm: parseFloat(((targetDistM * 100.0) * Math.sin(accData.trueLaunchRads)).toFixed(1)),
+        is_hit: isHit,
+        is_whiff: false,
+        star_rating: passRating.string || null,
+        lawn_speed: lawnSpeed,
+        sweet_spot_cm: sweetSpotCm,
+        twist_tolerance_deg: parseFloat(document.getElementById('twistToleranceInput')?.value) || 1.0,
+        pivot_quat: {
+            x: parseFloat(qThree.x.toFixed(5)),
+            y: parseFloat(qThree.y.toFixed(5)),
+            z: parseFloat(qThree.z.toFixed(5)),
+            w: parseFloat(qThree.w.toFixed(5))
+        }
+    };
+
+    if (belongsToActive && !alreadySeen) {
+        if (!Array.isArray(activeTrainingSession.seenStrikeEpochs)) activeTrainingSession.seenStrikeEpochs = [];
+        if (!Array.isArray(activeTrainingSession.localRows)) activeTrainingSession.localRows = [];
+        activeTrainingSession.seenStrikeEpochs.push(strikeEpoch);
+        activeTrainingSession.localRows.push(rowPayload);
+        activeTrainingSession.swingCount = (activeTrainingSession.swingCount || 0) + 1;
+        activeTrainingSession.strikeCount = (activeTrainingSession.strikeCount || 0) + 1;
+        saveActiveTrainingSession();
+
+        // Prepend compact OFFLINE strike card with 3D ↗ trigger to the live session list
+        const listDiv = document.getElementById('history-list');
+        if (listDiv) {
+            if (listDiv.innerHTML.includes('No swings recorded yet') || listDiv.innerHTML.includes('On-Court Session active')) {
+                listDiv.innerHTML = '';
+            }
+            swingCount++;
+            const curNum = swingCount;
+            const hitStr = formatTargetHitMissCore({
+                isWhiff: false,
+                trueLaunchRads: accData.trueLaunchRads,
+                trueLaunchDeg: accData.trueLaunchDeg,
+                estDist: estDistM,
+                isHit
+            }, targetDistM);
+            const impStr = offCenterMm < 2.0 ? 'Center' : `${Math.round(offCenterMm)}mm ${dir}`;
+            const timeStr = new Date(strikeEpoch * 1000).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' });
+            const cardId = `offline-train-card-${strikeEpoch}`;
+            const replayBtnId = `offline-replay-btn-${strikeEpoch}`;
+            const toolbarHtml = window.buildTrainingToolbarHTML({
+                playAttr: `id="${replayBtnId}"`,
+                isReconstructed: true
+            });
+            listDiv.insertAdjacentHTML('afterbegin', `
+                <div id="${cardId}" class="history-card" style="cursor: pointer; border-left: 3px solid var(--warning);">
+                    <div class="card-header" style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 6px;">
+                        <div class="flex items-center gap-2">
+                            <span class="swing-title" style="white-space: nowrap;">SWING ${curNum}</span>
+                            <span class="text-warning font-bold" style="font-size: 0.66rem;">OFFLINE</span>
+                            ${toolbarHtml}
+                        </div>
+                        <div class="flex items-center gap-2">
+                            <span class="swing-time" style="white-space: nowrap;">${timeStr}</span>
+                        </div>
+                    </div>
+                    <div class="card-basic-stats" style="margin-bottom: 0;">
+                        <div class="stat-block"><span class="stat-lbl">Speed</span><span class="stat-val">${(strokeSpeedMps * 3.6).toFixed(1)} kph</span></div>
+                        <div class="stat-block"><span class="stat-lbl">TARGET: ${targetDistM}m</span><span class="stat-val">${hitStr}</span></div>
+                        <div class="stat-block"><span class="stat-lbl">Impact</span><span class="adv-val text-warning">${impStr}</span></div>
+                    </div>
+                </div>`);
+            document.getElementById(replayBtnId)?.addEventListener('click', (e) => {
+                e.stopPropagation();
+                window.inspectReconstructedStrike(rowPayload, {
+                    kind: 'training',
+                    strokeNum: curNum,
+                    targetDistM,
+                    lawnSpeed,
+                    massG,
+                    fromLiveDashboard: false,
+                    autoPlay: true
+                });
+            });
+            document.getElementById(cardId)?.addEventListener('click', (e) => {
+                if (e.target.closest('button, summary, a, input, select')) return;
+                window.inspectReconstructedStrike(rowPayload, {
+                    kind: 'training',
+                    strokeNum: curNum,
+                    targetDistM,
+                    lawnSpeed,
+                    massG,
+                    fromLiveDashboard: false,
+                    autoPlay: false
+                });
+            });
+        }
+    }
+
+    if (!alreadyQueued) {
+        pendingTrainingStrikeQueue.push({
+            strike_epoch: strikeEpoch,
+            hwMatchTime: rawHwMatchTime || strikeEpoch,
+            sessionId: belongsToActive ? (activeTrainingSession.id || null) : null,
+            forActiveSession: belongsToActive,
+            payload: rowPayload,
+            meta: {
+                startEpoch: belongsToActive ? activeTrainingSession.startEpoch : strikeEpoch,
+                lawnSpeed,
+                targetDistM,
+                massG
+            }
+        });
+        savePendingTrainingStrikeQueue();
+    }
+
+    flushPendingTrainingStrikes();
+}
+
+window.addEventListener('online', () => {
+    flushPendingMatchStrikes();
+    flushPendingTrainingStrikes();
+});
 setInterval(() => {
-    if (pendingMatchStrikeQueue.length > 0 && navigator.onLine && currentUser) {
-        flushPendingMatchStrikes();
+    if (navigator.onLine && currentUser) {
+        if (pendingMatchStrikeQueue.length > 0) flushPendingMatchStrikes();
+        if (pendingTrainingStrikeQueue.length > 0) flushPendingTrainingStrikes();
     }
 }, 10000);
 
@@ -866,7 +1707,14 @@ function setPanelContent(mode) {
     analyticsEl?.classList.toggle('hidden', mode !== 'analytics');
     matchEl?.classList.toggle('hidden', mode !== 'matches');
 
-    if (mode === 'matches') {
+    if (mode === 'history') {
+        if (swingDatabase.length > 0) {
+            showTrainingPanelSubview('live');
+        } else {
+            showTrainingPanelSubview('overview');
+            fetchCloudTrainingSessions();
+        }
+    } else if (mode === 'matches') {
         fetchCloudMatches();
     } else if (mode === 'analytics') {
         if (currentUser) {
@@ -918,6 +1766,14 @@ document.getElementById('topToggleHistoryBtn').onclick = () => togglePanelState(
 document.getElementById('topToggleAnalyticsBtn').onclick = () => togglePanelState('analytics');
 document.getElementById('topToggleMatchesBtn').onclick = () => togglePanelState('matches');
 document.getElementById('refreshMatchesBtn')?.addEventListener('click', () => fetchCloudMatches());
+document.getElementById('refreshSessionsBtn')?.addEventListener('click', () => {
+    showTrainingPanelSubview('overview');
+    fetchCloudTrainingSessions();
+});
+document.getElementById('backToSessionsBtn')?.addEventListener('click', () => {
+    showTrainingPanelSubview('overview');
+    fetchCloudTrainingSessions();
+});
 
 // Experimental gating fallback for matches
 function updateExperimentalFeatures() {
@@ -1384,6 +2240,8 @@ supabaseClient.auth.onAuthStateChange((event, session) => {
                         }
                     }
                     flushPendingMatchStrikes();
+                    flushPendingTrainingStrikes();
+                    if (activePanelMode === 'history') fetchCloudTrainingSessions();
                 });
             }
         }
@@ -2858,13 +3716,12 @@ if (scrubberInput) {
         lastRenderedTrailIdx = frame.rawPtIndex;
         masterPivot.quaternion.copy(frame.rotation); masterPivot.position.copy(frame.pivotPos); masterBlock.position.set(0, -(loadedRadius + frame.extension), 0); headJoint.quaternion.identity(); setTrailDrawLimit(frame.rawPtIndex); document.getElementById('scrubberLabel').innerText = `${playbackIndex + 1} / ${recordedFrames.length}`;
         if (window._replayTargetCast) {
-            if (frame.rawPtIndex < (window._replayTargetCast.trailIndex || 0)) {
+            const strikeIdx = window._replayTargetCast.trailIndex || 0;
+            if (playbackIndex < strikeIdx) {
                 window._replayBallLaunched = false;
-                updateSystemGeometry();
                 resetBallRollAnimation(true);
             } else if (!window._replayBallLaunched) {
                 window._replayBallLaunched = true;
-                updateSystemGeometry();
                 startBallRollAnimation(window._replayTargetCast, () => playBombSound(isSlowMo));
             }
         }
@@ -3038,6 +3895,7 @@ window.stopSwingReview = function() {
     let tw = document.getElementById('toggleWobble'); if (tw) tw.classList.remove('active');
     let tt = document.getElementById('toggleTwist'); if (tt) tt.classList.remove('active');
     window.updateMeshVisibility();
+    window.syncTrainingDisplayBars?.(); // stopSwingReview
     
     // Clear list highlight and collapse all details
     document.querySelectorAll('.active-cast-row').forEach(el => el.classList.remove('active-cast-row'));
@@ -3201,7 +4059,7 @@ function animate() {
             if (isGhostEnabled) positionGhostReferenceBehindBall(smoothExt, getDynamicFaceZ());
             else resetGhostHeadToPivot();
         }
-        else if (appState === 5 && !playbackMode) {
+        else if ((appState === 5 || (inTrainingSession && (appState === 71 || appState === 72) && swingDatabase.length > 0)) && !playbackMode) {
             masterPivot.quaternion.copy(finalReviewPivotQuat); masterPivot.position.copy(finalReviewPivotPos); masterBlock.position.set(0, -(loadedRadius + finalReviewExtension), 0);
             headJoint.quaternion.identity(); mainMalletMesh.visible = true; ghostMalletMesh.visible = isGhostEnabled;
             if (isGhostEnabled) positionGhostReferenceBehindBall(finalReviewExtension, getDynamicFaceZ());
@@ -3266,20 +4124,32 @@ function animate() {
         }
         if (window._replayTargetCast && !autoSlowMoActive && rawTracePoints.length > 0) {
             let strikeIdx = window._replayTargetCast.trailIndex || 0;
-            let curPt = rawTracePoints[Math.min(f1.rawPtIndex, rawTracePoints.length - 1)];
-            let strikePt = rawTracePoints[Math.min(strikeIdx, rawTracePoints.length - 1)];
-            if (curPt && strikePt && f1.rawPtIndex <= strikeIdx) {
-                let pathDistCm = curPt.pos.distanceTo(strikePt.pos);
-                if (pathDistCm <= 50.0) {
-                    setAutoSlowMo(true);
+            if (playbackIndex >= Math.max(0, strikeIdx - 12) && playbackIndex <= strikeIdx) {
+                let curPt = rawTracePoints[Math.min(playbackIndex, rawTracePoints.length - 1)];
+                let strikePt = rawTracePoints[Math.min(strikeIdx, rawTracePoints.length - 1)];
+                if (curPt && strikePt) {
+                    let pathDistCm = curPt.pos.distanceTo(strikePt.pos);
+                    if (pathDistCm <= 50.0) {
+                        setAutoSlowMo(true);
+                    }
                 }
             }
         }
-        if (window._replayTargetCast && !window._replayBallLaunched && f1.rawPtIndex >= (window._replayTargetCast.trailIndex || 0)) {
-            setAutoSlowMo(true);
-            window._replayBallLaunched = true;
-            updateSystemGeometry();
-            startBallRollAnimation(window._replayTargetCast, () => playBombSound(getEffectiveSlowMo()));
+        if (window._replayTargetCast && !window._replayBallLaunched) {
+            const strikeIdx = window._replayTargetCast.trailIndex || 0;
+            let reachedImpact = playbackIndex > strikeIdx;
+            if (!reachedImpact && playbackIndex === strikeIdx) {
+                masterPivot.updateMatrixWorld(true);
+                faceTrackerNode.updateMatrixWorld(true);
+                const replayFacePos = new THREE.Vector3();
+                faceTrackerNode.getWorldPosition(replayFacePos);
+                reachedImpact = (replayFacePos.z >= getDynamicFaceZ() - 0.15) || (alpha >= 0.98);
+            }
+            if (reachedImpact) {
+                setAutoSlowMo(true);
+                window._replayBallLaunched = true;
+                startBallRollAnimation(window._replayTargetCast, () => playBombSound(getEffectiveSlowMo()));
+            }
         }
         if (scrubberInput) scrubberInput.value = playbackIndex;
         if (scrubberLabelEl) scrubberLabelEl.innerText = `${playbackIndex + 1} / ${recordedFrames.length}`;
@@ -3373,6 +4243,7 @@ setPauseBtnUI(false); let swingStateTxt = document.getElementById('swing-state')
     window.updateMeshVisibility();
     document.getElementById('toggleWobble')?.classList.remove('active');
     document.getElementById('toggleTwist')?.classList.remove('active');
+    window.syncTrainingDisplayBars?.(); // triggerReplay
 
     // --- 2. HIDE HISTORY PANEL FOR CLEAN VIEW ---
     const panel = document.getElementById('history-panel');
@@ -3595,7 +4466,7 @@ function highlightPass(swingIdx, castIdx) {
 }
 
 document.getElementById('cancelArmBtn').onclick = () => resetSystemState(false, false);
-document.getElementById('resetMaxBtn').onclick = async () => await resetSystemState(false, true);
+document.getElementById('resetMaxBtn')?.addEventListener('click', async () => await resetSystemState(false, true));
 
 // AI Coach Button Logic
 document.getElementById('askAiCoachBtn').onclick = async () => {
@@ -3688,7 +4559,8 @@ function handleLiveStrike(s) {
     window.pristineAoARads = THREE.MathUtils.degToRad(s.aoaAngle || 0);
     currentSwingAoA = s.aoaAngle || 0;
     
-    window.lastEdgeData = { zVel: pristineVel, dynRadius: dynRadiusM, downwardSwingTime: downTime, decelFactor: decelFact, impactTwist: locTwist, backArc: s.backArc, backswingTime: s.backswingTime, hwPathDeg: s.pathAngle, hwAoaDeg: s.aoaAngle, faultDetected: !!s.faultDetected };
+    const hwMatchTime = (s.matchID >>> 0);
+    window.lastEdgeData = { zVel: pristineVel, dynRadius: dynRadiusM, downwardSwingTime: downTime, decelFactor: decelFact, impactTwist: locTwist, backArc: s.backArc, backswingTime: s.backswingTime, hwPathDeg: s.pathAngle, hwAoaDeg: s.aoaAngle, faultDetected: !!s.faultDetected, hwMatchTime };
     window.pristineImpactQuat = iQuat;
 
     // If the face already crossed dynamicFaceZ just before impact, upgrade that cast in-place
@@ -3712,6 +4584,7 @@ function handleLiveStrike(s) {
         recentCast.backArc = s.backArc;
         recentCast.backswingTime = s.backswingTime;
         recentCast.faultDetected = !!s.faultDetected;
+        if (inTrainingSession && hwMatchTime >= 1700000000) recentCast.strikeEpoch = hwMatchTime;
 
         let lawnMult = 0.50 + (AppConfig.lawnSpeed - 10) * 0.075;
         let ballSpeedMPS = pristineVel * (AppConfig.massKg * 1.8) / (AppConfig.massKg + 0.454);
@@ -3781,6 +4654,8 @@ function handleLiveStrike(s) {
                 let castIdx = swingDatabase[doneIdx].casts.indexOf(recentCast);
                 if (castIdx >= 0 && swingDatabase[doneIdx].cloudSwingId) {
                     updatePracticeStrikeInCloud(swingDatabase[doneIdx].cloudSwingId, castIdx, recentCast, lastComputedTempo, {
+                        sessionId: activeTrainingSession?.id || null,
+                        strikeEpoch: (inTrainingSession && hwMatchTime >= 1700000000) ? hwMatchTime : null,
                         massKg: AppConfig.massKg,
                         lawnSpeed: AppConfig.lawnSpeed,
                         sweetSpotCm: AppConfig.sweetSpot,
@@ -3791,6 +4666,10 @@ function handleLiveStrike(s) {
                         dwellMs: currentSwingDwell,
                         downwardSwingTimeMs: downTime || null,
                         backswingTimeMs: s.backswingTime || null
+                    }).then((ok) => {
+                        if (ok && inTrainingSession && hwMatchTime >= 1700000000) {
+                            window.bleManager?.acknowledgeStrike(hwMatchTime);
+                        }
                     });
                 }
                 let castContainer = document.getElementById(`cast-container-${doneIdx}`);
@@ -3805,7 +4684,7 @@ function handleLiveStrike(s) {
     } else {
         window.pendingStrikePacket = {
             zVel: pristineVel, dynRadius: dynRadiusM, decelFactor: decelFact, locTwist: locTwist, backArc: s.backArc, backswingTime: s.backswingTime,
-            downTime: downTime, faultDetected: !!s.faultDetected
+            downTime: downTime, faultDetected: !!s.faultDetected, hwMatchTime: hwMatchTime
         };
     }
 
@@ -3816,6 +4695,8 @@ function handleLiveStrike(s) {
     }
 
     if (appState === 4 || appState === 3 || (inGameMode && window.matchSwinging)) { 
+        clearTimeout(trainingSingleSwingTimerId);
+        trainingSingleSwingTimerId = null;
         impactDetected = true; 
         window.impactHwTime = globalHwTime;
         window.followThroughComplete = false;
@@ -3919,6 +4800,194 @@ function handleParsedTelemetry(t) {
         }
         prevMagnitude = magnitude;
         return; // Skip 3D Swing Trainer processing during passive Match Mode
+    }
+
+    // --- HANDS-FREE ON-COURT TRAINING SESSION STATE MACHINE (70 / 71 / 72 -> 4 -> 5 -> 71) ---
+    if (inTrainingSession) {
+        const fwState = t.rawAppState;
+
+        // If mallet rebooted/woke into IDLE (1) while session is active, re-send 5-byte 'T' to re-enter cleanly
+        if (fwState === 1 && (jsNow - lastAutoResendTMs) > 5000) {
+            lastAutoResendTMs = jsNow;
+            const nowEp = Math.floor(Date.now() / 1000);
+            sendBleCommand([84, nowEp & 0xFF, (nowEp >>> 8) & 0xFF, (nowEp >>> 16) & 0xFF, (nowEp >>> 24) & 0xFF], true);
+            prevMagnitude = magnitude;
+            return;
+        }
+
+        if (fwState === 70) {
+            appState = 70;
+            trainSubState = 0;
+            updateTrainingDockStatus('calibrating');
+            prevMagnitude = magnitude;
+            return;
+        }
+
+        if (fwState === 71) {
+            // Walk-away early exit (4 -> 71) without impact
+            if (appState === 4 && !impactDetected) {
+                clearTimeout(trainingSingleSwingTimerId);
+                trainingSingleSwingTimerId = null;
+                if (castData.length > 0) {
+                    finalizeSwingData(hwTimestamp);
+                } else {
+                    // Silent non-swing discard — preserve previous 3D review trace
+                    isLive = false;
+                    appState = 71;
+                    trainSubState = 1;
+                    preRollBuffer = [];
+                    recordedFrames = [];
+                    document.getElementById('live-tracking-card')?.classList.add('hidden');
+                    DisplayElements.countdown?.classList.add('hidden');
+                    updateTrainingDockStatus('waiting');
+                }
+                prevMagnitude = magnitude;
+                return;
+            }
+
+            const prevSub = trainSubState;
+            appState = 71;
+            trainSubState = 1;
+            updateTrainingDockStatus('waiting');
+            if (prevSub === 0) {
+                playBeep(1000, 0.25);
+                showToast("Ready — set mallet behind ball until Green.");
+            }
+            prevMagnitude = magnitude;
+            return;
+        }
+
+        if (fwState === 72) {
+            // Replay lockout: ignore auto-alignment while user is watching a 3D replay
+            if (playbackMode) {
+                prevMagnitude = magnitude;
+                return;
+            }
+
+            const halfHeadLen = (AppConfig.malletLengthCm || 27.6) / 2.0;
+            if (appState !== 72) {
+                appState = 72;
+                trainSubState = 2;
+                addressPivotX = 0;
+                // Compute lockedFaceZ purely from lastRawQuat so displayed 3D review trace is never disturbed
+                lockedFaceZ = new THREE.Vector3(0, 0, halfHeadLen).applyQuaternion(lastRawQuat).z;
+                idealPlane = { centroid: new THREE.Vector3(0, pivotBaseY - loadedRadius, 0), normal: new THREE.Vector3(1, 0, 0) };
+                preRollBuffer = [];
+                posHistory = [];
+                updateTrainingDockStatus('ready');
+            }
+
+            // Silently warm preRollBuffer analytically without touching scene objects
+            const curR72 = loadedRadius + extension;
+            const analPivotPos = new THREE.Vector3(0, pivotBaseY + extension, 0);
+            const analHeadPos = analPivotPos.clone().add(new THREE.Vector3(0, -curR72, 0).applyQuaternion(lastRawQuat));
+            const analFaceZ = analPivotPos.z + new THREE.Vector3(0, -curR72, halfHeadLen).applyQuaternion(lastRawQuat).z;
+            const localShaft72 = new THREE.Vector3(0, -1, 0).applyQuaternion(lastRawQuat);
+            const curAng72 = Math.atan2(localShaft72.z, -localShaft72.y);
+            const dAng72 = curAng72 - prevSwingAngle;
+            if (dAng72 > 0.002) isForwardSwing = true;
+            else if (dAng72 < -0.002) isForwardSwing = false;
+            prevSwingAngle = curAng72;
+            prevFaceZ = analFaceZ;
+
+            preRollBuffer.push({
+                rotation: lastRawQuat.clone(),
+                forceMag: magnitude,
+                pos: analHeadPos,
+                time: hwTimestamp,
+                isForward: isForwardSwing,
+                pivotPos: analPivotPos,
+                extension: extension,
+                rawBLE: currentRawBLEQuat.clone()
+            });
+            while (preRollBuffer.length > 0 && hwTimestamp - preRollBuffer[0].time > 2000) preRollBuffer.shift();
+
+            prevMagnitude = magnitude;
+            return;
+        }
+
+        // Promotion 72 -> 4 (confirmed 4 deg backswing): clear 3D canvas & start live swing recording
+        if (fwState === 4 && appState !== 4) {
+            if (playbackMode) {
+                prevMagnitude = magnitude;
+                return;
+            }
+            if (viewingMatchStroke3D) window.exitMatch3DView(true);
+
+            clearTimeout(window.finalizeTimerId);
+            clearTimeout(trainingSingleSwingTimerId);
+            window.finalizeTimerId = null;
+            trainingSingleSwingTimerId = null;
+            window.lastCompletedSwingIdx = null;
+            window.peakFollowThroughTheta = -Infinity;
+            window.peakFollowThroughIdx = -1;
+            window.followThroughLastMoveTime = 0;
+
+            appState = 4;
+            trainSubState = 3;
+            isLive = true;
+            isReviewingLog = false;
+            impactDetected = false;
+            hasLiftedOff = true;
+            ignoreSpeedUntilTime = 0;
+            state4StartTime = hwTimestamp;
+            state4UiStartTime = Date.now();
+            armedUiStartTime = Date.now() - 500;
+            lastForwardPassTime = 0;
+            lastComputedTempo = 0;
+            currentSwingMaxG = 0;
+            currentSwingDeviation = 0;
+            maxTwist = 0;
+            currentSwingDwell = 0;
+            currentSwingAoA = 0;
+            window.pendingStrikePacket = null;
+            window.pristineImpactQuat = null;
+            window.pristineImpactQuat_m8 = null;
+            window.pristineStep8ms = null;
+            window.pristinePathAngleRads = null;
+            window.pristineAoARads = null;
+            window.strikeCastGenerated = false;
+            window.followThroughComplete = false;
+            window.lastEdgeData = { zVel: 0, appliedForce: 0, downwardSwingTime: 0, decelFactor: 0 };
+
+            ghostPivot.quaternion.identity();
+            addressPivotX = 0;
+            if (!idealPlane) {
+                idealPlane = { centroid: new THREE.Vector3(0, pivotBaseY - loadedRadius, 0), normal: new THREE.Vector3(1, 0, 0) };
+            }
+            if (lockedFaceZ === null) {
+                lockedFaceZ = new THREE.Vector3(0, 0, (AppConfig.malletLengthCm || 27.6) / 2.0).applyQuaternion(lastRawQuat).z;
+            }
+            updateSystemGeometry();
+            virtualBall.visible = isBallEnabled;
+            resetBallRollAnimation();
+            clearImpactLasers();
+            rebuildArcPts(loadedRadius, getOptimumArcHalfAngleDeg(loadedRadius), getDynamicFaceZ());
+
+            targetQuaternion.copy(lastRawQuat);
+            currentQuaternion.copy(lastRawQuat);
+            masterPivot.quaternion.copy(lastRawQuat);
+
+            castData = [];
+            recordedFrames = [];
+            rawTracePoints.length = 0;
+            posHistory = [];
+
+            const cutoffTime = hwTimestamp - 2000;
+            preRollBuffer.forEach(f => {
+                if (f.time < hwTimestamp && f.time >= cutoffTime && rawTracePoints.length < MAX_TRAIL_POINTS) {
+                    const col = f.isForward ? { r: 0.0, g: 1.0, b: 0.0 } : { r: 1.0, g: 1.0, b: 0.0 };
+                    rawTracePoints.push({ pos: f.pos.clone(), rot: f.rotation.clone(), color: col, isForward: f.isForward, time: f.time });
+                    recordedFrames.push({ rotation: f.rotation.clone(), forceMag: f.forceMag, rawPtIndex: rawTracePoints.length, pivotPos: f.pivotPos.clone(), extension: f.extension, rawBLE: f.rawBLE, time: f.time });
+                }
+            });
+            updateLiveTrail();
+
+            document.getElementById('live-tracking-card')?.classList.remove('hidden');
+            const liveList = document.getElementById('live-tracking-list');
+            if (liveList) liveList.innerHTML = '';
+            updateTrainingDockStatus('swinging');
+        }
     }
 
     if (appState === 2) {
@@ -4343,7 +5412,14 @@ function handleParsedTelemetry(t) {
             let ss = AppConfig.sweetSpot; 
             let ledCmd = 72; if (devCM > ss) ledCmd = 74; 
             if (AppConfig.ledLiveCoach && !inGameMode) { sendBleCommand([ledCmd]); }
-            if (AppConfig.singleSwing && !impactDetected) { clearTimeout(goTimeout); setTimeout(() => { finalizeSwingData(globalHwTime); }, 800); }
+            if (AppConfig.singleSwing && !impactDetected) {
+                clearTimeout(goTimeout);
+                clearTimeout(trainingSingleSwingTimerId);
+                trainingSingleSwingTimerId = setTimeout(() => {
+                    trainingSingleSwingTimerId = null;
+                    finalizeSwingData(globalHwTime);
+                }, 800);
+            }
         }
 
         let canRecordFrame = !impactDetected;
@@ -4849,10 +5925,21 @@ async function finalizeSwingData(nowTime) {
     let togWobble = document.getElementById('toggleWobble'); if (togWobble) togWobble.classList.remove('active');
     let togTwist = document.getElementById('toggleTwist'); if (togTwist) togTwist.classList.remove('active');
     
+    clearTimeout(trainingSingleSwingTimerId);
+    trainingSingleSwingTimerId = null;
+    nextMetronomeTime = 0;
+
     document.getElementById('live-tracking-card').classList.add('hidden'); 
     DisplayElements.countdown.classList.add('hidden');
-    document.getElementById('cancelArmBtn').classList.add('hidden'); 
-    document.getElementById('ready-group').classList.remove('hidden');
+    document.getElementById('cancelArmBtn').classList.add('hidden');
+    if (inTrainingSession) {
+        document.getElementById('ready-group').classList.add('hidden');
+        document.getElementById('active-training-dock')?.classList.remove('hidden');
+        trainSubState = 1;
+        updateTrainingDockStatus(window.bleManager?.isConnected() ? 'waiting' : 'offline');
+    } else {
+        document.getElementById('ready-group').classList.remove('hidden');
+    }
 
     let lastFrame = recordedFrames.length > 0 ? recordedFrames[recordedFrames.length - 1] : null;
     if (lastFrame) { rewindStartQuat.copy(lastFrame.rotation); rewindStartPos.copy(lastFrame.pivotPos); rewindStartExt = lastFrame.extension; } else { rewindStartQuat.copy(masterPivot.quaternion); rewindStartPos.copy(masterPivot.position); rewindStartExt = 0; }
@@ -4900,9 +5987,23 @@ async function finalizeSwingData(nowTime) {
     window.lastCompletedSwingIdx = swingIndex;
     
     // --- NEW: Upload practice casts to the cloud! ---
-    // --- Upload complete practice casts & strike metrics to the cloud ---
+    if (impactDetected && displayPass && window.lastEdgeData?.faultDetected) {
+        displayPass.faultDetected = true;
+    }
+
+    // --- Upload complete practice casts & strike metrics to the cloud (and ACK mallet on Training strikes) ---
     if (castData.length > 0) {
+        const rawHwEpoch = impactDetected
+            ? (displayPass?.strikeEpoch || window.lastEdgeData?.hwMatchTime || 0)
+            : 0;
+        const trainingStrikeEpoch = (inTrainingSession && impactDetected && rawHwEpoch >= 1700000000)
+            ? rawHwEpoch
+            : null;
+        const swingUuid = crypto.randomUUID();
         const swingCloudCtx = {
+            swingId: swingUuid,
+            sessionId: (inTrainingSession && activeTrainingSession?.id) ? activeTrainingSession.id : null,
+            strikeEpoch: trainingStrikeEpoch,
             massKg: AppConfig.massKg,
             lawnSpeed: AppConfig.lawnSpeed,
             sweetSpotCm: AppConfig.sweetSpot,
@@ -4914,9 +6015,78 @@ async function finalizeSwingData(nowTime) {
             downwardSwingTimeMs: impactDetected ? (window.lastEdgeData.downwardSwingTime || null) : null,
             backswingTimeMs: impactDetected ? (window.lastEdgeData.backswingTime || null) : null
         };
+
+        if (inTrainingSession && activeTrainingSession) {
+            if (!Array.isArray(activeTrainingSession.seenStrikeEpochs)) activeTrainingSession.seenStrikeEpochs = [];
+            if (!Array.isArray(activeTrainingSession.localRows)) activeTrainingSession.localRows = [];
+            activeTrainingSession.swingCount = (activeTrainingSession.swingCount || 0) + 1;
+            if (impactDetected) activeTrainingSession.strikeCount = (activeTrainingSession.strikeCount || 0) + 1;
+            if (trainingStrikeEpoch && !activeTrainingSession.seenStrikeEpochs.includes(trainingStrikeEpoch)) {
+                activeTrainingSession.seenStrikeEpochs.push(trainingStrikeEpoch);
+            }
+            castData.forEach((c, cIdx) => {
+                activeTrainingSession.localRows.push({
+                    swing_id: swingUuid,
+                    cast_index: cIdx,
+                    is_strike: !!c.isStrike,
+                    is_hit: !!c.isHit,
+                    is_whiff: !!c.isWhiff,
+                    is_offline_backfill: false,
+                    target_dist_m: c.targetDistM ?? swingCloudCtx.targetDistM,
+                    speed_mps: c.passSpeed ?? null,
+                    est_dist_m: c.estDist ?? null,
+                    plane_twist: c.planeTwist ?? c.faceAngle ?? null,
+                    path_angle_rads: c.pathAngleRads ?? null,
+                    deflection_deg: c.deflectionDeg ?? null,
+                    true_launch_deg: c.trueLaunchDeg ?? null,
+                    true_launch_rads: c.trueLaunchRads ?? null,
+                    off_center_mm: c.isStrike ? (c.offCenterMm ?? null) : null,
+                    path_dev_cm: c.dev ?? null,
+                    dir: c.dir ?? null,
+                    shaft_lean_deg: c.lean ?? null,
+                    lean_dir: c.leanDir ?? null,
+                    strike_angle_deg: c.aoaDeg ?? null,
+                    accel_pct: c.decelFactor ?? null,
+                    p_delta: c.pDelta ?? null,
+                    sweet_spot_cm: swingCloudCtx.sweetSpotCm,
+                    backswing_arc_cm: c.backArcLength ?? c.backArc ?? null,
+                    swing_radius_cm: c.dynRadius ? c.dynRadius * 100.0 : null,
+                    fault_detected: !!c.faultDetected,
+                    pivot_quat: c.pivotQuat ? { x: c.pivotQuat.x, y: c.pivotQuat.y, z: c.pivotQuat.z, w: c.pivotQuat.w } : null
+                });
+            });
+            saveActiveTrainingSession();
+        }
+
         savePracticeCastsToCloud(castData, lastComputedTempo, swingCloudCtx).then((cloudSwingId) => {
-            if (cloudSwingId && swingDatabase[swingIndex]) {
-                swingDatabase[swingIndex].cloudSwingId = cloudSwingId;
+            if (cloudSwingId) {
+                if (swingDatabase[swingIndex]) swingDatabase[swingIndex].cloudSwingId = cloudSwingId;
+                if (trainingStrikeEpoch && window.bleManager?.isConnected()) {
+                    window.bleManager.acknowledgeStrike(trainingStrikeEpoch);
+                }
+            } else if (trainingStrikeEpoch && displayPass) {
+                // Cloud insert failed (offline/auth) — queue strike for retry & delayed ACK
+                const alreadyQ = pendingTrainingStrikeQueue.some(q => q.strike_epoch === trainingStrikeEpoch);
+                if (!alreadyQ) {
+                    const lastLocal = activeTrainingSession?.localRows?.find(r => r.swing_id === swingUuid && r.is_strike);
+                    if (lastLocal) {
+                        pendingTrainingStrikeQueue.push({
+                            strike_epoch: trainingStrikeEpoch,
+                            hwMatchTime: trainingStrikeEpoch,
+                            sessionId: activeTrainingSession?.id || null,
+                            forActiveSession: true,
+                            payload: { ...lastLocal, strike_epoch: trainingStrikeEpoch, timestamp: new Date(trainingStrikeEpoch * 1000).toISOString() },
+                            meta: {
+                                startEpoch: activeTrainingSession?.startEpoch || trainingStrikeEpoch,
+                                lawnSpeed: AppConfig.lawnSpeed,
+                                targetDistM: swingCloudCtx.targetDistM,
+                                massG: Math.round(AppConfig.massKg * 1000)
+                            }
+                        });
+                        savePendingTrainingStrikeQueue();
+                        updateTrainingSyncBadge();
+                    }
+                }
             }
         });
     }
@@ -5082,14 +6252,7 @@ async function finalizeSwingData(nowTime) {
         };
     }
 
-    // Capture the current visual state for the new buttons so they spawn correctly
-    let baseActive = document.getElementById('toggleBase')?.classList.contains('active') ? 'active' : '';
-    let wobbleActive = document.getElementById('toggleWobble')?.classList.contains('active') ? 'active' : '';
-    let twistActive = document.getElementById('toggleTwist')?.classList.contains('active') ? 'active' : '';
-    let backswingActive = !document.getElementById('hideBackswingCheck')?.checked ? 'active' : '';
-    let optimumArcActive = document.getElementById('optimumArcToggle')?.checked ? 'active' : '';
-    let planeGridActive = document.getElementById('verticalGridToggle')?.checked ? 'active' : '';
-    let floorGridActive = document.getElementById('floorGridToggle')?.checked ? 'active' : '';
+    window.syncTrainingDisplayBars?.();
 
     let logHtml = `
         <div class="history-card">
@@ -5097,48 +6260,13 @@ async function finalizeSwingData(nowTime) {
                 <div class="flex items-center gap-2">
                     <!-- Clickable Title to Show All Casts -->
                     <span class="swing-title" style="cursor: pointer; text-decoration: underline; text-underline-offset: 4px; white-space: nowrap;" onclick="window.stopSwingReview()" title="Click to view all casts">SWING ${swingCount}</span>
-                    
-                    <!-- Permanent Icon Toolbar beside the Swing Number -->
-                    <div class="trace-toolbar flex items-center" style="gap: 2px; background: var(--bg-base); padding: 2px 3px; border-radius: 6px; border: 1px solid var(--border-color);">
-                        <!-- Base Trace Icon -->
-                        <button class="trace-toggle toggleBase-clone icon-btn ${baseActive}" onclick="window.clickMasterToggle('toggleBase')" title="Toggle Base Trace" style="padding: 3px; border: none; background: transparent; cursor: pointer;">
-                            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="4" y1="12" x2="20" y2="12"></line></svg>
-                        </button>
-                        <!-- Wobble Ribbon Icon -->
-                        <button class="trace-toggle toggleWobble-clone icon-btn ${wobbleActive}" onclick="window.clickMasterToggle('toggleWobble')" title="Toggle Wobble Ribbon" style="padding: 3px; border: none; background: transparent; cursor: pointer;">
-                            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="22 12 18 12 15 21 9 3 6 12 2 12"></polyline></svg>
-                        </button>
-                        <!-- Twist Ribbon Icon -->
-                        <button class="trace-toggle toggleTwist-clone icon-btn ${twistActive}" onclick="window.clickMasterToggle('toggleTwist')" title="Toggle Twist Ribbon" style="padding: 3px; border: none; background: transparent; cursor: pointer;">
-                            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"></path><polyline points="3 3 3 8 8 8"></polyline></svg>
-                        </button>
-                        <!-- Backswing Arc Icon (Ball + Backward Pull-Up Arrow) -->
-                        <button class="trace-toggle toggleBackswing-clone icon-btn ${backswingActive}" onclick="window.clickMasterToggle('toggleBackswing')" title="Toggle Backswing Trace" style="color: ${backswingActive ? 'var(--accent-primary)' : 'inherit'}; padding: 3px; border: none; background: transparent; cursor: pointer;">
-                            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><circle cx="18.5" cy="18.5" r="2.5" fill="currentColor" stroke="none"></circle><path d="M14.5 18.5Q6.5 18 6 7"></path><polyline points="2.5 11 6 6.5 10 10.5"></polyline></svg>
-                        </button>
-                        <!-- Optimum Swing Arc Icon -->
-                        <button class="trace-toggle toggleOptimumArc-clone icon-btn ${optimumArcActive}" onclick="window.clickMasterToggle('toggleOptimumArc')" title="Toggle Optimum Swing Arc" style="color: ${optimumArcActive ? 'var(--accent-primary)' : 'inherit'}; padding: 3px; border: none; background: transparent; cursor: pointer;">
-                            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 9a10 10 0 0 0 16 0"></path></svg>
-                        </button>
-                        <!-- Swing Plane Grid Icon (Upright Grid) -->
-                        <button class="trace-toggle togglePlaneGrid-clone icon-btn ${planeGridActive}" onclick="window.clickMasterToggle('togglePlaneGrid')" title="Toggle Swing Plane Grid" style="color: ${planeGridActive ? 'var(--accent-primary)' : 'inherit'}; padding: 3px; border: none; background: transparent; cursor: pointer;">
-                            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="2"></rect><line x1="3" y1="9" x2="21" y2="9"></line><line x1="3" y1="15" x2="21" y2="15"></line><line x1="9" y1="3" x2="9" y2="21"></line><line x1="15" y1="3" x2="15" y2="21"></line></svg>
-                        </button>
-                        <!-- Floor Grid Icon (Flat Perspective Grid) -->
-                        <button class="trace-toggle toggleFloorGrid-clone icon-btn ${floorGridActive}" onclick="window.clickMasterToggle('toggleFloorGrid')" title="Toggle Floor Grid" style="color: ${floorGridActive ? 'var(--accent-primary)' : 'inherit'}; padding: 3px; border: none; background: transparent; cursor: pointer;">
-                            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="5 12 19 12 22 20 2 20"></polygon><line x1="3.5" y1="16" x2="20.5" y2="16"></line><line x1="9.5" y1="12" x2="8.5" y2="20"></line><line x1="14.5" y1="12" x2="15.5" y2="20"></line></svg>
-                        </button>
-                        
-                        <div style="width: 1px; height: 15px; background: var(--border-color); margin: 0 3px;"></div>
-                        
-                        <!-- Play Button -->
-                        <button class="icon-btn replay-btn" data-swing-index="${swingIndex}" title="Replay Trace" style="color: var(--text-main); padding: 3px; border: none; background: transparent; cursor: pointer;">
-                            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="5 3 19 12 5 21 5 3"></polygon></svg>
-                        </button>
-                    </div>
+
+                    <!-- Compact Play Button (3D Display Bar sits pinned at top) -->
+                    <button type="button" class="icon-btn replay-btn" data-swing-index="${swingIndex}" title="Replay Swing" style="color: var(--text-main); padding: 3px 6px; border-radius: 6px; border: 1px solid var(--border-color); background: var(--bg-base); cursor: pointer;">
+                        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polygon points="5 3 19 12 5 21 5 3"></polygon></svg>
+                    </button>
                 </div>
-                
-                <!-- Timestamp restored to the top line -->
+
                 <div class="flex items-center gap-2">
                     <span class="swing-time" style="white-space: nowrap;">${new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' })}</span>
                 </div>
@@ -5183,14 +6311,20 @@ async function finalizeSwingData(nowTime) {
         listDiv.insertAdjacentHTML('afterbegin', logHtml); 
     }
 
-    if (window.innerWidth <= 768) { 
+    activePanelMode = 'history';
+    document.getElementById('training-tab-content')?.classList.remove('hidden');
+    document.getElementById('cloud-training-tab-content')?.classList.add('hidden');
+    document.getElementById('match-tab-content')?.classList.add('hidden');
+    showTrainingPanelSubview('live');
+
+    if (window.innerWidth <= 768) {
         document.getElementById('history-panel').classList.add('mobile-open'); 
         document.getElementById('control-panel')?.classList.add('hidden');
     } else { 
         document.getElementById('history-panel').classList.remove('desktop-closed'); 
     }
     
-    renderConnectedIdleDock();
+    if (!inTrainingSession) renderConnectedIdleDock();
 }   
 
 let wakeLockSentinel = null;
@@ -5223,7 +6357,7 @@ window.bleManager.onStateChange = async (isConnected, name, mac, flashProfile) =
         document.getElementById('swing-state').className = "text-accent text-center font-bold mb-4";
         
         let connectGrp = document.getElementById('connect-group');
-        if (connectGrp) connectGrp.classList.remove('hidden');
+        if (connectGrp && !inTrainingSession) connectGrp.classList.remove('hidden');
         document.getElementById('ready-group').classList.add('hidden');
         
         document.getElementById('cancelArmBtn').classList.add('hidden');
@@ -5237,6 +6371,9 @@ window.bleManager.onStateChange = async (isConnected, name, mac, flashProfile) =
         if (inGameMode) {
             updateMatchDashboardStatus('offline');
             showToast("Mallet disconnected — strikes will buffer on mallet until reconnect.");
+        } else if (inTrainingSession) {
+            updateTrainingDockStatus('offline');
+            showToast("Mallet disconnected — training strikes will buffer on mallet until reconnect.");
         }
     } else {
         setScreenWakeLock(true);
@@ -5249,7 +6386,7 @@ window.bleManager.onStateChange = async (isConnected, name, mac, flashProfile) =
       
         let connectGrp = document.getElementById('connect-group');
         if (connectGrp) connectGrp.classList.add('hidden');
-        if (!inGameMode) document.getElementById('ready-group').classList.remove('hidden');
+        if (!inGameMode && !inTrainingSession) document.getElementById('ready-group').classList.remove('hidden');
         
         document.getElementById('powerOffBtn').classList.remove('hidden');
         document.getElementById('battery-display').classList.remove('hidden'); 
@@ -5264,6 +6401,7 @@ window.bleManager.onStateChange = async (isConnected, name, mac, flashProfile) =
 
         const nowSec = Math.floor(Date.now() / 1000);
         const canResumeMatch = inGameMode || (activeMatchSession && (nowSec - activeMatchSession.startEpoch) < 10800);
+        const canResumeTraining = !canResumeMatch && (inTrainingSession || (activeTrainingSession && (nowSec - activeTrainingSession.startEpoch) < 10800));
 
         let matchLedOverride = null;
         if (canResumeMatch && activeMatchSession) {
@@ -5271,6 +6409,18 @@ window.bleManager.onStateChange = async (isConnected, name, mac, flashProfile) =
             document.getElementById('twistToleranceInput').value = activeMatchSession.twistTolDeg ?? 0.53;
             document.getElementById('lawnSpeedInput').value = activeMatchSession.lawnSpeed ?? 10.0;
             updateLawnSpeedLabel();
+            syncAppConfig();
+        } else if (canResumeTraining && activeTrainingSession) {
+            const distEl = document.getElementById('trainerDistSetup');
+            if (distEl && activeTrainingSession.targetDistM) {
+                distEl.value = String(activeTrainingSession.targetDistM);
+                distEl.dispatchEvent(new Event('input'));
+                document.getElementById('twistToleranceInput').value = parseFloat(document.getElementById('trainerTwistSetup')?.value) || 1.0;
+            }
+            if (activeTrainingSession.lawnSpeed) {
+                document.getElementById('lawnSpeedInput').value = activeTrainingSession.lawnSpeed;
+                updateLawnSpeedLabel();
+            }
             syncAppConfig();
         }
 
@@ -5283,7 +6433,6 @@ window.bleManager.onStateChange = async (isConnected, name, mac, flashProfile) =
             updateMatchDashboardStatus(window.matchCalibrating ? 'calibrating' : 'active');
             renderMatchDashboardStats();
         } else if (canResumeMatch) {
-            // Seamlessly resume active match after a browser tab refresh (< 6 hours old)
             inGameMode = true;
             appState = 7;
             window.matchCalibrating = false;
@@ -5295,14 +6444,31 @@ window.bleManager.onStateChange = async (isConnected, name, mac, flashProfile) =
             updateMatchDashboardStatus('active');
             renderMatchDashboardStats();
             showToast("Resumed active on-course match.");
+        } else if (inTrainingSession || canResumeTraining) {
+            lastAutoResendTMs = Date.now();
+            inTrainingSession = true;
+            appState = 71;
+            trainSubState = 1;
+            document.getElementById('ready-group')?.classList.add('hidden');
+            document.getElementById('swing-state')?.classList.add('hidden');
+            document.getElementById('active-training-dock')?.classList.remove('hidden');
+            document.getElementById('control-panel')?.classList.remove('hidden');
+            await window.bleManager.sendCommand([84], true); // 1-byte 'T': resume without recalibrating
+            updateTrainingDockStatus('waiting');
+            showToast("Resumed active On-Court Session.");
         } else {
             if (activeMatchSession) {
                 activeMatchSession = null;
                 saveActiveMatchSession();
             }
+            if (activeTrainingSession) {
+                activeTrainingSession = null;
+                saveActiveTrainingSession();
+            }
             await window.bleManager.sendCommand([76]);
         }
         flushPendingMatchStrikes();
+        flushPendingTrainingStrikes();
         showToast(`Connected to ${displayTitle} (${mac})`);
     }
 };
@@ -5439,6 +6605,7 @@ window.bleManager.onTelemetryData = (t) => {
     if (devHudEnabled) renderDiagnosticHUD(t);
 };
 window.bleManager.onHistoricalStrike = handleHistoricalStrike;
+window.bleManager.onHistoricalTrainingStrike = handleHistoricalTrainingStrike;
 window.bleManager.onLiveStrike = handleLiveStrike;
 window.bleManager.onError = showToast;
 
@@ -5450,9 +6617,9 @@ setInterval(() => {
     if (window.bleManager && window.bleManager.device && window.bleManager.device.gatt.connected) {
         if (appState === 1) {
             sendBleCommand([80]); // 'P' every 10s when Idle
-        } else if (appState === 7 && !window.matchCalibrating) {
+        } else if ((appState === 7 && !window.matchCalibrating) || appState === 71) {
             matchBatteryPollTick = (matchBatteryPollTick + 1) % 6;
-            if (matchBatteryPollTick === 0) sendBleCommand([80]); // 'P' every 60s in Match Mode
+            if (matchBatteryPollTick === 0) sendBleCommand([80]); // 'P' every 60s in Match / Training Waiting
         }
     }
 }, 10000);
@@ -5598,6 +6765,7 @@ window.exitMatch3DView = function(silent = false) {
     updateSmoothTrail(0);
     virtualBall.visible = false;
     resetGhostHeadToPivot();
+    rebuildArcPts(loadedRadius, getOptimumArcHalfAngleDeg(loadedRadius));
 
     if (inGameMode) {
         document.getElementById('game-mode-dashboard')?.classList.remove('hidden');
@@ -5618,17 +6786,19 @@ window.exitMatch3DView = function(silent = false) {
     }
 };
 
-window.inspectMatchStrike = function(s, meta = {}) {
+window.inspectReconstructedStrike = function(s, meta = {}) {
     if (!s) return;
     if (appState === 2 || appState === 3 || appState === 4) return;
 
-    const massG       = Number(meta.massG) || activeMatchSession?.massG || Math.round((AppConfig.massKg || 1.0) * 1000);
+    const isTrainingRow = meta.kind === 'training' || (s.pivot_quat !== undefined && s.q0 === undefined);
+
+    const massG       = Number(meta.massG) || activeMatchSession?.massG || activeTrainingSession?.massG || Math.round((AppConfig.massKg || 1.0) * 1000);
     const massKg      = massG / 1000.0;
-    const lawnSpeed   = Number(meta.lawnSpeed) || activeMatchSession?.lawnSpeed || AppConfig.lawnSpeed || 10.0;
-    const targetDistM = Number(meta.targetDistM) || activeMatchSession?.targetDistM || 10.0;
+    const lawnSpeed   = Number(meta.lawnSpeed) || Number(s.lawn_speed) || activeMatchSession?.lawnSpeed || AppConfig.lawnSpeed || 10.0;
+    const targetDistM = Number(meta.targetDistM) || Number(s.target_dist_m) || activeMatchSession?.targetDistM || (isTrainingRow ? 5.0 : 10.0);
     const strokeNum   = meta.strokeNum || 1;
 
-    const speedMps = Number(s.z_vel) || 0;
+    const speedMps = Number(isTrainingRow ? s.speed_mps : s.z_vel) || 0;
     const estDistM = (s.est_dist_m !== null && s.est_dist_m !== undefined)
         ? Number(s.est_dist_m)
         : calculateEstimatedDistance(speedMps, massKg, lawnSpeed);
@@ -5637,57 +6807,90 @@ window.inspectMatchStrike = function(s, meta = {}) {
         ? Number(s.dwell_ms)
         : calculateTrueDwell(speedMps, s.peak_g || 0, massKg);
 
-    const isSoftShot = (s.off_center_mm === null || s.off_center_mm === undefined) && speedMps < 1.2;
-    const offMm = isSoftShot
-        ? null
-        : ((s.off_center_mm !== null && s.off_center_mm !== undefined)
-            ? Math.abs(Number(s.off_center_mm))
-            : Math.abs(calculateOffCenterImpact(Math.abs(s.peak_twist || 0), speedMps, massG)));
-    const offDir = offMm === null ? '' : (s.off_center_dir || (offMm < 2.0 ? 'C' : ((s.peak_twist || 0) > 0 ? 'R' : 'L')));
-    const rawDevCm = (offMm === null || offDir === 'C' || offMm < 2.0)
-        ? 0
-        : (offDir === 'L' ? -(offMm / 10.0) : (offMm / 10.0));
+    let offMm = null;
+    let offDir = '';
+    let rawDevCm = 0;
+
+    if (isTrainingRow) {
+        if (s.is_strike && s.off_center_mm != null) {
+            offMm = Math.abs(Number(s.off_center_mm));
+            offDir = s.dir || (offMm < 2.0 ? 'C' : '');
+            rawDevCm = (s.raw_dev_cm != null) ? Number(s.raw_dev_cm) : (offDir === 'L' ? -(offMm / 10.0) : (offMm / 10.0));
+        } else if (s.path_dev_cm != null) {
+            offMm = Math.abs(Number(s.path_dev_cm)) * 10.0;
+            offDir = s.dir || 'C';
+            rawDevCm = (s.raw_dev_cm != null) ? Number(s.raw_dev_cm) : (offDir === 'L' ? -Number(s.path_dev_cm) : Number(s.path_dev_cm));
+        }
+    } else {
+        const isSoftShot = (s.off_center_mm === null || s.off_center_mm === undefined) && speedMps < 1.2;
+        offMm = isSoftShot
+            ? null
+            : ((s.off_center_mm !== null && s.off_center_mm !== undefined)
+                ? Math.abs(Number(s.off_center_mm))
+                : Math.abs(calculateOffCenterImpact(Math.abs(s.peak_twist || 0), speedMps, massG)));
+        offDir = offMm === null ? '' : (s.off_center_dir || (offMm < 2.0 ? 'C' : ((s.peak_twist || 0) > 0 ? 'R' : 'L')));
+        rawDevCm = (offMm === null || offDir === 'C' || offMm < 2.0)
+            ? 0
+            : (offDir === 'L' ? -(offMm / 10.0) : (offMm / 10.0));
+    }
 
     const deflDeg = (s.deflection_deg !== null && s.deflection_deg !== undefined)
         ? Number(s.deflection_deg)
         : Math.abs(s.peak_twist || 0) * (dwellMs / 1000.0);
 
-    const hasNewSchema = (s.tare_locked !== null && s.tare_locked !== undefined) || (s.downswing_twist_deg !== null && s.downswing_twist_deg !== undefined);
-    const tareLocked   = hasNewSchema ? Boolean(s.tare_locked) : false;
-    const faceAngleDeg = (tareLocked && s.face_angle !== null && s.face_angle !== undefined) ? Number(s.face_angle) : 0;
-    const dsTwistDeg   = (s.downswing_twist_deg !== null && s.downswing_twist_deg !== undefined) ? Number(s.downswing_twist_deg) : 0;
-    const launchDeg    = tareLocked
-        ? ((s.launch_dev_deg !== null && s.launch_dev_deg !== undefined)
-            ? Number(s.launch_dev_deg)
-            : ((0.80 * faceAngleDeg) + (0.40 * deflDeg)))
-        : (0.40 * deflDeg);
+    const hasMatchTareSchema = (s.tare_locked !== null && s.tare_locked !== undefined) || (s.downswing_twist_deg !== null && s.downswing_twist_deg !== undefined);
+    const tareLocked   = isTrainingRow ? true : (hasMatchTareSchema ? Boolean(s.tare_locked) : false);
+    const faceAngleDeg = isTrainingRow
+        ? (s.plane_twist != null ? Number(s.plane_twist) : 0)
+        : ((tareLocked && s.face_angle != null) ? Number(s.face_angle) : 0);
+    const dsTwistDeg   = isTrainingRow ? 0 : (s.downswing_twist_deg != null ? Number(s.downswing_twist_deg) : 0);
+    const aoaVal       = isTrainingRow
+        ? (s.strike_angle_deg != null ? Number(s.strike_angle_deg) : null)
+        : (s.aoa_deg != null ? Number(s.aoa_deg) : null);
+
+    const launchDeg = isTrainingRow
+        ? (s.true_launch_deg != null ? Number(s.true_launch_deg) : faceAngleDeg)
+        : (tareLocked
+            ? (s.launch_dev_deg != null ? Number(s.launch_dev_deg) : ((0.80 * faceAngleDeg) + (0.40 * deflDeg)))
+            : (0.40 * deflDeg));
     const launchRads = THREE.MathUtils.degToRad(launchDeg);
 
-    // 1. Reconstruct exact impact quaternion (aligned to address tare when locked, impact heading when unlocked)
-    const q0 = Number(s.q0), q1 = Number(s.q1), q2 = Number(s.q2), q3 = Number(s.q3);
-    const hasQuat = Number.isFinite(q0) && Number.isFinite(q1) && Number.isFinite(q2) && Number.isFinite(q3) &&
-                    (q0 * q0 + q1 * q1 + q2 * q2 + q3 * q3) > 0.01;
+    // 1. Reconstruct exact impact quaternion (Training uses Three.js pivot_quat; Match uses raw q0..q3)
     let pivotQuat;
-    if (hasQuat) {
-        pivotQuat = mapFirmwareQuatToThree(q0, q1, q2, q3);
-        if (s.aoa_deg !== null && s.aoa_deg !== undefined && !isNaN(Number(s.aoa_deg))) {
-            const impEuler = new THREE.Euler().setFromQuaternion(pivotQuat, 'YXZ');
-            impEuler.x = -THREE.MathUtils.degToRad(Number(s.aoa_deg));
-            pivotQuat.setFromEuler(impEuler, 'YXZ');
-        }
+    if (isTrainingRow && s.pivot_quat && Number.isFinite(Number(s.pivot_quat.w))) {
+        pivotQuat = new THREE.Quaternion(
+            Number(s.pivot_quat.x) || 0,
+            Number(s.pivot_quat.y) || 0,
+            Number(s.pivot_quat.z) || 0,
+            Number(s.pivot_quat.w)
+        ).normalize();
     } else {
-        const pitch = THREE.MathUtils.degToRad(-(Number(s.aoa_deg) || 0));
-        const yaw   = THREE.MathUtils.degToRad(faceAngleDeg);
-        const roll  = THREE.MathUtils.degToRad((s.lean_dir === 'R' ? -1 : 1) * (Number(s.lean_deg) || 0));
-        pivotQuat = new THREE.Quaternion().setFromEuler(new THREE.Euler(pitch, yaw, roll, 'YXZ'));
+        const q0 = Number(s.q0), q1 = Number(s.q1), q2 = Number(s.q2), q3 = Number(s.q3);
+        const hasQuat = Number.isFinite(q0) && Number.isFinite(q1) && Number.isFinite(q2) && Number.isFinite(q3) &&
+                        (q0 * q0 + q1 * q1 + q2 * q2 + q3 * q3) > 0.01;
+        if (hasQuat) {
+            pivotQuat = mapFirmwareQuatToThree(q0, q1, q2, q3);
+            if (aoaVal !== null && !isNaN(aoaVal)) {
+                const impEuler = new THREE.Euler().setFromQuaternion(pivotQuat, 'YXZ');
+                impEuler.x = -THREE.MathUtils.degToRad(aoaVal);
+                pivotQuat.setFromEuler(impEuler, 'YXZ');
+            }
+        } else {
+            const pitch = THREE.MathUtils.degToRad(-(aoaVal || 0));
+            const yaw   = THREE.MathUtils.degToRad(faceAngleDeg);
+            const lean  = isTrainingRow ? Number(s.shaft_lean_deg || 0) : Number(s.lean_deg || 0);
+            const roll  = THREE.MathUtils.degToRad((s.lean_dir === 'R' ? -1 : 1) * lean);
+            pivotQuat = new THREE.Quaternion().setFromEuler(new THREE.Euler(pitch, yaw, roll, 'YXZ'));
+        }
     }
 
-    // 2. Dynamic shaft extension from measured dyn_radius_cm
-    const dynRadCm = (s.dyn_radius_cm && Number(s.dyn_radius_cm) > 10) ? Number(s.dyn_radius_cm) : loadedRadius;
+    // 2. Dynamic shaft extension
+    const rawRadCm = isTrainingRow ? s.swing_radius_cm : s.dyn_radius_cm;
+    const dynRadCm = (rawRadCm && Number(rawRadCm) > 10) ? Number(rawRadCm) : loadedRadius;
     const extension = Math.max(-40.0, Math.min(40.0, dynRadCm - loadedRadius));
     const effectiveRadiusCm = loadedRadius + extension;
 
-    // 3. Reset plumb environment & anchor mallet face to exact off-center contact point on the red ball
+    // 3. Reset plumb environment & anchor mallet face to exact contact point
     playbackMode = false;
     isPaused = false;
     isReviewingLog = true;
@@ -5700,9 +6903,9 @@ window.inspectMatchStrike = function(s, meta = {}) {
     virtualBall.visible = true;
 
     const matchCast = {
-        isStrike: true,
+        isStrike: isTrainingRow ? Boolean(s.is_strike) : true,
         isMatchUnlocked: !tareLocked,
-        isWhiff: false,
+        isWhiff: Boolean(s.is_whiff),
         rawDev: rawDevCm,
         dev: Math.abs(rawDevCm),
         dir: offDir || 'C',
@@ -5713,7 +6916,7 @@ window.inspectMatchStrike = function(s, meta = {}) {
         trueLaunchRads: launchRads,
         estDist: estDistM,
         targetDistM: targetDistM,
-        isHit: tareLocked && Math.abs((targetDistM * 100.0) * Math.sin(launchRads)) <= 9.2 && estDistM >= targetDistM,
+        isHit: tareLocked && !s.is_whiff && Math.abs((targetDistM * 100.0) * Math.sin(launchRads)) <= 9.2 && estDistM >= targetDistM,
         extension: extension,
         pivotQuat: pivotQuat,
         pivotPos: new THREE.Vector3(0, pivotBaseY + extension, 0),
@@ -5724,18 +6927,195 @@ window.inspectMatchStrike = function(s, meta = {}) {
     solveStrikeAnchoredPose(matchCast);
     activeMatch3DCast = matchCast;
 
-    // 4. Reconstruct measured downswing arc from back_arc_cm + downswing_twist_deg
+    // 4. Reconstruct measured pendulum arc (Full multi-cast pendulum reconstruction for Training swings)
     rawTracePoints.length = 0;
-    const backArcCm = Number(s.back_arc_cm) || 0;
-    if (backArcCm >= 3.0) {
-        const backRad    = Math.min(Math.PI * 0.65, backArcCm / effectiveRadiusCm);
-        const dsTwistRad = THREE.MathUtils.degToRad(dsTwistDeg);
-        const impEuler   = new THREE.Euler().setFromQuaternion(matchCast.pivotQuat, 'YXZ');
-        const sweetMm    = (AppConfig.sweetSpot || 1.5) * 10.0;
-        const arcColor   = s.fault_detected
-            ? { r: 0.94, g: 0.27, b: 0.27 }
-            : (offMm !== null && offMm > sweetMm ? { r: 0.96, g: 0.62, b: 0.04 } : { r: 0.06, g: 0.73, b: 0.51 });
+    const synthFrames = [];
+    const backArcCm = Number(isTrainingRow ? s.backswing_arc_cm : s.back_arc_cm) || 0;
+    const impEuler  = new THREE.Euler().setFromQuaternion(matchCast.pivotQuat, 'YXZ');
+    const sweetMm   = (AppConfig.sweetSpot || 1.5) * 10.0;
+    const arcColor  = s.fault_detected
+        ? { r: 0.94, g: 0.27, b: 0.27 }
+        : (offMm !== null && offMm > sweetMm ? { r: 0.96, g: 0.62, b: 0.04 } : { r: 0.06, g: 0.73, b: 0.51 });
+    const backColor = { r: 1.0, g: 1.0, b: 0.0 };
+    const dsTwistRad = THREE.MathUtils.degToRad(dsTwistDeg);
 
+    let impactTrailIdx = 0;
+
+    if (isTrainingRow) {
+        // Use all passes of the swing when replaying/viewing the full swing; otherwise single selected pass
+        const rawPasses = (Array.isArray(meta.swingRows) && meta.swingRows.length > 0)
+            ? meta.swingRows
+            : [s];
+
+        const buildTrainingPassPose = (row) => {
+            if (row === s) {
+                return {
+                    row,
+                    pivotQuat: matchCast.pivotQuat.clone(),
+                    pivotPos: matchCast.pivotPos.clone(),
+                    extension: matchCast.extension,
+                    effR: effectiveRadiusCm,
+                    euler: impEuler.clone(),
+                    color: arcColor,
+                    deflDeg: Number(row.deflection_deg) || 0,
+                    isStrike: Boolean(row.is_strike)
+                };
+            }
+            const rRad = (row.swing_radius_cm && Number(row.swing_radius_cm) > 10) ? Number(row.swing_radius_cm) : loadedRadius;
+            const rExt = Math.max(-40.0, Math.min(40.0, rRad - loadedRadius));
+            const rEff = loadedRadius + rExt;
+            let rQuat;
+            if (row.pivot_quat && Number.isFinite(Number(row.pivot_quat.w))) {
+                rQuat = new THREE.Quaternion(
+                    Number(row.pivot_quat.x) || 0,
+                    Number(row.pivot_quat.y) || 0,
+                    Number(row.pivot_quat.z) || 0,
+                    Number(row.pivot_quat.w)
+                ).normalize();
+            } else {
+                const pPitch = THREE.MathUtils.degToRad(-(Number(row.strike_angle_deg) || 0));
+                const pYaw   = THREE.MathUtils.degToRad(Number(row.plane_twist) || 0);
+                const pRoll  = THREE.MathUtils.degToRad((row.lean_dir === 'R' ? -1 : 1) * (Number(row.shaft_lean_deg) || 0));
+                rQuat = new THREE.Quaternion().setFromEuler(new THREE.Euler(pPitch, pYaw, pRoll, 'YXZ'));
+            }
+            let rDevCm = 0;
+            let rOffMm = null;
+            if (row.is_strike && row.off_center_mm != null) {
+                rOffMm = Math.abs(Number(row.off_center_mm));
+                rDevCm = (row.raw_dev_cm != null) ? Number(row.raw_dev_cm) : (row.dir === 'L' ? -(rOffMm / 10.0) : (rOffMm / 10.0));
+            } else if (row.path_dev_cm != null) {
+                rOffMm = Math.abs(Number(row.path_dev_cm)) * 10.0;
+                rDevCm = (row.raw_dev_cm != null) ? Number(row.raw_dev_cm) : (row.dir === 'L' ? -Number(row.path_dev_cm) : Number(row.path_dev_cm));
+            }
+            const tempCast = {
+                rawDev: rDevCm,
+                extension: rExt,
+                pivotQuat: rQuat,
+                pivotPos: new THREE.Vector3(0, pivotBaseY + rExt, 0),
+                pos: new THREE.Vector3(),
+                rot: rQuat.clone()
+            };
+            solveStrikeAnchoredPose(tempCast);
+            const rCol = row.fault_detected
+                ? { r: 0.94, g: 0.27, b: 0.27 }
+                : (rOffMm !== null && rOffMm > sweetMm ? { r: 0.96, g: 0.62, b: 0.04 } : { r: 0.06, g: 0.73, b: 0.51 });
+            return {
+                row,
+                pivotQuat: tempCast.pivotQuat,
+                pivotPos: tempCast.pivotPos,
+                extension: rExt,
+                effR: rEff,
+                euler: new THREE.Euler().setFromQuaternion(tempCast.pivotQuat, 'YXZ'),
+                color: rCol,
+                deflDeg: Number(row.deflection_deg) || 0,
+                isStrike: Boolean(row.is_strike)
+            };
+        };
+
+        const pushSynth = (qStep, pPos, extVal, isFwd, col, timeMs) => {
+            const effRad = loadedRadius + extVal;
+            const headPos = pPos.clone().add(
+                new THREE.Vector3(0, -effRad, 0).applyQuaternion(qStep)
+            );
+            rawTracePoints.push({ pos: headPos, rot: qStep, color: col, isForward: isFwd, time: timeMs });
+            synthFrames.push({
+                rotation: qStep.clone(),
+                forceMag: 1.0,
+                rawPtIndex: rawTracePoints.length,
+                pivotPos: pPos.clone(),
+                extension: extVal,
+                time: timeMs
+            });
+        };
+
+        let cursorMs = 0;
+        let prevEndEuler = null;
+        let prevEndPivot = null;
+        let prevEndExt   = 0;
+
+        rawPasses.forEach((pRow, pIdx) => {
+            const isLastPass = (pIdx === rawPasses.length - 1);
+            const pose = buildTrainingPassPose(pRow);
+            const pBackArc = Number(pRow.backswing_arc_cm) || 0;
+            const effBackArc = pBackArc >= 3.0 ? pBackArc : 24.0;
+            const backRad    = Math.max(0.10, Math.min(Math.PI * 0.65, effBackArc / pose.effR));
+            const followRad  = Math.max(0.12, backRad * (isLastPass ? 0.65 : 0.75));
+            const deflRad    = (isLastPass && pose.isStrike) ? THREE.MathUtils.degToRad(pose.deflDeg || 0) : 0;
+
+            const rawTempo   = Number(pRow.tempo_bpm) || 0;
+            const cycleMs    = (rawTempo >= 20 && rawTempo <= 140) ? Math.round(60000 / rawTempo) : 0;
+            const rawDownMs  = Number(pRow.downswing_time_ms) || 0;
+            const rawBackMs  = Number(pRow.backswing_time_ms) || 0;
+            const downMs     = (rawDownMs >= 80 && rawDownMs <= 1500) ? rawDownMs : (cycleMs > 0 ? Math.round(cycleMs * 0.28) : 360);
+            const backMs     = (rawBackMs >= 120 && rawBackMs <= 2500) ? rawBackMs : (cycleMs > 0 ? Math.round(cycleMs * 0.44) : Math.round(Math.max(350, Math.min(1000, downMs * 1.5))));
+            const followMs   = Math.round(Math.max(280, Math.min(700, downMs * 1.25)));
+
+            // 1) Backswing: from address on Pass 0, or smoothly from previous pass's follow-through peak on subsequent passes
+            const startEuler = prevEndEuler ? prevEndEuler : new THREE.Euler(pose.euler.x, 0, pose.euler.z, 'YXZ');
+            const startPivot = prevEndPivot ? prevEndPivot : pose.pivotPos;
+            const startExt   = prevEndEuler ? prevEndExt   : pose.extension;
+            const backTargetPitch = pose.euler.x + backRad;
+            const backDurMs  = prevEndEuler ? Math.round(backMs * 1.15) : backMs;
+            const backSteps  = Math.max(8, Math.round(backDurMs / 40));
+            const backStartIdx = (pIdx === 0) ? 0 : 1;
+
+            for (let i = backStartIdx; i <= backSteps; i++) {
+                const u = i / backSteps;
+                const ease = 0.5 - 0.5 * Math.cos(Math.PI * u);
+                const qStep = new THREE.Quaternion().setFromEuler(new THREE.Euler(
+                    startEuler.x + (backTargetPitch - startEuler.x) * ease,
+                    startEuler.y + (pose.euler.y - startEuler.y) * ease,
+                    startEuler.z + (pose.euler.z - startEuler.z) * ease,
+                    'YXZ'
+                ));
+                const pStep = startPivot.clone().lerp(pose.pivotPos, ease);
+                const eStep = startExt + (pose.extension - startExt) * ease;
+                pushSynth(qStep, pStep, eStep, false, backColor, Math.round(cursorMs + u * backDurMs));
+            }
+            cursorMs += backDurMs;
+
+            // 2) Downswing into ball plane
+            const downSteps = Math.max(8, Math.round(downMs / 40));
+            for (let i = 1; i <= downSteps; i++) {
+                const u = i / downSteps;
+                const sCurve = 1.0 - Math.cos(u * Math.PI * 0.5);
+                const qStep = new THREE.Quaternion().setFromEuler(new THREE.Euler(
+                    pose.euler.x + backRad * (1.0 - sCurve),
+                    pose.euler.y,
+                    pose.euler.z,
+                    'YXZ'
+                ));
+                pushSynth(qStep, pose.pivotPos, pose.extension, true, pose.color, Math.round(cursorMs + u * downMs));
+            }
+            cursorMs += downMs;
+
+            // Only the LAST pass in the swing triggers ball launch
+            if (isLastPass) {
+                impactTrailIdx = Math.max(0, rawTracePoints.length - 1);
+            }
+
+            // 3) Follow-through
+            const followSteps = Math.max(8, Math.round(followMs / 40));
+            for (let i = 1; i <= followSteps; i++) {
+                const u = i / followSteps;
+                const fCurve = Math.sin(u * Math.PI * 0.5);
+                const recoilEase = 1.0 - Math.pow(1.0 - u, 3);
+                const qStep = new THREE.Quaternion().setFromEuler(new THREE.Euler(
+                    pose.euler.x - followRad * fCurve,
+                    pose.euler.y + deflRad * recoilEase,
+                    pose.euler.z,
+                    'YXZ'
+                ));
+                pushSynth(qStep, pose.pivotPos, pose.extension, true, pose.color, Math.round(cursorMs + u * followMs));
+            }
+            cursorMs += followMs;
+
+            prevEndEuler = new THREE.Euler(pose.euler.x - followRad, pose.euler.y + deflRad, pose.euler.z, 'YXZ');
+            prevEndPivot = pose.pivotPos.clone();
+            prevEndExt   = pose.extension;
+        });
+    } else if (backArcCm >= 3.0) {
+        const backRad = Math.min(Math.PI * 0.65, backArcCm / effectiveRadiusCm);
         const steps = 24;
         for (let i = 0; i <= steps; i++) {
             const u = i / steps;
@@ -5751,14 +7131,18 @@ window.inspectMatchStrike = function(s, meta = {}) {
             );
             rawTracePoints.push({ pos: headPos, rot: qStep, color: arcColor, isForward: true, time: i * 20 });
         }
+        impactTrailIdx = Math.max(0, rawTracePoints.length - 1);
     }
+
+    matchCast.trailIndex = impactTrailIdx;
     visBase = true;
     visWobble = false;
     visTwist = false;
     updateSmoothTrail();
     window.updateMeshVisibility();
+    window.syncTrainingDisplayBars?.();
 
-    // 5. Apply mallet pose, ghost square reference, optimum arc & launch lasers
+    // 5. Apply mallet pose, ghost square reference, optimum arc (anchored to loadedRadius) & launch lasers
     finalReviewPivotQuat.copy(matchCast.pivotQuat);
     finalReviewPivotPos.copy(matchCast.pivotPos);
     finalReviewExtension = matchCast.extension;
@@ -5773,11 +7157,71 @@ window.inspectMatchStrike = function(s, meta = {}) {
     if (isGhostEnabled) positionGhostReferenceBehindBall(matchCast.extension, getDynamicFaceZ());
     else resetGhostHeadToPivot();
 
-    rebuildArcPts(effectiveRadiusCm, getOptimumArcHalfAngleDeg(effectiveRadiusCm), getDynamicFaceZ());
+    rebuildArcPts(loadedRadius, getOptimumArcHalfAngleDeg(loadedRadius), getDynamicFaceZ());
     drawStrikeLaser(matchCast);
     resetBallRollAnimation(false);
 
-    // 6. Frame camera & show compact 3D bar
+    // 6. Reconstructed Training swing: use Single-Shot #playback-panel controls (never #match-3d-bar)
+    if (isTrainingRow) {
+        viewingMatchStroke3D = false;
+        match3DFromDashboard = false;
+        document.getElementById('match-3d-bar')?.classList.add('hidden');
+        recordedFrames = synthFrames;
+
+        const wantAutoPlay = Boolean(meta.autoPlay);
+        window._replayTargetCast = !matchCast.isWhiff ? matchCast : null;
+        window._replayBallLaunched = !wantAutoPlay;
+
+        if (wantAutoPlay) {
+            if (scrubberInput) {
+                scrubberInput.min = 0;
+                scrubberInput.max = Math.max(0, recordedFrames.length - 1);
+                scrubberInput.value = 0;
+            }
+            if (scrubberLabelEl) scrubberLabelEl.innerText = `1 / ${recordedFrames.length}`;
+
+            resetCameraToSwingView();
+            playbackMode = true;
+            isPaused = false;
+            setAutoSlowMo(false);
+            playbackIndex = 0;
+            playbackElapsedMs = 0;
+            lastAnimFrameTime = performance.now();
+            lastRenderedTrailIdx = -1;
+            setTrailDrawLimit(0);
+            setPauseBtnUI(false);
+            resetBallRollAnimation(!!window._replayTargetCast);
+
+            const swingStateTxt = document.getElementById('swing-state');
+            if (swingStateTxt) {
+                swingStateTxt.innerText = `REPLAYING SWING #${strokeNum}...`;
+                swingStateTxt.className = "text-accent text-center font-bold mb-4";
+            }
+            document.getElementById('playback-panel')?.classList.remove('hidden');
+
+            const panel = document.getElementById('history-panel');
+            if (window.innerWidth <= 768) {
+                panel?.classList.remove('mobile-open');
+                document.getElementById('control-panel')?.classList.remove('hidden');
+            } else {
+                panel?.classList.add('desktop-closed');
+            }
+        } else {
+            // Static review (tapped a Cast row or Swing card): show full trace & pose without launching ball
+            playbackMode = false;
+            isPaused = false;
+            setAutoSlowMo(false);
+            document.getElementById('playback-panel')?.classList.add('hidden');
+            const swingStateTxt = document.getElementById('swing-state');
+            if (swingStateTxt) {
+                swingStateTxt.innerText = `VIEWING SWING #${strokeNum}. DRAG CAMERA.`;
+                swingStateTxt.className = "text-warning text-center font-bold mb-4";
+            }
+        }
+        return;
+    }
+
+    // Match Mode stroke: frame camera & show compact Match 3D bar
     const wasAlreadyViewing = viewingMatchStroke3D;
     viewingMatchStroke3D = true;
     match3DFromDashboard = Boolean(meta.fromLiveDashboard);
@@ -5805,6 +7249,222 @@ window.inspectMatchStrike = function(s, meta = {}) {
         document.getElementById('history-panel')?.classList.remove('mobile-open');
     }
 };
+window.inspectMatchStrike = window.inspectReconstructedStrike;
+
+// ============================================================================
+// END-OF-SESSION REPORT CARD MODAL
+// ============================================================================
+let currentReportCardCtx = null;
+
+window.openSessionReportCard = async function(sessionId, opts = {}) {
+    const modal = document.getElementById('session-report-card-modal');
+    if (!modal) return;
+
+    let meta = opts.meta || (sessionId ? getLoadedTrainingSessionMeta(sessionId) : null) || {};
+    let rows = opts.rows || null;
+
+    if (!rows && sessionId && currentUser) {
+        const res = await fetchSessionCasts(sessionId);
+        rows = res.data || [];
+    }
+    rows = rows || [];
+
+    const stats = computeTrainingStats(rows);
+    currentReportCardCtx = { sessionId, meta, rows, stats };
+
+    const startDt = meta.started_at ? new Date(meta.started_at) : new Date();
+    const endDt = meta.ended_at ? new Date(meta.ended_at) : null;
+    const durMins = (endDt && endDt > startDt) ? Math.max(1, Math.round((endDt - startDt) / 60000)) : null;
+    const dateTxt = startDt.toLocaleString([], { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' });
+    const lawnTxt = `Lawn ${Number(meta.lawn_speed || AppConfig.lawnSpeed || 10).toFixed(1)}`;
+    const distTxt = stats.targetDistRange.label !== '--' ? `Target ${stats.targetDistRange.label}` : `Target ${meta.target_dist_m || 5}m`;
+
+    document.getElementById('rc-meta-line').innerText = [dateTxt, durMins ? `${durMins} min` : null, lawnTxt, distTxt].filter(Boolean).join(' · ');
+
+    // 1. Headline KPIs
+    document.getElementById('rc-kpi-counts').innerText = `${stats.totalSwings} / ${stats.strikeCount}`;
+    document.getElementById('rc-kpi-offline').innerText = stats.offlineStrikeCount > 0 ? `${stats.offlineStrikeCount} offline synced` : 'All connected';
+
+    document.getElementById('rc-kpi-hit').innerText = stats.hitPct !== null ? `${stats.hitPct}%` : '--';
+    document.getElementById('rc-kpi-target').innerText = `${stats.hitCount}/${stats.totalSwings} @ ${stats.targetDistRange.label}`;
+
+    document.getElementById('rc-kpi-sweet').innerText = stats.sweetSpotPct !== null ? `${stats.sweetSpotPct}%` : '--';
+    document.getElementById('rc-kpi-grip').innerText = stats.gripDeflPerMm !== null ? `Grip ${stats.gripDeflPerMm.toFixed(2)}°/mm` : 'Grip --';
+
+    document.getElementById('rc-kpi-mrd').innerText = stats.mrd80 !== null ? (stats.mrd80 >= 35 ? '35m+' : `${stats.mrd80.toFixed(1)}m`) : '--';
+    if (stats.launchBiasDeg !== null) {
+        const mu = Math.abs(stats.launchBiasDeg) < 0.05 ? 0 : stats.launchBiasDeg;
+        const sdTxt = stats.launchSdDeg !== null ? ` ±${stats.launchSdDeg.toFixed(1)}°` : '';
+        document.getElementById('rc-kpi-bias').innerText = `Bias ${mu > 0 ? '+' : ''}${mu.toFixed(1)}°${sdTxt}`;
+    } else {
+        document.getElementById('rc-kpi-bias').innerText = 'No launch data';
+    }
+
+    // 2. Error Attribution (Pro-gated breakdown)
+    const attrSection = document.getElementById('rc-attr-section');
+    if (AppConfig.isSubscribed && stats.attribution) {
+        attrSection.classList.remove('hidden');
+        const a = stats.attribution;
+        document.getElementById('rc-attr-top').innerText = `${a.topDriver.name} (${a.topDriver.pct}%)`;
+        document.getElementById('rc-bar-face').style.width = `${a.facePct}%`;
+        document.getElementById('rc-bar-defl').style.width = `${a.deflectionPct}%`;
+        document.getElementById('rc-bar-path').style.width = `${a.pathPct}%`;
+        document.getElementById('rc-attr-legend').innerHTML = `<span>Face ${a.facePct}%</span><span>Defl ${a.deflectionPct}%</span><span>Path ${a.pathPct}%</span>`;
+        const dirTxt = Math.abs(a.topDriver.signed) < 0.08 ? 'balanced L/R' : (a.topDriver.signed > 0 ? 'pulling Left' : 'pushing Right');
+        document.getElementById('rc-attr-callout').innerHTML = `Primary miss driver: <strong>${a.topDriver.name}</strong> (±${a.topDriver.avg.toFixed(2)}° launch impact, ${dirTxt}).`;
+    } else if (!AppConfig.isSubscribed) {
+        attrSection.classList.remove('hidden');
+        document.getElementById('rc-attr-top').innerText = 'PRO';
+        document.getElementById('rc-bar-face').style.width = '0%';
+        document.getElementById('rc-bar-defl').style.width = '0%';
+        document.getElementById('rc-bar-path').style.width = '0%';
+        document.getElementById('rc-attr-callout').innerText = 'Upgrade to PRO to unlock Miss Driver & Flinch breakdowns.';
+    } else {
+        attrSection.classList.add('hidden');
+    }
+
+    // 3. Execution & Flinch Check
+    const flinchRow = document.getElementById('rc-flinch-row');
+    if (AppConfig.isSubscribed && stats.flinch && stats.flinch.faceDelta !== null) {
+        flinchRow.classList.remove('hidden');
+        const fd = stats.flinch.faceDelta;
+        const ld = stats.flinch.launchDelta;
+        const fTxt = `${fd >= 0 ? '+' : ''}${fd.toFixed(1)}° face`;
+        const lTxt = ld !== null ? ` / ${ld >= 0 ? '+' : ''}${ld.toFixed(1)}° σ` : '';
+        document.getElementById('rc-flinch-val').innerText = `${fTxt}${lTxt}`;
+    } else {
+        flinchRow.classList.add('hidden');
+    }
+
+    const pendTxt = stats.medianAbsAccelPct !== null
+        ? `±${stats.medianAbsAccelPct}%${stats.avgPDeltaCm !== null ? ` · PΔ ${stats.avgPDeltaCm >= 0 ? '+' : ''}${stats.avgPDeltaCm}cm` : ''}`
+        : '--';
+    document.getElementById('rc-pendulum-val').innerText = AppConfig.isSubscribed ? pendTxt : 'PRO';
+    document.getElementById('rc-faults-val').innerText = String(stats.faultCount);
+
+    // 4. Highlights & Notes
+    const bestBtn = document.getElementById('rcBestStrikeBtn');
+    const outBtn = document.getElementById('rcOutlierStrikeBtn');
+    const canBest = Boolean(stats.bestStrike?.pivot_quat);
+    const canOut = Boolean(stats.largestOutlier?.pivot_quat && stats.largestOutlier !== stats.bestStrike);
+    bestBtn.classList.toggle('hidden', !canBest);
+    outBtn.classList.toggle('hidden', !canOut);
+
+    const notesInput = document.getElementById('rcNotesInput');
+    if (notesInput) notesInput.value = meta.notes || '';
+
+    const viewFullBtn = document.getElementById('rcViewFullSessionBtn');
+    if (viewFullBtn) viewFullBtn.classList.toggle('hidden', !sessionId);
+
+    modal.showModal();
+};
+
+async function saveReportCardNotesIfChanged() {
+    if (!currentReportCardCtx?.sessionId || !currentUser) return;
+    const notesVal = document.getElementById('rcNotesInput')?.value?.trim() || '';
+    if (notesVal === (currentReportCardCtx.meta?.notes || '')) return;
+    currentReportCardCtx.meta.notes = notesVal;
+    await updateCloudTrainingSession(currentReportCardCtx.sessionId, { notes: notesVal || null });
+}
+
+document.getElementById('closeReportCardBtn')?.addEventListener('click', async () => {
+    await saveReportCardNotesIfChanged();
+    document.getElementById('session-report-card-modal')?.close();
+});
+
+document.getElementById('rcNotesInput')?.addEventListener('change', () => {
+    saveReportCardNotesIfChanged();
+});
+
+document.getElementById('rcBestStrikeBtn')?.addEventListener('click', () => {
+    const row = currentReportCardCtx?.stats?.bestStrike;
+    if (!row) return;
+    document.getElementById('session-report-card-modal')?.close();
+    window.inspectReconstructedStrike(row, {
+        kind: 'training',
+        strokeNum: 1,
+        targetDistM: Number(row.target_dist_m) || Number(currentReportCardCtx.meta?.target_dist_m) || 5.0,
+        lawnSpeed: Number(currentReportCardCtx.meta?.lawn_speed) || AppConfig.lawnSpeed || 10.0,
+        massG: Number(currentReportCardCtx.meta?.mallet_mass_g) || Math.round(AppConfig.massKg * 1000)
+    });
+});
+
+document.getElementById('rcOutlierStrikeBtn')?.addEventListener('click', () => {
+    const row = currentReportCardCtx?.stats?.largestOutlier;
+    if (!row) return;
+    document.getElementById('session-report-card-modal')?.close();
+    window.inspectReconstructedStrike(row, {
+        kind: 'training',
+        strokeNum: 1,
+        targetDistM: Number(row.target_dist_m) || Number(currentReportCardCtx.meta?.target_dist_m) || 5.0,
+        lawnSpeed: Number(currentReportCardCtx.meta?.lawn_speed) || AppConfig.lawnSpeed || 10.0,
+        massG: Number(currentReportCardCtx.meta?.mallet_mass_g) || Math.round(AppConfig.massKg * 1000)
+    });
+});
+
+document.getElementById('rcViewFullSessionBtn')?.addEventListener('click', async () => {
+    await saveReportCardNotesIfChanged();
+    const sId = currentReportCardCtx?.sessionId;
+    document.getElementById('session-report-card-modal')?.close();
+    if (!sId && swingDatabase.length === 0) return;
+
+    const panel = document.getElementById('history-panel');
+    const openPanel = () => {
+        if (window.innerWidth <= 768) {
+            panel?.classList.add('mobile-open');
+            document.getElementById('control-panel')?.classList.add('hidden');
+        } else {
+            panel?.classList.remove('desktop-closed');
+        }
+    };
+
+    // If this session's full 25 Hz swings are still in RAM, open Live Swings so the trace/ribbon/replay toolbar is available
+    if (swingDatabase.length > 0 && (!sId || sId === lastLiveSessionId || sId === activeTrainingSession?.id)) {
+        setPanelContent('history');
+        showTrainingPanelSubview('live');
+        openPanel();
+        return;
+    }
+
+    setPanelContent('history');
+    showTrainingPanelSubview('overview');
+    openPanel();
+    await fetchCloudTrainingSessionDetail(sId);});
+
+document.getElementById('rcAskNathanielBtn')?.addEventListener('click', async () => {
+    await saveReportCardNotesIfChanged();
+    const rows = currentReportCardCtx?.rows || [];
+    const meta = currentReportCardCtx?.meta || {};
+    if (!rows.length) {
+        showToast("No swings recorded in this session yet.");
+        return;
+    }
+
+    const aiModal = document.getElementById('ai-coach-modal');
+    const content = document.getElementById('ai-coach-content');
+    if (!aiModal || !content) return;
+
+    document.getElementById('session-report-card-modal')?.close();
+    content.innerHTML = '<div class="text-center p-5 text-accent font-bold syncing">🤖 Reviewing your training session...</div>';
+    aiModal.showModal();
+
+    const advice = await getAiTrainingSessionFeedback(rows, {
+        date: meta.started_at ? new Date(meta.started_at).toLocaleString() : new Date().toLocaleString(),
+        lawnSpeedPlummers: Number(meta.lawn_speed) || AppConfig.lawnSpeed || 10.0,
+        malletMassG: Number(meta.mallet_mass_g) || Math.round(AppConfig.massKg * 1000),
+        sweetSpotCm: AppConfig.sweetSpot || 1.5,
+        handleLengthCm: AppConfig.handleLengthCm || 91.4,
+        skillTier: document.getElementById('difficultySelect')?.value || 'intermediate',
+        notes: meta.notes || null
+    });
+
+    const safeHtml = String(advice || '')
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/\*\*(.+?)\*\*/g, '<strong>$1</strong>');
+    content.innerHTML = `<div class="p-2" style="line-height: 1.6; font-size: 0.95rem; white-space: pre-wrap;">${safeHtml}</div>`;
+});
 
 // Tap the latest stroke card during an active match to inspect it in 3D
 document.getElementById('gm-latest-stats')?.addEventListener('click', (e) => {
@@ -5837,6 +7497,9 @@ document.getElementById('match3dCloseBtn')?.addEventListener('click', () => {
 
 window.fetchCloudMatches = fetchCloudMatches;
 window.fetchCloudStrikes = fetchCloudStrikes;
+window.fetchCloudTrainingSessions = fetchCloudTrainingSessions;
+window.fetchCloudTrainingSessionDetail = fetchCloudTrainingSessionDetail;
+window.deleteCloudTrainingSession = deleteCloudTrainingSession;
 window.openMatchEdit = openMatchEdit;
 window.deleteCloudSession = deleteCloudSession;
 

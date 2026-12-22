@@ -2,7 +2,7 @@
 import * as THREE from 'three';
 import { difficultyMatrix, getStarRating, getShaftTwist, calculateImpactForce, calculateTrueDwell, calculatePendulumDelta, calculateBackswingLiftCm, calculateEstimatedDistance, calculateOffCenterImpact } from './kinematics.js';
 import { showToast, formatOffset, buildCastRowHTML, formatTargetHitMissHTML } from './utils.js';
-import { updateDashboardData, clearDashboardData } from './dashboard.js';
+import { updateDashboardData, clearDashboardData, computeTrainingStats } from './dashboard.js';
 
 const SUPABASE_URL = 'https://ymqqthvgfsrdmairukfi.supabase.co';
 const SUPABASE_ANON_KEY = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InltcXF0aHZnZnNyZG1haXJ1a2ZpIiwicm9sZSI6ImFub24iLCJpYXQiOjE3ODM3NjIxMjQsImV4cCI6MjA5OTMzODEyNH0.IXf5VkCCVgBBRzmfD4BLOq_xNEcyhcySmDySq677E-E';
@@ -919,7 +919,7 @@ export async function fetchCloudMatches() {
     container.innerHTML = '<div class="text-muted text-center p-5">Fetching matches...</div>';
 
     const { data: matches, error } = await supabaseClient
-        .from('matches')
+        .from('matches_summary')
         .select('*')
         .eq('user_id', currentUser.id)
         .order('match_time_id', { ascending: false });
@@ -954,17 +954,25 @@ export async function fetchCloudMatches() {
         const vis = m.visibility || 'private';
         const visLabel = vis === 'public' ? '🌐 Public' : (vis === 'unlisted' ? '🔗 Unlisted' : '🔒 Private');
         const livePill = m.is_live ? `<span class="text-danger font-bold" style="font-size:0.7rem; margin-left:6px;">● LIVE</span>` : '';
+        const faultBadge = (m.fault_count > 0)
+            ? `<span class="text-danger font-bold" style="font-size:0.7rem; margin-left:6px;">⚠️ ${m.fault_count}</span>`
+            : '';
         const copyBtn = (vis !== 'private' && m.share_slug)
             ? `<button class="icon-btn" style="display:inline-block; padding:2px; margin-left:4px; opacity:0.8;" title="Copy Live Link" onclick="event.stopPropagation(); window.copyMatchLiveLink('${escAttr(m.share_slug)}')">🔗</button>`
             : '';
+
+        const strokeCount = m.stroke_count ?? 0;
+        const sweetStr = (m.sweet_spot_pct != null) ? `${Math.round(Number(m.sweet_spot_pct))}%` : '--';
+        const avgDistStr = (m.avg_dist_m != null) ? `${Number(m.avg_dist_m).toFixed(1)}m` : '--';
+        const avgFaceStr = (m.avg_abs_face_deg != null) ? `±${Number(m.avg_abs_face_deg).toFixed(1)}°` : '--';
 
         let editArgs = `'${escAttr(m.id)}', '${escAttr(m.location)}', '${escAttr(m.opponent)}', '${escAttr(m.event_type)}', ${m.lawn_speed}, '${escAttr(m.notes)}'`;
 
         matchChunks.push(`
             <div class="history-card" style="cursor: pointer; transition: 0.2s;" onclick="fetchCloudStrikes('${escAttr(m.id)}', ${m.mallet_mass}, ${m.lawn_speed}, '${escAttr(matchDate)}')">
-                <div class="card-header" style="border-bottom: none; margin-bottom: 0; padding-bottom: 0;">
+                <div class="card-header" style="border-bottom: 1px solid var(--border-color); margin-bottom: 8px; padding-bottom: 6px;">
                     <div>
-                        <span class="swing-title">${locStr}</span>${livePill}
+                        <span class="swing-title">${locStr}</span>${livePill}${faultBadge}
                         <button class="icon-btn" style="display:inline-block; padding: 2px; margin-left: 5px; opacity:0.7;" onclick="event.stopPropagation(); openMatchEdit(${editArgs})">✏️</button>${copyBtn}
                         ${oppStr}
                         <div class="text-muted" style="font-size: 0.7rem; margin-top: 2px;">${visLabel}</div>
@@ -973,6 +981,12 @@ export async function fetchCloudMatches() {
                         <span class="swing-time">${matchDate}</span><br>
                         <span class="text-accent font-bold" style="font-size: 0.8rem;">Lawn: ${m.lawn_speed}</span>
                     </div>
+                </div>
+                <div class="card-basic-stats" style="grid-template-columns: repeat(4, 1fr); gap: 6px; margin-bottom: 0;">
+                    <div class="stat-block"><span class="stat-lbl">Strokes</span><span class="stat-val">${strokeCount}</span></div>
+                    <div class="stat-block"><span class="stat-lbl">Sweet Spot</span><span class="stat-val text-warning">${sweetStr}</span></div>
+                    <div class="stat-block"><span class="stat-lbl">Avg Dist</span><span class="stat-val text-accent">${avgDistStr}</span></div>
+                    <div class="stat-block"><span class="stat-lbl">Avg |Face|</span><span class="stat-val">${avgFaceStr}</span></div>
                 </div>
             </div>`);
     });
@@ -1152,8 +1166,10 @@ export async function fetchCloudStrikes(matchUUID, mMass, mSpeed, mDate) {
             container.querySelectorAll('.match-stroke-card.active-cast-row').forEach(el => el.classList.remove('active-cast-row'));
             card.classList.add('active-cast-row');
 
-            if (typeof window.inspectMatchStrike === 'function') {
-                window.inspectMatchStrike(strikes[idx], {
+            const inspectFn = window.inspectReconstructedStrike || window.inspectMatchStrike;
+            if (typeof inspectFn === 'function') {
+                inspectFn(strikes[idx], {
+                    kind: 'match',
                     strokeNum: idx + 1,
                     targetDistM: matchInfo.target_dist_m || 10.0,
                     lawnSpeed: lawnVal,
@@ -1227,8 +1243,15 @@ function buildCloudCastPayload(c, index, swingId, isoTimestamp, currentTempo, ct
     const backArcCm = c.backArcLength ?? c.backArc ?? null;
     const backTimeMs = c.backswingTime || (c.isStrike ? (ctx.backswingTimeMs || null) : null);
 
+    const resolvedStrikeEpoch = c.isStrike
+        ? (ctx.strikeEpoch ?? c.strikeEpoch ?? null)
+        : null;
+
     return {
         swing_id: swingId,
+        session_id: ctx.sessionId ?? c.sessionId ?? null,
+        strike_epoch: resolvedStrikeEpoch != null ? Math.floor(resolvedStrikeEpoch) : null,
+        is_offline_backfill: !!(ctx.isOfflineBackfill || c.isOfflineBackfill),
         user_id: currentUser.id,
         mallet_id: activeMallet?.id || null,
         timestamp: isoTimestamp,
@@ -1280,6 +1303,7 @@ function buildCloudCastPayload(c, index, swingId, isoTimestamp, currentTempo, ct
         target_lateral_cm: targetLateralCm,
         is_hit: !!c.isHit,
         is_whiff: !!c.isWhiff,
+        fault_detected: !!(c.faultDetected || c.fault_detected),
         star_rating: c.stars || null,
         lawn_speed: ctx.lawnSpeed ?? null,
         sweet_spot_cm: ctx.sweetSpotCm ?? null,
@@ -1293,29 +1317,141 @@ function buildCloudCastPayload(c, index, swingId, isoTimestamp, currentTempo, ct
     };
 }
 
+export async function createCloudTrainingSession({
+    sessionTimeId,
+    lawnSpeed = 10.0,
+    targetDistM = 5.0,
+    massG = 1000,
+    singleSwing = false,
+    shotClockS = 10.0,
+    metronomeBpm = null,
+    isActive = true,
+    notes = null
+}) {
+    if (!currentUser) return { data: null, error: new Error('Not logged in') };
+
+    const payload = {
+        user_id: currentUser.id,
+        mallet_id: activeMallet?.id || null,
+        session_time_id: Math.floor(sessionTimeId),
+        started_at: new Date(Math.floor(sessionTimeId) * 1000).toISOString(),
+        ended_at: isActive ? null : new Date(Math.floor(sessionTimeId) * 1000).toISOString(),
+        is_active: !!isActive,
+        lawn_speed: parseFloat(lawnSpeed) || 10.0,
+        target_dist_m: parseFloat(targetDistM) || 5.0,
+        mallet_mass_g: Math.round(massG || 1000),
+        single_swing: !!singleSwing,
+        shot_clock_s: parseFloat(shotClockS) || 10.0,
+        metronome_bpm: metronomeBpm ? Math.round(metronomeBpm) : null,
+        notes: notes?.trim() || null
+    };
+
+    const { data, error } = await supabaseClient
+        .from('training_sessions')
+        .insert([payload])
+        .select()
+        .single();
+
+    if (error) {
+        console.error('Error creating training session:', error.message);
+        return { data: null, error };
+    }
+    return { data, error: null };
+}
+
+export async function updateCloudTrainingSession(sessionId, updates = {}) {
+    if (!currentUser || !sessionId) return { error: null };
+    const payload = { ...updates, updated_at: new Date().toISOString() };
+    const { error } = await supabaseClient
+        .from('training_sessions')
+        .update(payload)
+        .eq('id', sessionId)
+        .eq('user_id', currentUser.id);
+
+    if (error) console.error('Error updating training session:', error.message);
+    return { error };
+}
+
+export async function deleteCloudTrainingSession(sessionId) {
+    if (!currentUser || !sessionId) return false;
+    if (!confirm("Delete this training session and all of its recorded swings?")) return false;
+
+    const { error } = await supabaseClient
+        .from('training_sessions')
+        .delete()
+        .eq('id', sessionId)
+        .eq('user_id', currentUser.id);
+
+    if (error) {
+        showToast("Error deleting session: " + error.message);
+        return false;
+    }
+    showToast("Training session deleted.");
+    fetchCloudTrainingSessions();
+    return true;
+}
+
 export async function savePracticeCastsToCloud(castsArray, currentTempo, ctx = {}) {
     if (!currentUser || !castsArray || castsArray.length === 0) return null;
 
-    const uniqueSwingId = crypto.randomUUID();
+    const uniqueSwingId = ctx.swingId || crypto.randomUUID();
     const nowRealTime = Date.now();
-    const lastCastHwTime = castsArray[castsArray.length - 1].time;
+    const lastCastHwTime = castsArray[castsArray.length - 1].time ?? 0;
 
-    const castsToInsert = castsArray.map((c, index) => {
-        const exactCastTime = nowRealTime - (lastCastHwTime - c.time);
+    const rows = castsArray.map((c, index) => {
+        const exactCastTime = c.exactEpochMs ?? (nowRealTime - (lastCastHwTime - (c.time ?? lastCastHwTime)));
         const isoTimestamp = new Date(exactCastTime).toISOString();
         return buildCloudCastPayload(c, index, uniqueSwingId, isoTimestamp, currentTempo, ctx);
     });
 
-    const { error } = await supabaseClient.from('practice_casts').insert(castsToInsert);
-    if (error) {
-        console.error("Error saving practice casts:", error.message);
-        return null;
+    const castOnlyRows = rows.filter(r => r.strike_epoch === null);
+    const keyedStrikeRows = rows.filter(r => r.strike_epoch !== null);
+
+    if (castOnlyRows.length > 0) {
+        const { error } = await supabaseClient.from('practice_casts').insert(castOnlyRows);
+        if (error) {
+            console.error("Error saving practice casts:", error.message);
+            return null;
+        }
     }
+
+    if (keyedStrikeRows.length > 0) {
+        const { error } = await supabaseClient
+            .from('practice_casts')
+            .upsert(keyedStrikeRows, { onConflict: 'user_id,strike_epoch' });
+        if (error) {
+            console.error("Error upserting training strike:", error.message);
+            return null;
+        }
+    }
+
     return uniqueSwingId;
 }
 
+export async function upsertTrainingStrikeToCloud(sessionId, strikePayload) {
+    if (!currentUser || !strikePayload) {
+        return { ok: false, error: new Error('Missing auth or strike payload') };
+    }
+
+    const row = {
+        ...strikePayload,
+        session_id: sessionId || strikePayload.session_id || null,
+        user_id: currentUser.id
+    };
+
+    const { error } = await supabaseClient
+        .from('practice_casts')
+        .upsert([row], { onConflict: 'user_id,strike_epoch' });
+
+    if (error) {
+        console.error('Error upserting offline training strike:', error.message);
+        return { ok: false, error };
+    }
+    return { ok: true, error: null };
+}
+
 export async function updatePracticeStrikeInCloud(swingId, castIndex, strikeCast, currentTempo, ctx = {}) {
-    if (!currentUser || !swingId || !strikeCast) return;
+    if (!currentUser || !swingId || !strikeCast) return false;
 
     const fullRow = buildCloudCastPayload(strikeCast, castIndex, swingId, new Date().toISOString(), currentTempo, ctx);
     delete fullRow.swing_id;
@@ -1331,7 +1467,9 @@ export async function updatePracticeStrikeInCloud(swingId, castIndex, strikeCast
 
     if (error) {
         console.error("Error updating practice strike in cloud:", error.message);
+        return false;
     }
+    return true;
 }
 
 export async function fetchCloudTraining() {
@@ -1626,7 +1764,7 @@ export async function fetchCloudTraining() {
     }
 }
 
-export async function deleteCloudSession(swingId) {
+export async function deleteCloudSession(swingId, parentSessionId = null) {
     if (!confirm("Are you sure you want to delete this swing?")) return;
     
     const { error } = await supabaseClient
@@ -1638,7 +1776,8 @@ export async function deleteCloudSession(swingId) {
         showToast("Error deleting swing: " + error.message);
     } else {
         showToast("Swing deleted.");
-        fetchCloudTraining();
+        if (parentSessionId) fetchCloudTrainingSessionDetail(parentSessionId);
+        else fetchCloudTraining();
     }
 }
 
@@ -1906,6 +2045,667 @@ export async function getAiMatchCoachFeedback(strikes, matchMeta = {}) {
 
     if (error) {
         console.error("AI Match Coach error:", error);
+        return "Unable to reach AI Coach right now.";
+    }
+
+    return data.advice;
+}
+// ============================================================================
+// 4. OVERVIEW-FIRST TRAINING SESSIONS & SESSION-LEVEL NATHANIEL COACH
+// ============================================================================
+const loadedCloudTrainingSessions = new Map();
+
+export function getLoadedTrainingSessionMeta(sessionId) {
+    return loadedCloudTrainingSessions.get(sessionId) || null;
+}
+
+export async function fetchSessionCasts(sessionId) {
+    if (!currentUser || !sessionId) return { data: [], error: new Error('Missing auth or session ID') };
+
+    const { data, error } = await supabaseClient
+        .from('practice_casts')
+        .select('*')
+        .eq('user_id', currentUser.id)
+        .eq('session_id', sessionId)
+        .order('timestamp', { ascending: true })
+        .order('cast_index', { ascending: true });
+
+    if (error) {
+        console.error('Error fetching session casts:', error.message);
+        return { data: [], error };
+    }
+    return { data: data || [], error: null };
+}
+
+export async function fetchCloudTrainingSessions() {
+    const container = document.getElementById('cloud-sessions-container');
+    if (!container) return;
+
+    if (!currentUser) {
+        container.innerHTML = '<div class="text-muted text-center p-5">Please log in to view Training Sessions.</div>';
+        return;
+    }
+
+    container.innerHTML = '<div class="text-muted text-center p-5">Fetching training sessions...</div>';
+
+    const { data: sessions, error } = await supabaseClient
+        .from('training_sessions_summary')
+        .select('*')
+        .eq('user_id', currentUser.id)
+        .order('started_at', { ascending: false })
+        .limit(20);
+
+    if (error) {
+        container.innerHTML = `<div class="text-danger text-center p-5">Error loading sessions: ${error.message}</div>`;
+        return;
+    }
+
+    const escHtml = (str) => String(str || '')
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;');
+    const escAttr = (str) => String(str || '')
+        .replace(/\\/g, '\\\\')
+        .replace(/'/g, "\\'")
+        .replace(/"/g, '&quot;');
+
+    loadedCloudTrainingSessions.clear();
+    const liveMeta = typeof window.getActiveTrainingSessionMeta === 'function'
+        ? window.getActiveTrainingSessionMeta()
+        : null;
+
+    const chunks = [];
+
+    const liveBuf = typeof window.getLiveSwingBufferMeta === 'function'
+        ? window.getLiveSwingBufferMeta()
+        : { count: 0, sessionId: null, inTrainingSession: false };
+
+    // Pin Live Session card at top whenever an On-Court Session is running OR recent live 25 Hz swings are in RAM
+    if (liveMeta) {
+        const liveSwings = liveMeta.swingCount ?? 0;
+        const liveStrikes = liveMeta.strikeCount ?? 0;
+        const liveTarget = liveMeta.targetDistM ?? 5;
+        const liveLawn = liveMeta.lawnSpeed ?? 10;
+        chunks.push(`
+            <div class="history-card" style="cursor: pointer; border-color: var(--accent-primary);" onclick="window.openLiveSessionDrilldown?.()">
+                <div class="card-header" style="border-bottom: 1px solid var(--border-color); margin-bottom: 8px; padding-bottom: 6px;">
+                    <div>
+                        <span class="swing-title text-accent">ON-COURT SESSION</span>
+                        <span class="text-danger font-bold" style="font-size: 0.72rem; margin-left: 6px;">● LIVE SESSION</span>
+                    </div>
+                    <div class="text-right">
+                        <span class="text-accent font-bold" style="font-size: 0.78rem;">Target: ${liveTarget}m · Lawn: ${liveLawn}</span>
+                    </div>
+                </div>
+                <div class="card-basic-stats" style="grid-template-columns: repeat(3, 1fr); gap: 6px; margin-bottom: 0;">
+                    <div class="stat-block"><span class="stat-lbl">Swings</span><span class="stat-val">${liveSwings}</span></div>
+                    <div class="stat-block"><span class="stat-lbl">Strikes</span><span class="stat-val text-accent">${liveStrikes}</span></div>
+                    <div class="stat-block"><span class="stat-lbl">View</span><span class="stat-val text-accent">Open ↗</span></div>
+                </div>
+            </div>`);
+    }
+
+    if (!liveMeta && liveBuf.count > 0) {
+        chunks.push(`
+            <div class="history-card" style="cursor: pointer; border-color: var(--accent-primary);" onclick="window.openLiveSessionDrilldown?.()">
+                <div class="card-header" style="border-bottom: none; margin-bottom: 0; padding-bottom: 0;">
+                    <div>
+                        <span class="swing-title text-accent">RECENT LIVE SWINGS (${liveBuf.count})</span>
+                        <div class="text-muted" style="font-size: 0.72rem; margin-top: 2px;">Full 25 Hz trace, wobble/twist ribbons &amp; replay</div>
+                    </div>
+                    <span class="font-mono text-accent font-bold" style="font-size: 0.78rem;">Open ↗</span>
+                </div>
+            </div>`);
+    }
+
+    const list = (sessions || []).filter(s => !liveMeta?.id || s.id !== liveMeta.id);
+
+    if (list.length === 0 && !liveMeta && liveBuf.count === 0) {
+        container.innerHTML = '<div class="text-muted text-center p-5">No training sessions recorded yet.</div>';
+        return;
+    }
+
+    list.forEach(s => {
+        loadedCloudTrainingSessions.set(s.id, s);
+        const startDt = s.started_at ? new Date(s.started_at) : new Date((s.session_time_id || 0) * 1000);
+        const dateStr = startDt.toLocaleString([], { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' });
+
+        const minD = s.min_target_dist_m != null ? Number(s.min_target_dist_m) : Number(s.target_dist_m || 5);
+        const maxD = s.max_target_dist_m != null ? Number(s.max_target_dist_m) : minD;
+        const targetStr = Math.abs(maxD - minD) >= 0.05 ? `${minD}–${maxD}m` : `${minD}m`;
+
+        const swingStr = `${s.swing_count ?? 0} / ${s.strike_count ?? 0}`;
+        const hitStr = s.hit_pct != null ? `${Math.round(Number(s.hit_pct))}%` : '--';
+        const sweetStr = s.sweet_spot_pct != null ? `${Math.round(Number(s.sweet_spot_pct))}%` : '--';
+        const faceStr = s.avg_abs_face_deg != null ? `±${Number(s.avg_abs_face_deg).toFixed(1)}°` : '--';
+        const offlineBadge = (s.offline_strike_count > 0)
+            ? `<span class="text-warning font-bold" style="font-size: 0.68rem; margin-left: 6px;">OFFLINE ×${s.offline_strike_count}</span>`
+            : '';
+        const faultBadge = (s.fault_count > 0)
+            ? `<span class="text-danger font-bold" style="font-size: 0.68rem; margin-left: 6px;">⚠️ ${s.fault_count}</span>`
+            : '';
+        const notesPreview = s.notes
+            ? `<div class="text-muted" style="font-size: 0.72rem; margin-top: 2px;">${escHtml(s.notes)}</div>`
+            : '';
+
+        chunks.push(`
+            <div class="history-card" style="cursor: pointer; transition: 0.2s;" onclick="fetchCloudTrainingSessionDetail('${escAttr(s.id)}')">
+                <div class="card-header" style="border-bottom: 1px solid var(--border-color); margin-bottom: 8px; padding-bottom: 6px;">
+                    <div>
+                        <span class="swing-title">${dateStr}</span>${offlineBadge}${faultBadge}
+                        <button class="icon-btn" style="display:inline-block; padding: 2px; margin-left: 4px; opacity: 0.8;" title="Session Report Card" onclick="event.stopPropagation(); window.openSessionReportCard?.('${escAttr(s.id)}')">📊</button>
+                        <button class="icon-btn text-danger" style="display:inline-block; padding: 2px; margin-left: 2px; opacity: 0.7;" title="Delete Session" onclick="event.stopPropagation(); deleteCloudTrainingSession('${escAttr(s.id)}')">🗑️</button>
+                        ${notesPreview}
+                    </div>
+                    <div class="text-right">
+                        <span class="text-accent font-bold" style="font-size: 0.78rem;">${targetStr} · Lawn ${Number(s.lawn_speed || 10).toFixed(1)}</span>
+                    </div>
+                </div>
+                <div class="card-basic-stats" style="grid-template-columns: repeat(4, 1fr); gap: 6px; margin-bottom: 0;">
+                    <div class="stat-block"><span class="stat-lbl">Swg / Strk</span><span class="stat-val">${swingStr}</span></div>
+                    <div class="stat-block"><span class="stat-lbl">Hit %</span><span class="stat-val text-success">${hitStr}</span></div>
+                    <div class="stat-block"><span class="stat-lbl">Sweet Spot</span><span class="stat-val text-warning">${sweetStr}</span></div>
+                    <div class="stat-block"><span class="stat-lbl">Avg |Face|</span><span class="stat-val">${faceStr}</span></div>
+                </div>
+            </div>`);
+    });
+
+    container.innerHTML = chunks.join('');
+}
+
+export async function fetchCloudTrainingSessionDetail(sessionId) {
+    const container = document.getElementById('cloud-sessions-container');
+    if (!container || !currentUser || !sessionId) return;
+
+    const liveBuf = typeof window.getLiveSwingBufferMeta === 'function'
+        ? window.getLiveSwingBufferMeta()
+        : { count: 0, sessionId: null };
+    if (liveBuf.count > 0 && liveBuf.sessionId === sessionId && typeof window.openLiveSessionDrilldown === 'function') {
+        window.openLiveSessionDrilldown();
+        return;
+    }
+
+    container.innerHTML = '<div class="text-muted text-center p-5">Loading session swings...</div>';
+
+    let sessionMeta = loadedCloudTrainingSessions.get(sessionId);
+    if (!sessionMeta) {
+        const { data: metaRow } = await supabaseClient
+            .from('training_sessions_summary')
+            .select('*')
+            .eq('id', sessionId)
+            .eq('user_id', currentUser.id)
+            .maybeSingle();
+        if (metaRow) {
+            sessionMeta = metaRow;
+            loadedCloudTrainingSessions.set(sessionId, metaRow);
+        }
+    }
+
+    const { data: rows, error } = await fetchSessionCasts(sessionId);
+    if (error) {
+        container.innerHTML = `<div class="text-danger text-center p-5">Error loading session: ${error.message}</div>`;
+        return;
+    }
+
+    const escAttr = (str) => String(str || '').replace(/\\/g, '\\\\').replace(/'/g, "\\'");
+    const isSubscribed = document.getElementById('subscribedCheck')?.checked ?? true;
+    const defaultTargetDistM = Number(sessionMeta?.target_dist_m) || 5.0;
+    const sessionLawnSpeed = Number(sessionMeta?.lawn_speed) || 10.0;
+    const sessionMassG = Number(sessionMeta?.mallet_mass_g) || 1000;
+
+    // Group rows by swing_id (preserving chronological order, then reversing for display)
+    const swingMap = new Map();
+    rows.forEach((r, idx) => {
+        const key = r.swing_id || (r.strike_epoch ? `ep-${r.strike_epoch}` : `row-${idx}`);
+        if (!swingMap.has(key)) swingMap.set(key, []);
+        swingMap.get(key).push(r);
+    });
+    const swingEntries = [...swingMap.entries()].reverse();
+
+    const startDt = sessionMeta?.started_at ? new Date(sessionMeta.started_at) : new Date();
+    const dateStr = startDt.toLocaleString([], { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' });
+
+    const fmtSignedDeg = (v) => {
+        if (v === undefined || v === null || isNaN(v)) return 'N/A';
+        const clean = Math.abs(v) < 0.05 ? 0 : Number(v);
+        return `${clean > 0 ? '+' : ''}${clean.toFixed(1)}°`;
+    };
+    const fmtSignedPct = (v) => {
+        if (v === undefined || v === null || isNaN(v)) return 'N/A';
+        const r = Math.round(Number(v));
+        return `${r > 0 ? '+' : ''}${r}%`;
+    };
+
+    // Full-parity Cloud Session Detail v10.00.01
+    const buildSessionCastMetricsHTML = (cast, wasOpen = false) => {
+        const distM = (cast.targetDistM != null && !isNaN(cast.targetDistM))
+            ? Number(cast.targetDistM)
+            : defaultTargetDistM;
+        const formattedDist = Number.isInteger(distM) ? `${distM}` : `${parseFloat(distM.toFixed(1))}`;
+        const hitMissStr = formatTargetHitMissHTML(cast, distM);
+
+        const velStr = cast.passSpeed ? `${(cast.passSpeed * 3.6).toFixed(1)} kph` : '--';
+        let locStr = 'N/A';
+        if (cast.isStrike) {
+            if (cast.offCenterMm != null) {
+                locStr = Math.abs(cast.offCenterMm) < 2.0 ? 'Center' : `${Math.round(Math.abs(cast.offCenterMm))}mm ${cast.dir || ''}`.trim();
+            } else {
+                locStr = cast.dev < 0.2 ? 'Center' : `${Math.round(cast.dev * 10)}mm ${cast.dir || ''}`.trim();
+            }
+        } else if (cast.dev != null) {
+            locStr = cast.isWhiff ? `${cast.dev.toFixed(1)}cm M` : `${cast.dev.toFixed(1)}cm ${cast.dir || ''}`.trim();
+        }
+
+        const faceDeg = cast.planeTwist !== undefined ? cast.planeTwist : cast.faceAngle;
+        const pathDeg = (cast.pathAngleRads != null) ? (cast.pathAngleRads * (180.0 / Math.PI)) : null;
+        const faceToPath = (cast.faceToPathDeg != null)
+            ? cast.faceToPathDeg
+            : (faceDeg != null && pathDeg != null ? faceDeg - pathDeg : null);
+
+        const devSigmaStr = (!cast.isWhiff && cast.trueLaunchDeg != null)
+            ? fmtSignedDeg(cast.trueLaunchDeg)
+            : (cast.isWhiff ? 'Mishit' : 'N/A');
+
+        const hasAoa = cast.isStrike && cast.aoaDeg != null;
+        const cAoa = hasAoa ? Number(cast.aoaDeg) : 0;
+        const aoaStr = hasAoa ? `${Math.abs(cAoa).toFixed(1)}° ${Math.abs(cAoa) < 0.2 ? 'Level' : (cAoa > 0 ? 'Up' : 'Dn')}` : 'N/A';
+
+        const leanStr = (cast.lean != null) ? `${Number(cast.lean).toFixed(1)}° ${cast.leanDir || ''}`.trim() : 'N/A';
+        const deflStr = (!cast.isWhiff && cast.deflectionDeg != null)
+            ? `${cast.isStrike ? '' : '~'}${fmtSignedDeg(cast.deflectionDeg)}`
+            : 'N/A';
+        const accelStr = fmtSignedPct(cast.decelFactor);
+        const tempoStr = cast.tempo > 0 ? `${Math.round(cast.tempo)} BPM` : '--';
+        const backArcStr = (cast.backArcLength != null) ? `${Math.round(cast.backArcLength)} cm` : '--';
+        const backLiftStr = (cast.backHeight != null) ? `${Math.round(cast.backHeight)} cm` : '--';
+        const swingRadStr = (cast.swingRadiusCm != null) ? `${Math.round(cast.swingRadiusCm)} cm` : '--';
+
+        const proBadge = `<span class="text-accent">PRO</span>`;
+        const dispFace     = isSubscribed ? fmtSignedDeg(faceDeg)    : proBadge;
+        const dispPath     = isSubscribed ? fmtSignedDeg(pathDeg)    : proBadge;
+        const dispTwist    = isSubscribed ? fmtSignedDeg(faceToPath) : proBadge;
+        const dispAoa      = isSubscribed ? aoaStr                   : proBadge;
+        const dispLean     = isSubscribed ? leanStr                  : proBadge;
+        const dispDefl     = isSubscribed ? deflStr                  : proBadge;
+        const dispDevSigma = isSubscribed ? devSigmaStr              : proBadge;
+        const dispAccel    = isSubscribed ? accelStr                 : proBadge;
+        const dispTempo    = isSubscribed ? tempoStr                 : proBadge;
+        const dispSwingRad = isSubscribed ? swingRadStr              : proBadge;
+
+        const faultBanner = (cast.isStrike && cast.faultDetected)
+            ? `<div class="text-danger font-bold text-center mb-2" style="font-size: 0.78rem;">⚠️</div>`
+            : '';
+
+        return `
+            ${faultBanner}
+            <div class="card-basic-stats" style="margin-bottom: 4px;">
+                <div class="stat-block"><span class="stat-lbl tooltip-trigger" onclick="event.stopPropagation(); this.classList.toggle('active-tooltip')" data-tooltip="Mallet head speed through the bottom of the swing (kph).">Speed</span><span class="stat-val">${velStr}</span></div>
+                <div class="stat-block"><span class="stat-lbl tooltip-trigger" onclick="event.stopPropagation(); this.classList.toggle('active-tooltip')" data-tooltip="Projected lateral miss or hit at the target distance (cm Left/Right of target center).">TARGET: ${formattedDist}m</span><span class="stat-val">${hitMissStr}</span></div>
+                <div class="stat-block"><span class="stat-lbl tooltip-trigger" onclick="event.stopPropagation(); this.classList.toggle('active-tooltip')" data-tooltip="Strike location on the mallet face relative to center (mm Left/Right).">Impact</span><span class="adv-val text-warning">${locStr}</span></div>
+            </div>
+            <details class="more-metrics" ${wasOpen ? 'open' : ''}>
+                <summary>More</summary>
+                <div class="card-basic-stats">
+                    <div class="stat-block"><span class="stat-lbl tooltip-trigger" onclick="event.stopPropagation(); this.classList.toggle('active-tooltip')" data-tooltip="Angle of the mallet face relative to the target line at impact (+ Left / - Right).">Face Angle</span><span class="stat-val">${dispFace}</span></div>
+                    <div class="stat-block"><span class="stat-lbl tooltip-trigger" onclick="event.stopPropagation(); this.classList.toggle('active-tooltip')" data-tooltip="Horizontal travel direction of the mallet head into impact relative to the target line (+ Left / - Right).">Swing Path</span><span class="stat-val">${dispPath}</span></div>
+                    <div class="stat-block"><span class="stat-lbl tooltip-trigger" onclick="event.stopPropagation(); this.classList.toggle('active-tooltip')" data-tooltip="Angle of the mallet face relative to the swing path (+ Left / - Right).">Twist</span><span class="stat-val">${dispTwist}</span></div>
+                    <div class="stat-block"><span class="stat-lbl tooltip-trigger" onclick="event.stopPropagation(); this.classList.toggle('active-tooltip')" data-tooltip="Vertical angle of attack of the mallet head into the ball (+ Up / - Down).">Strike Angle</span><span class="stat-val text-accent">${dispAoa}</span></div>
+                    <div class="stat-block"><span class="stat-lbl tooltip-trigger" onclick="event.stopPropagation(); this.classList.toggle('active-tooltip')" data-tooltip="Sideways tilt (roll) of the mallet head at impact (Left / Right).">Lean Angle</span><span class="stat-val text-warning">${dispLean}</span></div>
+                    <div class="stat-block"><span class="stat-lbl tooltip-trigger" onclick="event.stopPropagation(); this.classList.toggle('active-tooltip')" data-tooltip="Degrees the mallet face twisted left (+) or right (-) during ball contact.">Deflection</span><span class="stat-val text-warning">${dispDefl}</span></div>
+                    <div class="stat-block"><span class="stat-lbl tooltip-trigger" onclick="event.stopPropagation(); this.classList.toggle('active-tooltip')" data-tooltip="Total horizontal ball launch angle (σ) off the target line, combining face angle, swing path, and collision deflection.">Deviation (σ)</span><span class="stat-val">${dispDevSigma}</span></div>
+                    <div class="stat-block"><span class="stat-lbl tooltip-trigger" onclick="event.stopPropagation(); this.classList.toggle('active-tooltip')" data-tooltip="Change in mallet head speed entering impact (+ accelerating through the ball / - decelerating).">Accel</span><span class="stat-val">${dispAccel}</span></div>
+                    <div class="stat-block"><span class="stat-lbl tooltip-trigger" onclick="event.stopPropagation(); this.classList.toggle('active-tooltip')" data-tooltip="Overall cadence of the full swing cycle in beats per minute (BPM).">Tempo</span><span class="stat-val">${dispTempo}</span></div>
+                    <div class="stat-block"><span class="stat-lbl tooltip-trigger" onclick="event.stopPropagation(); this.classList.toggle('active-tooltip')" data-tooltip="Distance the mallet travels along the swing arc during the backswing (cm).">Backswing Arc</span><span class="stat-val">${backArcStr}</span></div>
+                    <div class="stat-block"><span class="stat-lbl tooltip-trigger" onclick="event.stopPropagation(); this.classList.toggle('active-tooltip')" data-tooltip="Maximum vertical height the mallet face lifts above the lawn in the backswing (cm).">Backswing Lift</span><span class="stat-val">${backLiftStr}</span></div>
+                    <div class="stat-block"><span class="stat-lbl tooltip-trigger" onclick="event.stopPropagation(); this.classList.toggle('active-tooltip')" data-tooltip="Effective pivot radius of your downswing arc (cm). Shorter = wristy/choked-up; longer = flat/sweeping delivery.">Swing Radius</span><span class="stat-val">${dispSwingRad}</span></div>
+                </div>
+            </details>`;
+    };
+
+    const topDisplayBarHtml = typeof window.buildTrainingDisplayBarHTML === 'function'
+        ? `<div style="position: sticky; top: 0; z-index: 15; padding: 6px 0 8px; background: var(--bg-panel);">${window.buildTrainingDisplayBarHTML({ isReconstructed: true })}</div>`
+        : '';
+
+    let html = `
+        <div style="margin-bottom: 10px;">
+            <div style="background: var(--bg-panel); border: 1px solid var(--accent-primary); border-radius: var(--radius-md); padding: 10px; margin-bottom: 8px;">
+                <div class="flex justify-between items-center gap-2 mb-2">
+                    <button type="button" onclick="fetchCloudTrainingSessions()" class="drawer-btn" style="padding: 6px 12px; font-size: 0.85rem; gap: 6px;">← Back</button>
+                    <div class="text-right">
+                        <div class="swing-time">${dateStr}</div>
+                        <div class="swing-time">${swingEntries.length} Swings · Lawn ${sessionLawnSpeed.toFixed(1)}</div>
+                    </div>
+                </div>
+                <div class="flex gap-2">
+                    <button type="button" id="openSessionReportDetailBtn" class="drawer-btn flex-1 justify-center" style="font-size: 0.76rem; padding: 7px 10px;">📊 Report Card</button>
+                    <button type="button" id="askNathanielSessionBtn" class="btn-primary flex-1" style="font-size: 0.76rem; padding: 7px 10px; text-transform: uppercase;">Ask Nathaniel 🤖</button>
+                </div>
+            </div>
+            ${topDisplayBarHtml}
+            <div class="flex-col gap-2">`;
+
+    if (swingEntries.length === 0) {
+        html += `<div class="history-card text-muted text-center p-4">No swings saved in this session.</div>`;
+    }
+
+    const mappedSwings = {};
+
+    swingEntries.forEach(([sKey, list], idx) => {
+        list.sort((a, b) => (a.cast_index ?? 0) - (b.cast_index ?? 0));
+        const swingNum = swingEntries.length - idx;
+        const safeKey = `sd-${idx}`;
+
+        const mappedList = list.map(c => {
+            const isWhiff = c.is_whiff ?? (c.est_acc_range === null || c.est_acc_range === undefined);
+            let trueLaunchDeg = c.true_launch_deg;
+            let trueLaunchRads = c.true_launch_rads;
+            if (!isWhiff && trueLaunchDeg == null && c.plane_twist != null) {
+                const faceRads = Number(c.plane_twist) * (Math.PI / 180.0);
+                const pathRads = Number(c.path_angle_rads) || 0;
+                trueLaunchRads = (0.80 * faceRads) + (0.20 * pathRads);
+                trueLaunchDeg = trueLaunchRads * (180.0 / Math.PI);
+            }
+            return {
+                rawRow: c,
+                rawDev: c.raw_dev_cm ?? 0,
+                planeTwist: c.plane_twist,
+                faceAngle: c.plane_twist,
+                faceToPathDeg: c.face_to_path_deg,
+                pathAngleRads: c.path_angle_rads,
+                aoaDeg: c.strike_angle_deg,
+                deflectionDeg: c.deflection_deg,
+                trueLaunchDeg: trueLaunchDeg,
+                trueLaunchRads: trueLaunchRads,
+                passSpeed: c.speed_mps,
+                passForce: c.pass_force,
+                appliedForce: c.applied_force_n,
+                decelFactor: c.accel_pct,
+                isStrike: !!c.is_strike,
+                dev: c.path_dev_cm ?? 0,
+                dir: c.dir,
+                offCenterMm: c.off_center_mm,
+                lean: c.shaft_lean_deg,
+                leanDir: c.lean_dir,
+                estDist: c.est_dist_m,
+                pDelta: c.p_delta,
+                swingRadiusCm: c.swing_radius_cm,
+                estAccRange: c.est_acc_range,
+                trueAccRange: c.true_acc_range,
+                backArcLength: c.backswing_arc_cm,
+                backHeight: c.backswing_lift_cm,
+                backswingTime: c.backswing_time_ms,
+                tempo: c.tempo_bpm,
+                targetDistM: c.target_dist_m,
+                isWhiff: isWhiff,
+                stars: c.star_rating || '',
+                isHit: !!c.is_hit,
+                faultDetected: !!c.fault_detected
+            };
+        });
+
+        const defaultCast = mappedList.find(c => c.isStrike) || mappedList[mappedList.length - 1];
+        const counted = defaultCast.rawRow;
+        mappedSwings[safeKey] = { list: mappedList, defaultCast, activeCast: defaultCast, swingNum };
+
+        const tsStr = counted.timestamp
+            ? new Date(counted.timestamp).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' })
+            : '';
+        const offlineBadge = counted.is_offline_backfill
+            ? `<span class="text-warning font-bold" style="font-size: 0.66rem;">OFFLINE</span>`
+            : '';
+        const can3D = mappedList.some(m => Boolean(m.rawRow?.pivot_quat));
+        const playBtnHtml = can3D
+            ? `<button type="button" class="icon-btn replay-btn" data-sd-play="${safeKey}" title="Replay Swing" style="color: var(--text-main); padding: 3px 6px; border-radius: 6px; border: 1px solid var(--border-color); background: var(--bg-base); cursor: pointer;">
+                   <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polygon points="5 3 19 12 5 21 5 3"></polygon></svg>
+               </button>`
+            : '';
+        const delBtn = counted.swing_id
+            ? `<button type="button" class="icon-btn text-danger" style="display:inline-block; padding: 2px; opacity: 0.7;" onclick="event.stopPropagation(); deleteCloudSession('${escAttr(counted.swing_id)}', '${escAttr(sessionId)}')" title="Delete Swing">🗑️</button>`
+            : '';
+
+        const castsHtml = mappedList.map((mc, cIdx) => {
+            return buildCastRowHTML(mc, cIdx, idx, false)
+                .replace('highlight-pass-btn', 'sd-cast-row')
+                .replace(`data-swing-index="${idx}"`, `data-sd-key="${safeKey}"`);
+        }).join('');
+
+        html += `
+            <div class="history-card session-swing-card" data-sd-card="${safeKey}" style="cursor: ${can3D ? 'pointer' : 'default'};">
+                <div class="card-header" style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 6px;">
+                    <div class="flex items-center gap-2">
+                        <span class="swing-title" data-sd-reset="${safeKey}" style="cursor: pointer; text-decoration: underline; text-underline-offset: 4px; white-space: nowrap;" title="Click to show final pass metrics">SWING ${swingNum}</span>${offlineBadge}${playBtnHtml}${delBtn}
+                    </div>
+                    <div class="flex items-center gap-2">
+                        <span class="swing-time" style="white-space: nowrap;">${tsStr}</span>
+                    </div>
+                </div>
+                <div class="mt-3">${castsHtml}</div>
+                <div id="sd-header-${safeKey}" class="mt-3">
+                    ${buildSessionCastMetricsHTML(defaultCast, false)}
+                </div>
+            </div>`;
+    });
+
+    html += `</div></div>`;
+    container.innerHTML = html;
+
+    // Clean up nested accordion arrows inside compact cast rows (matches live & cloud cards)
+    container.querySelectorAll('.expand-icon').forEach(el => el.style.display = 'none');
+    container.querySelectorAll('.cast-details').forEach(el => {
+        el.style.display = 'none';
+        el.classList.remove('flex-col');
+    });
+
+    const inspectSingleCast3D = (castObj, swingNum) => {
+        const raw = castObj?.rawRow;
+        if (!raw?.pivot_quat || typeof window.inspectReconstructedStrike !== 'function') return;
+        window.inspectReconstructedStrike(raw, {
+            kind: 'training',
+            strokeNum: swingNum,
+            targetDistM: Number(raw.target_dist_m) || defaultTargetDistM,
+            lawnSpeed: Number(raw.lawn_speed) || sessionLawnSpeed,
+            massG: sessionMassG,
+            fromLiveDashboard: false,
+            autoPlay: false
+        });
+    };
+
+    const inspectWholeSwing3D = (entry, autoPlay) => {
+        if (!entry || typeof window.inspectReconstructedStrike !== 'function') return;
+        const allPassRows = entry.list.map(m => m.rawRow).filter(r => Boolean(r?.pivot_quat));
+        if (allPassRows.length === 0) return;
+        // Final pass (strike row if struck, otherwise last cast) is always the pass that launches the ball
+        const finalRaw = entry.defaultCast?.rawRow?.pivot_quat
+            ? entry.defaultCast.rawRow
+            : allPassRows[allPassRows.length - 1];
+        window.inspectReconstructedStrike(finalRaw, {
+            kind: 'training',
+            strokeNum: entry.swingNum,
+            targetDistM: Number(finalRaw.target_dist_m) || defaultTargetDistM,
+            lawnSpeed: Number(finalRaw.lawn_speed) || sessionLawnSpeed,
+            massG: sessionMassG,
+            fromLiveDashboard: false,
+            autoPlay,
+            swingRows: allPassRows
+        });
+    };
+
+    // Clickable Practice Cast rows -> swap card metrics + static 3D view of that cast (matches Single-Shot highlightPass)
+    container.querySelectorAll('.sd-cast-row').forEach(rowEl => {
+        rowEl.addEventListener('click', (e) => {
+            e.stopPropagation();
+            const key = rowEl.getAttribute('data-sd-key');
+            const cIdx = parseInt(rowEl.getAttribute('data-cast-index'), 10);
+            const entry = mappedSwings[key];
+            if (!entry || isNaN(cIdx) || !entry.list[cIdx]) return;
+
+            const headerDiv = document.getElementById(`sd-header-${key}`);
+            const wasOpen = !!headerDiv?.querySelector('details.more-metrics')?.open;
+            const wasActive = rowEl.classList.contains('active-cast-row');
+
+            container.querySelectorAll('.sd-cast-row.active-cast-row').forEach(el => el.classList.remove('active-cast-row'));
+            if (wasActive) {
+                entry.activeCast = entry.defaultCast;
+                if (headerDiv) headerDiv.innerHTML = buildSessionCastMetricsHTML(entry.defaultCast, wasOpen);
+                inspectWholeSwing3D(entry, false);
+            } else {
+                rowEl.classList.add('active-cast-row');
+                entry.activeCast = entry.list[cIdx];
+                if (headerDiv) headerDiv.innerHTML = buildSessionCastMetricsHTML(entry.activeCast, wasOpen);
+                inspectSingleCast3D(entry.activeCast, entry.swingNum);
+            }
+        });
+    });
+
+    // Click SWING N title -> reset card & show whole swing trace statically (matches Single-Shot stopSwingReview)
+    container.querySelectorAll('[data-sd-reset]').forEach(titleEl => {
+        titleEl.addEventListener('click', (e) => {
+            e.stopPropagation();
+            const key = titleEl.getAttribute('data-sd-reset');
+            const entry = mappedSwings[key];
+            if (!entry) return;
+            container.querySelectorAll('.sd-cast-row.active-cast-row').forEach(el => el.classList.remove('active-cast-row'));
+            entry.activeCast = entry.defaultCast;
+            const headerDiv = document.getElementById(`sd-header-${key}`);
+            const wasOpen = !!headerDiv?.querySelector('details.more-metrics')?.open;
+            if (headerDiv) headerDiv.innerHTML = buildSessionCastMetricsHTML(entry.defaultCast, wasOpen);
+            inspectWholeSwing3D(entry, false);
+        });
+    });
+
+    // Wire Play ▶ buttons -> ALWAYS replay the whole swing (all casts in order; only final pass moves the ball)
+    container.querySelectorAll('.session-swing-card').forEach(card => {
+        card.addEventListener('click', (e) => {
+            const playBtn = e.target.closest('[data-sd-play]');
+            if (playBtn) {
+                e.stopPropagation();
+                const key = playBtn.getAttribute('data-sd-play');
+                const entry = mappedSwings[key];
+                if (!entry) return;
+                container.querySelectorAll('.sd-cast-row.active-cast-row').forEach(el => el.classList.remove('active-cast-row'));
+                entry.activeCast = entry.defaultCast;
+                const headerDiv = document.getElementById(`sd-header-${key}`);
+                if (headerDiv) {
+                    const wasOpen = !!headerDiv.querySelector('details.more-metrics')?.open;
+                    headerDiv.innerHTML = buildSessionCastMetricsHTML(entry.defaultCast, wasOpen);
+                }
+                inspectWholeSwing3D(entry, true);
+                return;
+            }
+            if (e.target.closest('summary, button, a, input, select, .sd-cast-row, .tooltip-trigger')) return;
+            const key = card.getAttribute('data-sd-card');
+            const entry = mappedSwings[key];
+            if (!entry) return;
+            inspectWholeSwing3D(entry, false);
+        });
+    });
+
+    document.getElementById('openSessionReportDetailBtn')?.addEventListener('click', () => {
+        window.openSessionReportCard?.(sessionId, { meta: sessionMeta, rows });
+    });
+
+    document.getElementById('askNathanielSessionBtn')?.addEventListener('click', async () => {
+        if (!rows || rows.length === 0) {
+            showToast("No swings recorded in this session yet.");
+            return;
+        }
+        const modal = document.getElementById('ai-coach-modal');
+        const content = document.getElementById('ai-coach-content');
+        if (!modal || !content) return;
+
+        content.innerHTML = '<div class="text-center p-5 text-accent font-bold syncing">🤖 Reviewing your training session...</div>';
+        modal.showModal();
+
+        const advice = await getAiTrainingSessionFeedback(rows, {
+            date: dateStr,
+            lawnSpeedPlummers: sessionLawnSpeed,
+            malletMassG: sessionMassG,
+            sweetSpotCm: parseFloat(document.getElementById('sweetSpotInput')?.value) || activeMallet?.sweet_spot_cm || 1.5,
+            handleLengthCm: parseFloat(document.getElementById('handleLengthInput')?.value) || activeMallet?.handle_length_cm || 91.4,
+            skillTier: document.getElementById('difficultySelect')?.value || 'intermediate',
+            notes: sessionMeta?.notes || null
+        });
+
+        const safeHtml = String(advice || '')
+            .replace(/&/g, '&amp;')
+            .replace(/</g, '&lt;')
+            .replace(/>/g, '&gt;')
+            .replace(/\*\*(.+?)\*\*/g, '<strong>$1</strong>');
+        content.innerHTML = `<div class="p-2" style="line-height: 1.6; font-size: 0.95rem; white-space: pre-wrap;">${safeHtml}</div>`;
+    });
+}
+
+export async function getAiTrainingSessionFeedback(sessionRows, sessionMeta = {}) {
+    if (!currentUser) return "Please log in to consult the AI Coach.";
+    if (!sessionRows || sessionRows.length === 0) return "No swings recorded in this session yet.";
+
+    const stats = computeTrainingStats(sessionRows);
+    const r1 = (v) => (v == null || isNaN(v)) ? null : parseFloat(Number(v).toFixed(1));
+    const r2 = (v) => (v == null || isNaN(v)) ? null : parseFloat(Number(v).toFixed(2));
+
+    const sessionSummary = {
+        sessionInfo: {
+            ...sessionMeta,
+            totalSwings: stats.totalSwings,
+            strikeCount: stats.strikeCount,
+            offlineStrikeCount: stats.offlineStrikeCount,
+            faultCount: stats.faultCount,
+            targetDistRange: stats.targetDistRange.label
+        },
+        overall: {
+            hitPct: stats.hitPct,
+            hitRateByDistance: stats.hitRateByDistance,
+            mrd80M: r1(stats.mrd80),
+            sweetSpotPct: stats.sweetSpotPct,
+            avgAbsFaceDeg: r2(stats.avgAbsFaceDeg),
+            launchBiasDeg: r2(stats.launchBiasDeg),
+            launchSdDeg: r2(stats.launchSdDeg),
+            gripDeflPerMm: r2(stats.gripDeflPerMm),
+            medianAbsAccelPct: stats.medianAbsAccelPct,
+            medianSignedAccelPct: stats.medianSignedAccelPct,
+            avgPDeltaCm: stats.avgPDeltaCm
+        },
+        missDriver: stats.attribution ? {
+            topDriver: stats.attribution.topDriver.name,
+            facePct: stats.attribution.facePct,
+            deflectionPct: stats.attribution.deflectionPct,
+            pathPct: stats.attribution.pathPct,
+            faceAvgDeg: r2(stats.attribution.faceAvg),
+            deflectionAvgDeg: r2(stats.attribution.deflectionAvg),
+            pathAvgDeg: r2(stats.attribution.pathAvg)
+        } : null,
+        flinch: stats.flinch ? {
+            pairedCount: stats.flinch.pairedCount,
+            castFaceDeg: r2(stats.flinch.castFace),
+            strikeFaceDeg: r2(stats.flinch.strikeFace),
+            faceDeltaDeg: r2(stats.flinch.faceDelta),
+            castLaunchDeg: r2(stats.flinch.castLaunch),
+            strikeLaunchDeg: r2(stats.flinch.strikeLaunch),
+            launchDeltaDeg: r2(stats.flinch.launchDelta),
+            castAccelPct: r1(stats.flinch.castAccel),
+            strikeAccelPct: r1(stats.flinch.strikeAccel)
+        } : null,
+        notableOutliers: stats.topOutliers.map((c, i) => ({
+            rank: i + 1,
+            isStrike: !!c.is_strike,
+            isOffline: !!c.is_offline_backfill,
+            targetDistM: c.target_dist_m,
+            speedKph: c.speed_mps ? r1(Number(c.speed_mps) * 3.6) : null,
+            faceAngleDeg: r1(c.plane_twist),
+            deflectionDeg: r1(c.deflection_deg),
+            launchDeg: r1(c.true_launch_deg),
+            offCenterMm: c.off_center_mm != null ? Math.round(Math.abs(c.off_center_mm)) : null,
+            accelPct: c.accel_pct
+        }))
+    };
+
+    const { data, error } = await supabaseClient.functions.invoke('swift-function', {
+        body: { mode: 'training_session', sessionSummary }
+    });
+
+    if (error) {
+        console.error("AI Training Session Coach error:", error);
         return "Unable to reach AI Coach right now.";
     }
 

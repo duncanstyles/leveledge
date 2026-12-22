@@ -234,6 +234,125 @@
         }
         .pill-btn:hover { border-color: var(--accent-primary); color: var(--accent-primary); }
         .pill-btn.active { background: var(--accent-primary); color: #fff; border-color: var(--accent-primary); }
+
+        /* Free Spectator Login / Sign-Up Modal */
+        .spec-modal-backdrop {
+            position: fixed;
+            inset: 0;
+            background: rgba(15, 23, 42, 0.62);
+            backdrop-filter: blur(4px);
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            padding: 16px;
+            z-index: 100;
+            opacity: 0;
+            pointer-events: none;
+            transition: opacity 0.2s ease;
+        }
+        .spec-modal-backdrop.open {
+            opacity: 1;
+            pointer-events: auto;
+        }
+        .spec-modal-card {
+            position: relative;
+            width: 100%;
+            max-width: 420px;
+            background: var(--bg-panel);
+            border: 1px solid var(--border-color);
+            border-radius: var(--radius-lg);
+            padding: 22px;
+            box-shadow: 0 20px 50px rgba(0, 0, 0, 0.28);
+            box-sizing: border-box;
+        }
+        .spec-modal-close {
+            position: absolute;
+            top: 12px;
+            right: 14px;
+            background: transparent;
+            border: none;
+            color: var(--text-muted);
+            font-size: 1.5rem;
+            line-height: 1;
+            cursor: pointer;
+            padding: 4px 8px;
+        }
+        .spec-modal-close:hover {
+            color: var(--text-main);
+        }
+        .spec-modal-tabs {
+            display: grid;
+            grid-template-columns: 1fr 1fr;
+            gap: 6px;
+            background: var(--bg-base);
+            border: 1px solid var(--border-color);
+            border-radius: var(--radius-md);
+            padding: 4px;
+            margin: 14px 0;
+        }
+        .spec-tab-btn {
+            background: transparent;
+            border: none;
+            border-radius: 6px;
+            padding: 8px 10px;
+            font-size: 0.82rem;
+            font-weight: 700;
+            color: var(--text-muted);
+            cursor: pointer;
+            transition: background 0.15s, color 0.15s;
+        }
+        .spec-tab-btn.active {
+            background: var(--bg-panel);
+            color: var(--accent-primary);
+            box-shadow: var(--shadow-sm);
+        }
+        .spec-form {
+            display: flex;
+            flex-direction: column;
+            gap: 12px;
+        }
+        .spec-field {
+            display: flex;
+            flex-direction: column;
+            gap: 5px;
+        }
+        .spec-field label {
+            font-size: 0.78rem;
+            font-weight: 700;
+            color: var(--text-main);
+        }
+        .spec-field input {
+            width: 100%;
+            box-sizing: border-box;
+            padding: 10px 12px;
+            border-radius: 8px;
+            border: 1px solid var(--border-color);
+            background: var(--bg-base);
+            color: var(--text-main);
+            font-family: inherit;
+            font-size: 0.9rem;
+        }
+        .spec-field input:focus {
+            outline: none;
+            border-color: var(--accent-primary);
+        }
+        .spec-match-preview {
+            background: var(--bg-base);
+            border: 1px solid var(--border-color);
+            border-left: 3px solid var(--accent-primary);
+            border-radius: 8px;
+            padding: 9px 12px;
+            margin-top: 12px;
+            font-size: 0.82rem;
+            color: var(--text-main);
+            line-height: 1.4;
+        }
+        .spec-status {
+            min-height: 1.2em;
+            font-size: 0.82rem;
+            line-height: 1.45;
+            margin-top: 2px;
+        }
     </style>
 </head>
 <body>
@@ -244,8 +363,7 @@
             <span>LevelEdge <span class="text-accent">Live</span></span>
         </a>
         <div class="flex items-center gap-2">
-            <a href="index.html" class="pill-btn" style="text-decoration: none;" title="Back to LevelEdge AI">LevelEdge Home</a>
-            <button id="themeToggleBtn" class="icon-btn" title="Toggle Dark/Light Theme" aria-label="Toggle Theme">🌙</button>
+            <button id="spectatorAuthBtn" class="pill-btn" type="button">Sign In</button>
         </div>
     </header>
 
@@ -259,7 +377,7 @@
             <div class="flex justify-between items-center mb-3" style="flex-wrap: wrap; gap: 10px;">
                 <div>
                     <h1 style="margin: 0; font-size: 1.35rem; font-weight: 800;">Live &amp; Recent Matches</h1>
-                    <div class="text-muted" style="font-size: 0.82rem; margin-top: 2px;">Tap any public broadcast to follow stroke-by-stroke kinematics.</div>
+                    <div class="text-muted" style="font-size: 0.82rem; margin-top: 2px;">Tap any match to watch live stroke-by-stroke feedback &amp; 3D replays (always free to watch).</div>
                 </div>
                 <button id="refreshDirBtn" class="pill-btn" type="button">Refresh ↻</button>
             </div>
@@ -399,6 +517,50 @@
         </section>
     </main>
 
+    <!-- FREE SPECTATOR LOGIN / SIGN-UP MODAL -->
+    <div id="spectatorAuthModal" class="spec-modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="specModalTitle" aria-hidden="true">
+        <div class="spec-modal-card">
+            <button type="button" id="specModalCloseBtn" class="spec-modal-close" aria-label="Close sign in dialog">&times;</button>
+
+            <div class="flex items-center gap-2">
+                <img src="images/leveledge_icon.svg" alt="LevelEdge AI icon" width="28" height="28" style="display: block;">
+                <div>
+                    <div class="font-mono text-accent font-bold" style="font-size: 0.68rem; text-transform: uppercase; letter-spacing: 0.06em;">Always Free for Spectators</div>
+                    <h2 id="specModalTitle" style="margin: 2px 0 0; font-size: 1.12rem; font-weight: 800; color: var(--text-main);">Watch Live Matches Free</h2>
+                </div>
+            </div>
+
+            <div id="specMatchPreview" class="spec-match-preview hidden"></div>
+
+            <div class="spec-modal-tabs" role="tablist" aria-label="Account Mode">
+                <button type="button" id="specTabSignup" class="spec-tab-btn active" role="tab" aria-selected="true">Create Free Account</button>
+                <button type="button" id="specTabSignin" class="spec-tab-btn" role="tab" aria-selected="false">Sign In</button>
+            </div>
+
+            <form id="spectatorAuthForm" class="spec-form">
+                <div id="specNameWrap" class="spec-field">
+                    <label for="specName">Your Name</label>
+                    <input type="text" id="specName" placeholder="Full name" autocomplete="name" required>
+                </div>
+                <div class="spec-field">
+                    <label for="specEmail">Email Address</label>
+                    <input type="email" id="specEmail" placeholder="you@example.com" autocomplete="email" required>
+                </div>
+                <div class="spec-field">
+                    <label for="specPassword">Password</label>
+                    <input type="password" id="specPassword" placeholder="At least 6 characters" autocomplete="new-password" minlength="6" required>
+                </div>
+
+                <button id="specSubmitBtn" type="submit" class="btn-primary" style="width: 100%; margin-top: 2px;">CREATE FREE ACCOUNT &amp; WATCH</button>
+                <div id="specAuthStatus" class="spec-status text-muted" aria-live="polite"></div>
+            </form>
+
+            <p class="text-muted" style="margin: 10px 0 0; font-size: 0.76rem; line-height: 1.45;">
+                No card required. Already have a LevelEdge player account? Switch to <strong>Sign In</strong> above.
+            </p>
+        </div>
+    </div>
+
     <script type="module">
         import * as THREE from 'three';
         window.THREE = THREE;
@@ -423,6 +585,241 @@
         let fallbackPollTimer = null;
         let rtSubscribed = false;
         let viewer3D = null;
+
+        // --- Spectator Auth Gate (pops up when clicking a match) ---
+        let currentSession = null;
+        let pendingMatchSlug = null;
+        let pendingMatchPush = true;
+        let spectatorAuthMode = 'signup';
+
+        const spectatorAuthBtn = document.getElementById('spectatorAuthBtn');
+        const spectatorAuthModal = document.getElementById('spectatorAuthModal');
+        const specModalCloseBtn = document.getElementById('specModalCloseBtn');
+        const specMatchPreview = document.getElementById('specMatchPreview');
+        const specTabSignup = document.getElementById('specTabSignup');
+        const specTabSignin = document.getElementById('specTabSignin');
+        const spectatorAuthForm = document.getElementById('spectatorAuthForm');
+        const specNameWrap = document.getElementById('specNameWrap');
+        const specName = document.getElementById('specName');
+        const specEmail = document.getElementById('specEmail');
+        const specPassword = document.getElementById('specPassword');
+        const specSubmitBtn = document.getElementById('specSubmitBtn');
+        const specAuthStatus = document.getElementById('specAuthStatus');
+
+        function updateAuthButton() {
+            if (!spectatorAuthBtn) return;
+            spectatorAuthBtn.innerText = currentSession ? 'Sign Out' : 'Sign In';
+            spectatorAuthBtn.title = currentSession
+                ? `Signed in as ${currentSession.user?.email || 'spectator'} — click to sign out`
+                : 'Sign in or create a free spectator account';
+        }
+
+        async function refreshAuthState() {
+            try {
+                const { data: { session } } = await supabase.auth.getSession();
+                currentSession = session || null;
+            } catch (err) {
+                console.error('Session check failed:', err);
+                currentSession = null;
+            }
+            updateAuthButton();
+            return currentSession;
+        }
+
+        function setSpectatorAuthMode(mode) {
+            spectatorAuthMode = mode === 'signin' ? 'signin' : 'signup';
+            const isSignup = spectatorAuthMode === 'signup';
+
+            specTabSignup?.classList.toggle('active', isSignup);
+            specTabSignin?.classList.toggle('active', !isSignup);
+            specTabSignup?.setAttribute('aria-selected', String(isSignup));
+            specTabSignin?.setAttribute('aria-selected', String(!isSignup));
+
+            specNameWrap?.classList.toggle('hidden', !isSignup);
+            if (specName) specName.required = isSignup;
+
+            if (specPassword) {
+                specPassword.autocomplete = isSignup ? 'new-password' : 'current-password';
+                specPassword.placeholder = isSignup ? 'At least 6 characters' : 'Enter your password';
+            }
+
+            if (specSubmitBtn) {
+                if (pendingMatchSlug) {
+                    specSubmitBtn.innerText = isSignup ? 'CREATE FREE ACCOUNT & WATCH' : 'SIGN IN & WATCH';
+                } else {
+                    specSubmitBtn.innerText = isSignup ? 'CREATE FREE ACCOUNT' : 'SIGN IN';
+                }
+            }
+
+            if (specAuthStatus) {
+                specAuthStatus.className = 'spec-status text-muted';
+                specAuthStatus.innerText = '';
+            }
+        }
+
+        function openSpectatorAuthModal({ slug = null, label = '', push = true, mode = 'signup' } = {}) {
+            pendingMatchSlug = slug || null;
+            pendingMatchPush = push;
+            setSpectatorAuthMode(mode);
+
+            if (specMatchPreview) {
+                if (label) {
+                    specMatchPreview.innerHTML = `Sign in free to watch: <strong>${escHtml(label)}</strong>`;
+                    specMatchPreview.classList.remove('hidden');
+                } else if (pendingMatchSlug) {
+                    specMatchPreview.innerHTML = 'Create a free spectator account or sign in to watch this live match.';
+                    specMatchPreview.classList.remove('hidden');
+                } else {
+                    specMatchPreview.innerHTML = '';
+                    specMatchPreview.classList.add('hidden');
+                }
+            }
+
+            spectatorAuthModal?.classList.add('open');
+            spectatorAuthModal?.setAttribute('aria-hidden', 'false');
+            setTimeout(() => {
+                if (spectatorAuthMode === 'signup') specName?.focus();
+                else specEmail?.focus();
+            }, 60);
+        }
+
+        function closeSpectatorAuthModal(userDismissed = false) {
+            spectatorAuthModal?.classList.remove('open');
+            spectatorAuthModal?.setAttribute('aria-hidden', 'true');
+            const hadDirectSlug = Boolean(pendingMatchSlug) && Boolean(getSlugFromUrl());
+            pendingMatchSlug = null;
+
+            if (userDismissed && !currentSession && hadDirectSlug) {
+                navigateToDirectory(true);
+            }
+        }
+
+        async function requestMatchAccess(slug, label = '', push = true) {
+            if (!slug) return;
+            const session = currentSession || await refreshAuthState();
+            if (session) {
+                navigateToMatch(slug, push);
+                return;
+            }
+            openSpectatorAuthModal({ slug, label, push, mode: 'signup' });
+        }
+
+        specTabSignup?.addEventListener('click', () => setSpectatorAuthMode('signup'));
+        specTabSignin?.addEventListener('click', () => setSpectatorAuthMode('signin'));
+        specModalCloseBtn?.addEventListener('click', () => closeSpectatorAuthModal(true));
+        spectatorAuthModal?.addEventListener('click', (e) => {
+            if (e.target === spectatorAuthModal) closeSpectatorAuthModal(true);
+        });
+        document.addEventListener('keydown', (e) => {
+            if (e.key === 'Escape' && spectatorAuthModal?.classList.contains('open')) {
+                closeSpectatorAuthModal(true);
+            }
+        });
+
+        spectatorAuthBtn?.addEventListener('click', async () => {
+            if (currentSession) {
+                await supabase.auth.signOut();
+                currentSession = null;
+                updateAuthButton();
+                showToast('Signed out');
+                if (currentMatch || getSlugFromUrl()) {
+                    navigateToDirectory(true);
+                }
+            } else {
+                openSpectatorAuthModal({ slug: null, label: '', push: true, mode: 'signin' });
+            }
+        });
+
+        spectatorAuthForm?.addEventListener('submit', async (e) => {
+            e.preventDefault();
+            const name = specName?.value.trim() || '';
+            const email = specEmail?.value.trim() || '';
+            const password = specPassword?.value || '';
+
+            if (!email || !password) return;
+            if (spectatorAuthMode === 'signup' && !name) {
+                specAuthStatus.className = 'spec-status text-danger';
+                specAuthStatus.innerText = 'Please enter your name.';
+                return;
+            }
+
+            specSubmitBtn.disabled = true;
+            specSubmitBtn.innerText = spectatorAuthMode === 'signup' ? 'CREATING ACCOUNT...' : 'SIGNING IN...';
+            specAuthStatus.className = 'spec-status text-muted';
+            specAuthStatus.innerText = spectatorAuthMode === 'signup' ? 'Setting up your free spectator account...' : 'Verifying credentials...';
+
+            try {
+                if (spectatorAuthMode === 'signup') {
+                    const redirectUrl = pendingMatchSlug
+                        ? `${window.location.origin}${window.location.pathname}?match=${encodeURIComponent(pendingMatchSlug)}`
+                        : `${window.location.origin}${window.location.pathname}`;
+
+                    const { data, error } = await supabase.auth.signUp({
+                        email,
+                        password,
+                        options: {
+                            emailRedirectTo: redirectUrl,
+                            data: {
+                                full_name: name,
+                                account_type: 'spectator'
+                            }
+                        }
+                    });
+                    if (error) throw error;
+
+                    if (data?.session) {
+                        currentSession = data.session;
+                        updateAuthButton();
+                        const targetSlug = pendingMatchSlug;
+                        const targetPush = pendingMatchPush;
+                        spectatorAuthForm.reset();
+                        closeSpectatorAuthModal(false);
+                        showToast('Free spectator account ready!');
+                        if (targetSlug) navigateToMatch(targetSlug, targetPush);
+                    } else {
+                        specAuthStatus.className = 'spec-status text-success';
+                        specAuthStatus.innerText = 'Check your email for a confirmation link — clicking it will open this match automatically.';
+                    }
+                } else {
+                    const { data, error } = await supabase.auth.signInWithPassword({ email, password });
+                    if (error) throw error;
+
+                    currentSession = data?.session || null;
+                    updateAuthButton();
+                    const targetSlug = pendingMatchSlug;
+                    const targetPush = pendingMatchPush;
+                    spectatorAuthForm.reset();
+                    closeSpectatorAuthModal(false);
+                    showToast('Signed in');
+                    if (targetSlug) navigateToMatch(targetSlug, targetPush);
+                }
+            } catch (err) {
+                console.error('Spectator auth error:', err);
+                specAuthStatus.className = 'spec-status text-danger';
+                specAuthStatus.innerText = err?.message || 'Unable to sign in right now. Please try again.';
+            } finally {
+                specSubmitBtn.disabled = false;
+                if (spectatorAuthModal?.classList.contains('open')) {
+                    const isSignup = spectatorAuthMode === 'signup';
+                    if (pendingMatchSlug) {
+                        specSubmitBtn.innerText = isSignup ? 'CREATE FREE ACCOUNT & WATCH' : 'SIGN IN & WATCH';
+                    } else {
+                        specSubmitBtn.innerText = isSignup ? 'CREATE FREE ACCOUNT' : 'SIGN IN';
+                    }
+                }
+            }
+        });
+
+        supabase.auth.onAuthStateChange((_event, session) => {
+            currentSession = session || null;
+            updateAuthButton();
+            if (currentSession && spectatorAuthModal?.classList.contains('open')) {
+                const targetSlug = pendingMatchSlug || getSlugFromUrl();
+                const targetPush = pendingMatchPush;
+                closeSpectatorAuthModal(false);
+                if (targetSlug) navigateToMatch(targetSlug, targetPush);
+            }
+        });
 
         // --- Theme Handling ---
         const themeToggleBtn = document.getElementById('themeToggleBtn');
@@ -614,7 +1011,7 @@
 
         window.addEventListener('popstate', () => {
             const slug = getSlugFromUrl();
-            if (slug) loadMatchView(slug);
+            if (slug) requestMatchAccess(slug, '', false);
             else { close3DViewer(); loadDirectoryView(); }
         });
 
@@ -672,8 +1069,12 @@
             document.getElementById('dir-recent-count').innerText = String(recentMatches.length);
 
             const buildCard = (m) => {
-                const title = escHtml(m.location || m.event_type || 'Croquet Match');
-                const player = escHtml(m.player_name || 'Player');
+                const rawTitle = m.location || m.event_type || 'Croquet Match';
+                const rawPlayer = m.player_name || 'Player';
+                const rawPlayersLine = m.opponent ? `${rawPlayer} vs. ${m.opponent}` : rawPlayer;
+                const cardLabel = `${rawPlayersLine} · ${rawTitle}`;
+                const title = escHtml(rawTitle);
+                const player = escHtml(rawPlayer);
                 const opp = m.opponent ? ` vs. ${escHtml(m.opponent)}` : '';
                 const evt = m.event_type && m.location ? ` · ${escHtml(m.event_type)}` : '';
                 const dateStr = fmtMatchDate(m.match_time_id);
@@ -682,7 +1083,7 @@
                     : `<span class="swing-time">${dateStr}</span>`;
 
                 return `
-                    <div class="dir-card ${m.is_live ? 'live-card' : ''}" data-slug="${escHtml(m.share_slug)}">
+                    <div class="dir-card ${m.is_live ? 'live-card' : ''}" data-slug="${escHtml(m.share_slug)}" data-match-label="${escHtml(cardLabel)}">
                         <div class="flex justify-between items-start gap-2">
                             <div>
                                 <div class="swing-title" style="font-size: 1rem;">${title}</div>
@@ -713,7 +1114,8 @@
             document.querySelectorAll('.dir-card').forEach(card => {
                 card.addEventListener('click', () => {
                     const slug = card.getAttribute('data-slug');
-                    if (slug) navigateToMatch(slug, true);
+                    const label = card.getAttribute('data-match-label') || '';
+                    if (slug) requestMatchAccess(slug, label, true);
                 });
             });
         }
@@ -1494,6 +1896,7 @@
                 const restPos = st.tareLocked
                     ? ballStartCenter.clone().addScaledVector(launchDir, targetDistCm)
                     : ballStartCenter.clone().addScaledVector(launchDir, estDistCm);
+                if (this.ballMesh) this.ballMesh.visible = true; // static view
                 this.rollingBallMesh = this.createSolidBall(0xdc2626);
                 this.rollingBallMesh.position.copy(restPos);
                 this.overlayGroup.add(this.rollingBallMesh);
@@ -1574,17 +1977,32 @@
             startBallRoll(ctx) {
                 if (!ctx || !this.rollingBallMesh) return;
                 if (this.contactDot) this.contactDot.visible = true;
+                if (this.ballMesh) this.ballMesh.visible = false;
                 this.rollingBallMesh.position.copy(ctx.ballStartCenter);
                 this.rollingBallMesh.visible = true;
+                if (this.targetBallMesh && ctx.targetHomePos) {
+                    this.targetBallMesh.position.copy(ctx.targetHomePos);
+                    this.targetBallMesh.visible = true;
+                }
                 this.droneActive = true;
+
+                const stopTimeSec = Math.max(1.2, Math.min(3.2, Math.sqrt(ctx.totalDistCm / 100.0) * 0.85));
+                const initialSpeed = (2.0 * ctx.totalDistCm) / stopTimeSec;
+                const decel = Math.max(40.0, initialSpeed / stopTimeSec);
 
                 this.rollState = {
                     ...ctx,
-                    stopTimeSec: Math.max(1.2, Math.min(3.2, Math.sqrt(ctx.totalDistCm / 100.0) * 0.85)),
+                    stopTimeSec,
+                    initialSpeed,
+                    decel,
                     elapsedSec: 0,
-                    exploded: false,
+                    collided: false,
                     stopped: false,
-                    postTimer: 0
+                    postTimer: 0,
+                    redDir: ctx.launchDir.clone(),
+                    redSpeed: initialSpeed,
+                    blueDir: new window.THREE.Vector3(0, 0, 1),
+                    blueSpeed: 0
                 };
             },
 
@@ -1604,8 +2022,10 @@
                     this.targetBallMesh.position.copy(ctx.targetHomePos);
                     this.targetBallMesh.visible = true;
                 }
+                // Keep ball wireframe until impact; solid ball appears in startBallRoll
+                if (this.ballMesh) this.ballMesh.visible = true;
                 this.rollingBallMesh.position.copy(ctx.ballStartCenter);
-                this.rollingBallMesh.visible = true;
+                this.rollingBallMesh.visible = false;
                 if (this.launchLineMesh) this.launchLineMesh.visible = false;
                 if (this.contactDot) this.contactDot.visible = false;
 
@@ -1668,10 +2088,19 @@
                     }
                 }
 
-                // 2. Ball launch, deceleration, roquet collision & Drone Follow
+                // 2. Ball launch, deceleration, two-ball roquet collision & Drone Follow
+                // Two-ball croquet collision in live observer
                 if (this.rollState && this.rollingBallMesh) {
                     const st = this.rollState;
-                    if (!st.exploded && !st.stopped) {
+                    const stepBall = (mesh, dir, speed, decel, stepDt) => {
+                        if (!mesh || speed <= 0.01 || stepDt <= 0) return 0;
+                        const dv = Math.min(speed, decel * stepDt);
+                        mesh.position.addScaledVector(dir, (speed - 0.5 * dv) * stepDt);
+                        return Math.max(0, speed - dv);
+                    };
+
+                    if (!st.collided && !st.stopped) {
+                        const prevElapsed = st.elapsedSec;
                         const prevPos = this.rollingBallMesh.position.clone();
                         st.elapsedSec += dt;
                         const u = Math.min(1.0, st.elapsedSec / st.stopTimeSec);
@@ -1680,39 +2109,85 @@
                         this.rollingBallMesh.position.copy(newPos);
 
                         if (this.targetBallMesh && this.targetBallMesh.visible) {
-                            const seg = new THREE.Vector3().subVectors(newPos, prevPos);
-                            const segLenSq = seg.lengthSq();
-                            const tSeg = segLenSq > 1e-6
-                                ? Math.max(0, Math.min(1, new THREE.Vector3().subVectors(this.targetBallMesh.position, prevPos).dot(seg) / segLenSq))
-                                : 1;
-                            const closest = prevPos.clone().addScaledVector(seg, tSeg);
-                            if (closest.distanceTo(this.targetBallMesh.position) <= 9.2) {
-                                st.exploded = true;
-                                st.postTimer = 0;
-                                this.rollingBallMesh.visible = false;
-                                this.targetBallMesh.visible = false;
-                                this.spawnBurst(closest.lerp(this.targetBallMesh.position, 0.5));
+                            const dx = newPos.x - prevPos.x;
+                            const dz = newPos.z - prevPos.z;
+                            const fx = prevPos.x - this.targetBallMesh.position.x;
+                            const fz = prevPos.z - this.targetBallMesh.position.z;
+                            const c = (fx * fx + fz * fz) - (9.2 * 9.2);
+                            let tHit = -1;
+                            if (c <= 0) {
+                                tHit = 0;
+                            } else {
+                                const a = dx * dx + dz * dz;
+                                if (a > 1e-8) {
+                                    const b = 2.0 * (fx * dx + fz * dz);
+                                    const disc = b * b - 4.0 * a * c;
+                                    if (disc >= 0) {
+                                        const root = (-b - Math.sqrt(disc)) / (2.0 * a);
+                                        if (root >= 0 && root <= 1.0) tHit = root;
+                                    }
+                                }
+                            }
+
+                            if (tHit >= 0) {
+                                const hitPos = prevPos.clone().lerp(newPos, tHit);
+                                hitPos.y = st.ballStartCenter.y;
+                                this.rollingBallMesh.position.copy(hitPos);
+
+                                const normal = new THREE.Vector3(
+                                    this.targetBallMesh.position.x - hitPos.x,
+                                    0,
+                                    this.targetBallMesh.position.z - hitPos.z
+                                );
+                                if (normal.lengthSq() < 1e-6) {
+                                    normal.copy(st.launchDir);
+                                    normal.y = 0;
+                                }
+                                normal.normalize();
+
+                                const uHit = Math.min(1.0, (prevElapsed + tHit * dt) / st.stopTimeSec);
+                                const vImpact = Math.max(45.0, st.initialSpeed * (1.0 - uHit));
+                                const vIn = st.launchDir.clone().multiplyScalar(vImpact);
+                                vIn.y = 0;
+                                const vNormal = Math.max(0, vIn.dot(normal));
+                                const vTangent = vIn.clone().addScaledVector(normal, -vNormal);
+
+                                const blueVel = normal.clone().multiplyScalar(0.88 * vNormal);
+                                const redVel  = vTangent.clone().addScaledVector(normal, 0.18 * vNormal);
+
+                                st.blueSpeed = blueVel.length();
+                                st.blueDir = st.blueSpeed > 1e-4 ? blueVel.clone().divideScalar(st.blueSpeed) : normal.clone();
+                                st.redSpeed = redVel.length();
+                                st.redDir = st.redSpeed > 1e-4 ? redVel.clone().divideScalar(st.redSpeed) : st.launchDir.clone();
+                                st.collided = true;
+
+                                const remDt = Math.max(0, (1.0 - tHit) * dt);
+                                if (remDt > 0) {
+                                    st.redSpeed  = stepBall(this.rollingBallMesh, st.redDir, st.redSpeed, st.decel, remDt);
+                                    st.blueSpeed = stepBall(this.targetBallMesh, st.blueDir, st.blueSpeed, st.decel, remDt);
+                                }
                             }
                         }
 
-                        if (!st.exploded && u >= 1.0) {
+                        if (!st.collided && u >= 1.0) {
                             st.stopped = true;
                             st.postTimer = 0;
                             this.rollingBallMesh.position.copy(st.finalRestPos);
                             if (this.launchLineMesh) this.launchLineMesh.visible = true;
                         }
+                    } else if (st.collided && !st.stopped) {
+                        st.redSpeed  = stepBall(this.rollingBallMesh, st.redDir, st.redSpeed, st.decel, dt);
+                        st.blueSpeed = stepBall(this.targetBallMesh, st.blueDir, st.blueSpeed, st.decel, dt);
+                        if (st.redSpeed <= 0.01 && st.blueSpeed <= 0.01) {
+                            st.stopped = true;
+                            st.postTimer = 0;
+                            if (this.launchLineMesh) this.launchLineMesh.visible = true;
+                        }
                     } else {
                         st.postTimer += dt;
-                        const waitDur = st.exploded ? 1.15 : 0.45;
-                        if (st.postTimer >= waitDur) {
-                            if (st.exploded) {
-                                if (this.targetBallMesh && st.targetHomePos) {
-                                    this.targetBallMesh.position.copy(st.targetHomePos);
-                                    this.targetBallMesh.visible = true;
-                                }
-                                this.rollingBallMesh.position.copy(st.targetLinePos);
-                                this.rollingBallMesh.visible = true;
-                            }
+                        const holdDur = st.collided ? 0.75 : 0.45;
+                        if (st.postTimer >= holdDur) {
+                            if (this.ballMesh) this.ballMesh.visible = true; // end of animation
                             if (this.launchLineMesh) this.launchLineMesh.visible = true;
                             this.rollState = null;
                             this.swingState = null;
@@ -1727,9 +2202,19 @@
                     }
 
                     if (this.droneActive && this.rollState) {
-                        const curPos = this.rollingBallMesh.visible ? this.rollingBallMesh.position : st.ballStartCenter;
-                        const desiredCam = curPos.clone().addScaledVector(st.launchDir, -42).add(new THREE.Vector3(0, 26, 0));
-                        const desiredLook = curPos.clone().addScaledVector(st.launchDir, 45).add(new THREE.Vector3(0, 2, 0));
+                        let focusPos = this.rollingBallMesh.visible ? this.rollingBallMesh.position.clone() : st.ballStartCenter.clone();
+                        let backDist = 42.0;
+                        let height = 26.0;
+                        let lookAhead = 45.0;
+                        if (st.collided && this.targetBallMesh) {
+                            const sep = this.rollingBallMesh.position.distanceTo(this.targetBallMesh.position);
+                            focusPos = this.rollingBallMesh.position.clone().lerp(this.targetBallMesh.position, 0.5);
+                            backDist = 48.0 + Math.min(180.0, sep * 0.70);
+                            height = 30.0 + Math.min(120.0, sep * 0.45);
+                            lookAhead = 12.0;
+                        }
+                        const desiredCam = focusPos.clone().addScaledVector(st.launchDir, -backDist).add(new THREE.Vector3(0, height, 0));
+                        const desiredLook = focusPos.clone().addScaledVector(st.launchDir, lookAhead).add(new THREE.Vector3(0, 2, 0));
                         const blend = Math.min(1.0, dt * 4.5);
                         this.camera.position.lerp(desiredCam, blend);
                         this.controls.target.lerp(desiredLook, blend);
@@ -1837,12 +2322,22 @@
         });
 
         // --- Initial Boot ---
-        const initialSlug = getSlugFromUrl();
-        if (initialSlug) {
-            loadMatchView(initialSlug);
-        } else {
-            loadDirectoryView();
+        async function bootLiveObserver() {
+            await refreshAuthState();
+            const initialSlug = getSlugFromUrl();
+            if (initialSlug) {
+                if (currentSession) {
+                    loadMatchView(initialSlug);
+                } else {
+                    await loadDirectoryView();
+                    openSpectatorAuthModal({ slug: initialSlug, label: '', push: false, mode: 'signup' });
+                }
+            } else {
+                loadDirectoryView();
+            }
         }
+
+        bootLiveObserver();
     </script>
 </body>
 </html>
