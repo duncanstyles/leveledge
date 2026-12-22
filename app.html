@@ -6,7 +6,7 @@
     <title>LevelEdge AI</title>
     <script>
         // UPDATE THE VERSION HERE
-        const APP_VERSION = "9.12.063"; // Change this single variable to update the version everywhere
+        const APP_VERSION = "10.00.01"; // Change this single variable to update the version everywhere
         
         document.addEventListener("DOMContentLoaded", () => {
             document.title = `LevelEdge v${APP_VERSION}`;
@@ -272,6 +272,24 @@
             </button>
         </div>
         
+        <div id="active-training-dock" class="hidden flex-col gap-2 w-full">
+            <div class="flex justify-between items-center gap-2 w-full">
+                <span id="ts-status-pill" class="gm-pill gm-pill-calibrating" style="font-size: 0.7rem;">● CALIBRATING</span>
+                <span id="ts-sync-badge" class="gm-pill gm-pill-synced" style="font-size: 0.7rem;">☁️ All Synced</span>
+            </div>
+            <div class="flex justify-between items-center gap-2 w-full" style="margin-top: 2px;">
+                <div class="flex items-center gap-1" style="background: var(--bg-base); border: 1px solid var(--border-color); border-radius: 999px; padding: 3px 6px;">
+                    <button id="tsDistMinusBtn" type="button" class="icon-btn" style="padding: 2px 7px; font-weight: 800; font-size: 0.9rem;" title="Decrease Target Distance">−</button>
+                    <span id="tsDockDistVal" class="font-mono font-bold text-accent" style="font-size: 0.8rem; min-width: 34px; text-align: center;">5m</span>
+                    <button id="tsDistPlusBtn" type="button" class="icon-btn" style="padding: 2px 7px; font-weight: 800; font-size: 0.9rem;" title="Increase Target Distance">+</button>
+                </div>
+                <div class="flex items-center gap-2">
+                    <button id="tsSessionSettingsBtn" type="button" class="drawer-btn justify-center" style="padding: 7px 10px; font-size: 0.76rem; border-radius: 999px;" title="Session Settings">⚙️</button>
+                    <button id="endTrainingSessionBtn" type="button" class="btn-primary btn-danger" style="width: auto; padding: 7px 14px; font-size: 0.76rem; border-radius: 999px;">END SESSION</button>
+                </div>
+            </div>
+        </div>
+
         <div id="live-countdown" class="hidden">0s</div>
         <div id="calibration-container" class="hidden"><div id="calibration-bar"></div></div>
         <button id="cancelArmBtn" class="btn-primary btn-danger hidden mt-2" style="max-width: 200px; margin: 10px auto 0; border-radius: 50px;">CANCEL</button>
@@ -280,53 +298,58 @@
     <div id="history-panel" class="desktop-closed">
         <div id="training-tab-content">
             <div class="feed-header">
-                <span>Swing Log</span>
-                <div class="flex gap-2">
-                    <button id="askAiCoachBtn" class="btn-primary flex items-center gap-1" style="font-size: 0.75rem; padding: 6px 12px; width: auto; text-transform: uppercase;">
+                <span>Training Sessions</span>
+                <button id="refreshSessionsBtn" class="btn-primary btn-small" style="font-size: 0.75rem; padding: 6px 12px; text-transform: uppercase;">Refresh ↻</button>
+            </div>
+
+            <!-- Overview List & Past Cloud Session Drill-Down -->
+            <div id="cloud-sessions-container" class="flex-col gap-2" style="padding-bottom: 80px;">
+                <div class="text-muted text-center p-5">Please log in to view Training Sessions.</div>
+            </div>
+
+            <!-- Live / Single-Shot Swings View (Full 25 Hz 3D Traces & Replay) -->
+            <div id="live-swings-view" class="hidden">
+                <div class="flex justify-between items-center gap-2 mb-2" style="padding: 4px 0;">
+                    <button id="backToSessionsBtn" type="button" class="drawer-btn" style="padding: 6px 12px; font-size: 0.8rem; gap: 6px;">← Sessions</button>
+                    <button id="askAiCoachBtn" class="btn-primary flex items-center gap-1" style="font-size: 0.74rem; padding: 6px 11px; width: auto; text-transform: uppercase;">
                         <span>Ask Nathaniel</span>
                         <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l1.9 5.8L20 11l-6.1 2.2L12 19l-1.9-5.8L4 11l6.1-2.2L12 3z"/></svg>
                     </button>
-                    <button id="resetMaxBtn" class="btn-primary btn-danger flex items-center gap-1" style="font-size: 0.75rem; padding: 6px 12px; width: auto; text-transform: uppercase;">
-                        <span>Clear Log</span>
-                        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/><path d="M10 11v6"/><path d="M14 11v6"/></svg>
+                </div>
+
+                <!-- Single Sticky 7-Icon 3D Display Bar (Populated by main.js) -->
+                <div id="live-display-bar-slot" style="position: sticky; top: 0; z-index: 15; padding: 2px 0 6px; background: var(--bg-panel);"></div>
+
+                <!-- === HIDDEN MASTER TRACE TOGGLES === -->
+                <div id="trace-toggles-panel" class="hidden flex justify-around items-center p-2 mb-1 mt-2" style="background: var(--bg-base); border-radius: 8px; border: 1px solid var(--border-color);">
+                    <button id="toggleBase" class="vis-toggle active" title="Base Path">
+                        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M3 20c4-10 10-15 18-15"></path></svg>
+                    </button>
+                    <button id="toggleWobble" class="vis-toggle" title="Wobble (Roll)">
+                        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M2 12h4l3-5 5 10 3-5h5"></path></svg>
+                    </button>
+                    <button id="toggleTwist" class="vis-toggle" title="Twist (Yaw)">
+                        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" style="transform: rotate(-30deg) scaleY(0.6);"><path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/></svg>
                     </button>
                 </div>
-            </div>
-            
-            <!-- === ANCHORED TRACE TOGGLES === -->
-            <div id="trace-toggles-panel" class="hidden flex justify-around items-center p-2 mb-1 mt-3" style="background: var(--bg-base); border-radius: 8px; border: 1px solid var(--border-color);">
-                <button id="toggleBase" class="vis-toggle active" title="Base Path">
-                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M3 20c4-10 10-15 18-15"></path></svg>
-                </button>
-                <button id="toggleWobble" class="vis-toggle" title="Wobble (Roll)">
-                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M2 12h4l3-5 5 10 3-5h5"></path></svg>
-                </button>
-                <button id="toggleTwist" class="vis-toggle" title="Twist (Yaw)">
-                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" style="transform: rotate(-30deg) scaleY(0.6);"><path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/></svg>
-                </button>
-                <!-- <label class="trace-toggle-btn" style="display: flex; align-items: center; gap: 5px; cursor: pointer;">
-                    <input type="checkbox" id="toggleForwardOnly" checked>
-                    Hide Backswing
-                </label> -->
-            </div>
 
-            <div id="live-tracking-card" class="history-card hidden">
-                <div class="card-header" style="border-bottom:none; margin-bottom:0; padding-bottom:0;">
-                    <span class="swing-title text-warning">[ LIVE TRACKING ]</span>
-                    <span id="live-tempo" class="swing-time text-accent font-bold">-- BPM</span>
+                <div id="live-tracking-card" class="history-card hidden">
+                    <div class="card-header" style="border-bottom:none; margin-bottom:0; padding-bottom:0;">
+                        <span class="swing-title text-warning">[ LIVE TRACKING ]</span>
+                        <span id="live-tempo" class="swing-time text-accent font-bold">-- BPM</span>
+                    </div>
+                    <div class="live-stat-row" style="display: grid; grid-template-columns: repeat(auto-fit, minmax(120px, 1fr)); gap: 10px;">
+                        <div class="stat-block"><span class="stat-lbl">Speed</span><span id="live-speed" class="stat-val">0 kph</span></div>
+                        <div class="stat-block"><span class="stat-lbl">Force (N)</span><span id="live-force" class="stat-val">0 N</span></div>
+                        <div class="stat-block"><span class="stat-lbl">Lean</span><span id="live-lean" class="stat-val">--°</span></div>
+                        <div class="stat-block"><span class="stat-lbl">Extension</span><span id="live-applied" class="stat-val">-- N</span></div>
+                    </div>
+                    <div id="live-tracking-list" class="mt-4"></div>
                 </div>
-                <div class="live-stat-row" style="display: grid; grid-template-columns: repeat(auto-fit, minmax(120px, 1fr)); gap: 10px;">
-                    <div class="stat-block"><span class="stat-lbl">Speed</span><span id="live-speed" class="stat-val">0 kph</span></div>
-                    <div class="stat-block"><span class="stat-lbl">Force (N)</span><span id="live-force" class="stat-val">0 N</span></div>
-                    <!-- <div class="stat-block"><span class="stat-lbl">Deviation</span><span id="live-dev" class="stat-val">-- cm</span></div> -->
-                    <div class="stat-block"><span class="stat-lbl">Lean</span><span id="live-lean" class="stat-val">--°</span></div>           
-                    <div class="stat-block"><span class="stat-lbl">Extension</span><span id="live-applied" class="stat-val">-- N</span></div>
-                </div>
-                <div id="live-tracking-list" class="mt-4"></div>
-            </div>
 
-            <div id="history-list" style="padding-bottom: 80px;">
-                <div class="text-muted italic text-center mt-5" style="font-size: 0.85rem;">No swings recorded yet. Arm and swing!</div>
+                <div id="history-list" style="padding-bottom: 80px;">
+                    <div class="text-muted italic text-center mt-5" style="font-size: 0.85rem;">No swings recorded yet. Set mallet behind ball and swing!</div>
+                </div>
             </div>
         </div>
 
@@ -428,13 +451,24 @@
     <dialog id="trainer-setup-modal" class="modal">
         <div class="settings-container">
             <div class="modal-header">
-                <h2 style="font-size: 1.1rem;">SWING TRAINER SETUP</h2>
+                <h2 id="trainerSetupTitle" style="font-size: 1.1rem;">SWING TRAINER SETUP</h2>
                 <button id="closeTrainerSetupBtn" class="btn-primary btn-danger btn-small">CANCEL</button>
             </div>
+
+            <!-- Dual-Mode Selector: Hands-Free On-Court Session vs. Single-Shot Trainer -->
+            <div id="trainerModeWrap" class="flex gap-2 mb-3" style="background: var(--bg-base); padding: 4px; border-radius: 10px; border: 1px solid var(--border-color);">
+                <button type="button" id="modeOnCourtBtn" class="btn-primary flex-1" style="padding: 7px 8px; font-size: 0.76rem; border-radius: 7px;">On-Court Session</button>
+                <button type="button" id="modeSingleShotBtn" class="drawer-btn flex-1 justify-center" style="padding: 7px 8px; font-size: 0.76rem; border-radius: 7px; border: none;">Single-Shot</button>
+            </div>
+            <input type="hidden" id="trainerModeInput" value="on_court">
+
+            <div id="onCourtFwWarning" class="hidden text-warning text-center font-bold mb-2" style="font-size: 0.75rem; line-height: 1.3; padding: 6px 8px; background: rgba(245, 158, 11, 0.12); border-radius: 6px;">
+                On-Court Session requires Firmware v10.00.01+. Update in About menu or use Single-Shot.
+            </div>
             
-            <p class="text-accent text-center font-bold mb-2" style="font-size: 0.85rem; line-height: 1.2;">
-                PLACE MALLET BEHIND BALL<br>
-                <span class="small-help text-muted" style="font-size: 0.7rem; font-weight: normal;">Aim square to target line. Do not hold handle.</span>
+            <p id="trainerSetupHelp" class="text-accent text-center font-bold mb-2" style="font-size: 0.85rem; line-height: 1.25;">
+                HANDS-FREE ON-COURT SESSION<br>
+                <span class="small-help text-muted" style="font-size: 0.72rem; font-weight: normal;">After tapping Start, hold still until the red light goes off. Set mallet behind any ball until Green to auto-arm.</span>
             </p>
             
             <div class="flex-col gap-2 mb-3">
@@ -932,7 +966,7 @@
             <div class="font-mono mb-4" style="font-size: 0.9rem;">
                 Firmware: <span id="about-fw-display" class="text-accent">Not Connected</span><br>
                 Offline Strokes: <span id="about-storage-display" class="text-accent">--</span><br>
-                <span class="text-muted" style="font-size: 0.75rem;">Min Supported FW: 9.12.01</span>
+                <span class="text-muted" style="font-size: 0.75rem;">Min Supported FW: 10.00.01</span>
             </div>
 
             <div class="mb-5 flex-col gap-2">
@@ -1040,6 +1074,91 @@
         </div>
     </div>
 </dialog>
+
+    <dialog id="session-report-card-modal" class="modal">
+        <div class="settings-container">
+            <div class="modal-header">
+                <h2 style="font-size: 1.05rem;">SESSION REPORT CARD</h2>
+                <button id="closeReportCardBtn" type="button" class="btn-primary btn-danger btn-small">DONE</button>
+            </div>
+
+            <div id="rc-meta-line" class="font-mono text-muted text-center mb-3" style="font-size: 0.74rem; line-height: 1.4;">--</div>
+
+            <!-- 1. Headline KPIs -->
+            <div class="dash-kpi-grid mb-3">
+                <div class="stat-block">
+                    <span class="stat-lbl">Swings / Strikes</span>
+                    <span id="rc-kpi-counts" class="stat-val text-main">--</span>
+                    <span id="rc-kpi-offline" class="dash-kpi-sub text-muted">--</span>
+                </div>
+                <div class="stat-block">
+                    <span class="stat-lbl">Target Hit %</span>
+                    <span id="rc-kpi-hit" class="stat-val text-success">--</span>
+                    <span id="rc-kpi-target" class="dash-kpi-sub text-muted">--</span>
+                </div>
+                <div class="stat-block">
+                    <span class="stat-lbl">Sweet Spot</span>
+                    <span id="rc-kpi-sweet" class="stat-val text-warning">--</span>
+                    <span id="rc-kpi-grip" class="dash-kpi-sub text-muted">--</span>
+                </div>
+                <div class="stat-block">
+                    <span class="stat-lbl">MRD (80%)</span>
+                    <span id="rc-kpi-mrd" class="stat-val text-accent">--</span>
+                    <span id="rc-kpi-bias" class="dash-kpi-sub text-muted">--</span>
+                </div>
+            </div>
+
+            <!-- 2. Accuracy Profile & #1 Miss Driver -->
+            <div id="rc-attr-section" class="p-3 mb-3" style="background: var(--bg-base); border: 1px solid var(--border-color); border-radius: var(--radius-md);">
+                <div class="flex justify-between items-center mb-2">
+                    <span class="font-mono text-muted font-bold" style="font-size: 0.7rem; text-transform: uppercase;">#1 Miss Driver Breakdown</span>
+                    <span id="rc-attr-top" class="font-mono text-accent font-bold" style="font-size: 0.72rem;">--</span>
+                </div>
+                <div style="display: flex; width: 100%; height: 10px; border-radius: 5px; overflow: hidden; background: var(--border-color); margin-bottom: 6px;">
+                    <div id="rc-bar-face" style="width: 0%; background: #38bdf8;"></div>
+                    <div id="rc-bar-defl" style="width: 0%; background: #f59e0b;"></div>
+                    <div id="rc-bar-path" style="width: 0%; background: #a855f7;"></div>
+                </div>
+                <div id="rc-attr-legend" class="flex justify-between font-mono text-muted" style="font-size: 0.68rem;">
+                    <span>Face --%</span><span>Defl --%</span><span>Path --%</span>
+                </div>
+                <div id="rc-attr-callout" class="text-main mt-2" style="font-size: 0.78rem; line-height: 1.35;">--</div>
+            </div>
+
+            <!-- 3. Execution & Flinch Check -->
+            <div id="rc-exec-section" class="p-3 mb-3" style="background: var(--bg-base); border: 1px solid var(--border-color); border-radius: var(--radius-md);">
+                <div class="font-mono text-muted font-bold mb-2" style="font-size: 0.7rem; text-transform: uppercase;">Execution &amp; Flinch Check</div>
+                <div id="rc-flinch-row" class="flex justify-between items-center mb-2" style="font-size: 0.8rem;">
+                    <span class="text-muted">Cast → Strike Flinch</span>
+                    <strong id="rc-flinch-val" class="font-mono">--</strong>
+                </div>
+                <div class="flex justify-between items-center mb-2" style="font-size: 0.8rem;">
+                    <span class="text-muted">Pendulum Purity</span>
+                    <strong id="rc-pendulum-val" class="font-mono">--</strong>
+                </div>
+                <div class="flex justify-between items-center" style="font-size: 0.8rem;">
+                    <span class="text-muted">Possible Faults</span>
+                    <strong id="rc-faults-val" class="font-mono">0</strong>
+                </div>
+            </div>
+
+            <!-- 4. Highlights & Session Notes -->
+            <div id="rc-highlights-row" class="flex gap-2 mb-3">
+                <button id="rcBestStrikeBtn" type="button" class="drawer-btn flex-1 justify-center hidden" style="font-size: 0.74rem; padding: 7px 8px;">★ Best 3D ↗</button>
+                <button id="rcOutlierStrikeBtn" type="button" class="drawer-btn flex-1 justify-center hidden" style="font-size: 0.74rem; padding: 7px 8px;">⚠️ Outlier 3D ↗</button>
+            </div>
+
+            <div class="setting-item mb-3">
+                <label for="rcNotesInput" style="font-size: 0.78rem;">Session Notes (Optional)</label>
+                <input type="text" id="rcNotesInput" placeholder="e.g. Wet morning lawn, 10m roquet drill">
+            </div>
+
+            <div class="flex-col gap-2">
+                <button id="rcAskNathanielBtn" type="button" class="btn-primary" style="font-size: 0.8rem; text-transform: uppercase;">Ask Nathaniel About This Session 🤖</button>
+                <button id="rcViewFullSessionBtn" type="button" class="drawer-btn justify-center" style="font-size: 0.8rem;">View Full Session Swings</button>
+            </div>
+        </div>
+    </dialog>
 
     <script>
         (async function enforceAppAuth() {

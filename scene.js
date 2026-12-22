@@ -492,6 +492,7 @@ export function drawStrikeLaser(cast) {
     if (!cast.isMatchUnlocked) {
         let targetBallMesh = createSolidBall(0x2563eb);
         targetBallMesh.position.copy(targetEndPos);
+        targetBallMesh.userData.homePos = targetEndPos.clone();
         scene.add(targetBallMesh);
         impactLasers.push(targetBallMesh);
         activeTargetBallMesh = targetBallMesh;
@@ -945,32 +946,33 @@ export function resetGhostHeadToPivot() {
     ghostHeadJoint.position.set(0, 0, 0);
 }
 
-function spawnBallExplosion(centerPos) {
-    const colors = [0xff4500, 0xffae00, 0xef4444, 0x38bdf8, 0xffffff];
-    for (let i = 0; i < 48; i++) {
-        const size = 0.7 + Math.random() * 1.1;
-        const geo = new THREE.SphereGeometry(size, 6, 6);
-        const mat = new THREE.MeshBasicMaterial({
-            color: colors[i % colors.length],
-            transparent: true,
-            opacity: 1.0
-        });
-        const mesh = new THREE.Mesh(geo, mat);
-        mesh.position.copy(centerPos);
+// Two-ball croquet collision & post-impact roll-out (no explosion)
+function findFirstBallContactT(prevPos, newPos, targetPos, diameterCm = 9.2) {
+    const dx = newPos.x - prevPos.x;
+    const dz = newPos.z - prevPos.z;
+    const fx = prevPos.x - targetPos.x;
+    const fz = prevPos.z - targetPos.z;
+    const rSq = diameterCm * diameterCm;
+    const c = (fx * fx + fz * fz) - rSq;
+    if (c <= 0) return 0;
 
-        // Random outward velocity burst (cm/s) biased slightly upward
-        const theta = Math.random() * Math.PI * 2;
-        const phi = Math.random() * Math.PI * 0.65;
-        const speed = 60 + Math.random() * 180;
-        const vel = new THREE.Vector3(
-            Math.sin(phi) * Math.cos(theta) * speed,
-            Math.cos(phi) * speed + 40,
-            Math.sin(phi) * Math.sin(theta) * speed
-        );
+    const a = dx * dx + dz * dz;
+    if (a < 1e-8) return -1;
+    const b = 2.0 * (fx * dx + fz * dz);
+    const disc = b * b - 4.0 * a * c;
+    if (disc < 0) return -1;
 
-        scene.add(mesh);
-        explosionParticles.push({ mesh, vel, life: 1.0 });
-    }
+    const t = (-b - Math.sqrt(disc)) / (2.0 * a);
+    if (t >= 0 && t <= 1.0) return t;
+    return -1;
+}
+
+function advanceRollingBall(mesh, dir, speed, decel, dt) {
+    if (!mesh || speed <= 0.01 || dt <= 0) return 0;
+    const dv = Math.min(speed, decel * dt);
+    const avgSpeed = speed - 0.5 * dv;
+    mesh.position.addScaledVector(dir, avgSpeed * dt);
+    return Math.max(0, speed - dv);
 }
 
 export function resetBallRollAnimation(preImpact = false) {
@@ -984,9 +986,13 @@ export function resetBallRollAnimation(preImpact = false) {
         } else if (rollingBallMesh.userData.targetLinePos) {
             rollingBallMesh.position.copy(rollingBallMesh.userData.targetLinePos);
         }
-        rollingBallMesh.visible = true;
+        // Stay wireframe before impact; solid ball appears only once struck
+        rollingBallMesh.visible = !preImpact;
     }
     if (activeTargetBallMesh) {
+        if (activeTargetBallMesh.userData.homePos) {
+            activeTargetBallMesh.position.copy(activeTargetBallMesh.userData.homePos);
+        }
         activeTargetBallMesh.visible = true;
     }
     explosionParticles.forEach(p => {
@@ -997,16 +1003,17 @@ export function resetBallRollAnimation(preImpact = false) {
     explosionParticles.length = 0;
 }
 
-export function startBallRollAnimation(cast, onBombHitCallback = null) {
+export function startBallRollAnimation(cast, onContactCallback = null) {
     if (!cast || !virtualBall) return;
 
     // Ensure lasers, target ball (if aimed), and red striker ball exist
-    if ((!cast.isMatchUnlocked && !activeTargetBallMesh) || !rollingBallMesh) drawStrikeLaser(cast);    resetBallRollAnimation(true);
+    if ((!cast.isMatchUnlocked && !activeTargetBallMesh) || !rollingBallMesh) drawStrikeLaser(cast);
+    resetBallRollAnimation(true);
 
-    // Blue wireframe virtualBall remains stationary at startCenter
+    // Wireframe virtualBall remains stationary at startCenter
     let startCenter = virtualBall.position.clone();
     let targetHomePos = activeTargetBallMesh
-        ? activeTargetBallMesh.position.clone()
+        ? (activeTargetBallMesh.userData.homePos ? activeTargetBallMesh.userData.homePos.clone() : activeTargetBallMesh.position.clone())
         : startCenter.clone();
 
     let launchRads = cast.trueLaunchRads || 0;
@@ -1025,20 +1032,27 @@ export function startBallRollAnimation(cast, onBombHitCallback = null) {
     let targetDistCm = targetDistMeters * 100.0;
     let targetLinePos = startCenter.clone().addScaledVector(dir, targetDistCm);
 
-    // Ensure a hit shot always travels at least to the green target ball so it never stops millimeter-short
+    // Ensure a hit shot always travels at least to the blue target ball so it never stops millimeter-short
     let totalDistM = Math.max(0.25, cast.estDist ?? 2.0);
     let totalDistCm = totalDistM * 100.0;
     if (cast.isHit && totalDistCm < targetDistCm + 5.0) {
         totalDistCm = targetDistCm + 5.0;
     }
 
-    // Pace roll duration so acceleration & lawn-drag deceleration are clearly visible (1.2s to 3.2s)
+    // Pace roll duration so launch speed & lawn-drag deceleration are clearly visible (1.2s to 3.2s)
     let stopTimeSec = Math.max(1.2, Math.min(3.2, Math.sqrt(totalDistCm / 100.0) * 0.85));
+    let initialSpeedCmPerSec = (2.0 * totalDistCm) / stopTimeSec;
+    let decelCmPerSec2 = Math.max(40.0, initialSpeedCmPerSec / stopTimeSec);
 
-    // Place the red ball at the strike point to begin rolling
+    // Hide wireframe and show solid red ball as roll begins (stays solid through end of animation)
+    if (virtualBall) virtualBall.visible = false;
     if (rollingBallMesh) {
         rollingBallMesh.position.copy(startCenter);
         rollingBallMesh.visible = true;
+    }
+    if (activeTargetBallMesh) {
+        activeTargetBallMesh.position.copy(targetHomePos);
+        activeTargetBallMesh.visible = true;
     }
 
     if (droneCamEnabled && !droneCamActive) {
@@ -1057,59 +1071,93 @@ export function startBallRollAnimation(cast, onBombHitCallback = null) {
         dir,
         totalDistCm,
         stopTimeSec,
+        initialSpeedCmPerSec,
+        decelCmPerSec2,
         elapsedSec: 0,
-        exploded: false,
+        collided: false,
         stopped: false,
         postStopTimer: 0,
-        postExplosionTimer: 0,
-        onBombHit: onBombHitCallback
+        redDir: dir.clone(),
+        redSpeed: initialSpeedCmPerSec,
+        blueDir: new THREE.Vector3(0, 0, 1),
+        blueSpeed: 0,
+        onContact: onContactCallback
     };
 }
 
 export function updateBallAndExplosionAnimation(dtSec, onAnimationComplete = null) {
-    // 1. Update rolling red ball & explosion state
     if (ballAnimState) {
-        if (!ballAnimState.exploded && !ballAnimState.stopped) {
-            let prevPos = rollingBallMesh ? rollingBallMesh.position.clone() : ballAnimState.startPos.clone();
+        if (!ballAnimState.collided && !ballAnimState.stopped) {
+            const prevElapsed = ballAnimState.elapsedSec;
+            const prevPos = rollingBallMesh ? rollingBallMesh.position.clone() : ballAnimState.startPos.clone();
 
             ballAnimState.elapsedSec += dtSec;
-            let u = Math.min(1.0, ballAnimState.elapsedSec / ballAnimState.stopTimeSec);
+            const u = Math.min(1.0, ballAnimState.elapsedSec / ballAnimState.stopTimeSec);
 
-            // Exact constant-deceleration kinematics: v(u) = v0*(1 - u), s(u) = D*(2u - u^2)
-            // Starts at full launch speed (2*D/T) and decelerates linearly to 0 m/s at u = 1
-            let traveledCm = ballAnimState.totalDistCm * (2.0 * u - u * u);
-            let newPos = ballAnimState.startPos.clone().addScaledVector(ballAnimState.dir, traveledCm);
+            // Constant-deceleration roll: v(u) = v0*(1 - u), s(u) = D*(2u - u^2)
+            const traveledCm = ballAnimState.totalDistCm * (2.0 * u - u * u);
+            const newPos = ballAnimState.startPos.clone().addScaledVector(ballAnimState.dir, traveledCm);
 
             if (rollingBallMesh) {
                 rollingBallMesh.visible = true;
                 rollingBallMesh.position.copy(newPos);
             }
 
-            // Check closest approach along this frame's path segment against the 9.2cm roquet diameter
+            // Exact first-contact intersection against the 9.2 cm croquet ball roquet diameter
             if (rollingBallMesh && activeTargetBallMesh && activeTargetBallMesh.visible) {
-                let seg = new THREE.Vector3().subVectors(newPos, prevPos);
-                let segLenSq = seg.lengthSq();
-                let tSeg = segLenSq > 1e-6
-                    ? Math.max(0, Math.min(1, new THREE.Vector3().subVectors(activeTargetBallMesh.position, prevPos).dot(seg) / segLenSq))
-                    : 1;
-                let closestPt = prevPos.clone().addScaledVector(seg, tSeg);
-                let distToTarget = closestPt.distanceTo(activeTargetBallMesh.position);
+                const tHit = findFirstBallContactT(prevPos, newPos, activeTargetBallMesh.position, 9.2);
+                if (tHit >= 0) {
+                    const hitPos = prevPos.clone().lerp(newPos, tHit);
+                    hitPos.y = ballAnimState.startPos.y;
+                    rollingBallMesh.position.copy(hitPos);
 
-                if (distToTarget <= 9.2) {
-                    ballAnimState.exploded = true;
-                    ballAnimState.postExplosionTimer = 0;
-                    let boomPos = closestPt.lerp(activeTargetBallMesh.position, 0.5);
-                    rollingBallMesh.visible = false;
-                    activeTargetBallMesh.visible = false;
-                    spawnBallExplosion(boomPos);
-                    if (typeof ballAnimState.onBombHit === 'function') {
-                        ballAnimState.onBombHit();
+                    // Horizontal line-of-centers unit normal from striker (red) to target (blue)
+                    const normal = new THREE.Vector3(
+                        activeTargetBallMesh.position.x - hitPos.x,
+                        0,
+                        activeTargetBallMesh.position.z - hitPos.z
+                    );
+                    if (normal.lengthSq() < 1e-6) {
+                        normal.copy(ballAnimState.dir);
+                        normal.y = 0;
+                    }
+                    normal.normalize();
+
+                    const hitElapsed = prevElapsed + tHit * dtSec;
+                    const uHit = Math.min(1.0, hitElapsed / ballAnimState.stopTimeSec);
+                    // Preserve remaining speed at impact with a gentle floor so barely-reaching hits still nudge blue
+                    const vImpact = Math.max(45.0, ballAnimState.initialSpeedCmPerSec * (1.0 - uHit));
+
+                    const vIn = ballAnimState.dir.clone().multiplyScalar(vImpact);
+                    vIn.y = 0;
+                    const vNormal = Math.max(0, vIn.dot(normal));
+                    const vTangent = vIn.clone().addScaledVector(normal, -vNormal);
+
+                    // Composite croquet ball on turf: blue takes ~88% of normal speed; red retains tangent + ~18% topspin follow
+                    const blueVel = normal.clone().multiplyScalar(0.88 * vNormal);
+                    const redVel  = vTangent.clone().addScaledVector(normal, 0.18 * vNormal);
+
+                    ballAnimState.blueSpeed = blueVel.length();
+                    ballAnimState.blueDir = ballAnimState.blueSpeed > 1e-4 ? blueVel.clone().divideScalar(ballAnimState.blueSpeed) : normal.clone();
+
+                    ballAnimState.redSpeed = redVel.length();
+                    ballAnimState.redDir = ballAnimState.redSpeed > 1e-4 ? redVel.clone().divideScalar(ballAnimState.redSpeed) : ballAnimState.dir.clone();
+
+                    ballAnimState.collided = true;
+                    if (typeof ballAnimState.onContact === 'function') {
+                        ballAnimState.onContact();
+                    }
+
+                    // Advance both balls for the remaining fraction of this frame
+                    const remDt = Math.max(0, (1.0 - tHit) * dtSec);
+                    if (remDt > 0) {
+                        ballAnimState.redSpeed  = advanceRollingBall(rollingBallMesh, ballAnimState.redDir, ballAnimState.redSpeed, ballAnimState.decelCmPerSec2, remDt);
+                        ballAnimState.blueSpeed = advanceRollingBall(activeTargetBallMesh, ballAnimState.blueDir, ballAnimState.blueSpeed, ballAnimState.decelCmPerSec2, remDt);
                     }
                 }
             }
 
-            // Once the red ball comes to a complete stop, leave it at its full travel distance (no snap-back)
-            if (!ballAnimState.exploded && u >= 1.0) {
+            if (!ballAnimState.collided && u >= 1.0) {
                 ballAnimState.stopped = true;
                 ballAnimState.postStopTimer = 0;
                 if (rollingBallMesh) {
@@ -1117,25 +1165,20 @@ export function updateBallAndExplosionAnimation(dtSec, onAnimationComplete = nul
                     rollingBallMesh.visible = true;
                 }
             }
-        } else if (ballAnimState.stopped) {
-            // Brief pause at final resting position before Drone Camera releases back to mallet
-            ballAnimState.postStopTimer += dtSec;
-            if (ballAnimState.postStopTimer >= 0.35) {
-                ballAnimState = null;
-                if (typeof onAnimationComplete === 'function') onAnimationComplete();
+        } else if (ballAnimState.collided && !ballAnimState.stopped) {
+            // Roll BOTH red (striker) and blue (target) balls under matching lawn deceleration
+            ballAnimState.redSpeed  = advanceRollingBall(rollingBallMesh, ballAnimState.redDir, ballAnimState.redSpeed, ballAnimState.decelCmPerSec2, dtSec);
+            ballAnimState.blueSpeed = advanceRollingBall(activeTargetBallMesh, ballAnimState.blueDir, ballAnimState.blueSpeed, ballAnimState.decelCmPerSec2, dtSec);
+
+            if (ballAnimState.redSpeed <= 0.01 && ballAnimState.blueSpeed <= 0.01) {
+                ballAnimState.stopped = true;
+                ballAnimState.postStopTimer = 0;
             }
-        } else {
-            // After explosion finishes (~1.1s), restore both balls at the target distance on their respective lines
-            ballAnimState.postExplosionTimer += dtSec;
-            if (ballAnimState.postExplosionTimer >= 1.1) {
-                if (activeTargetBallMesh) {
-                    activeTargetBallMesh.position.copy(ballAnimState.targetHomePos);
-                    activeTargetBallMesh.visible = true;
-                }
-                if (rollingBallMesh) {
-                    rollingBallMesh.position.copy(ballAnimState.targetLinePos);
-                    rollingBallMesh.visible = true;
-                }
+        } else if (ballAnimState.stopped) {
+            // Brief hold at final resting positions of both balls before releasing Drone Camera
+            ballAnimState.postStopTimer += dtSec;
+            const holdSec = ballAnimState.collided ? 0.70 : 0.35;
+            if (ballAnimState.postStopTimer >= holdSec) {
                 ballAnimState = null;
                 if (typeof onAnimationComplete === 'function') onAnimationComplete();
             }
@@ -1143,22 +1186,30 @@ export function updateBallAndExplosionAnimation(dtSec, onAnimationComplete = nul
         if (activeLaunchLineMesh) activeLaunchLineMesh.visible = !ballAnimState || ballAnimState.stopped;
     }
 
-    // 1b. Update Drone Follow camera while ball is rolling or exploding
+    // 1b. Update Drone Follow camera (tracks red pre-impact; frames midpoint of BOTH balls post-impact)
     if (droneCamActive && controls) {
         if (ballAnimState) {
-            const currentBallPos = (rollingBallMesh && rollingBallMesh.visible)
-                ? rollingBallMesh.position
-                : ballAnimState.startPos;
             const forwardDir = ballAnimState.dir;
-            const followDistCm = 38.0;
-            const followHeightCm = 24.0;
-            const lookAheadCm = 45.0;
+            let focusPos = (rollingBallMesh && rollingBallMesh.visible)
+                ? rollingBallMesh.position.clone()
+                : ballAnimState.startPos.clone();
+            let followDistCm = 38.0;
+            let followHeightCm = 24.0;
+            let lookAheadCm = 45.0;
 
-            const desiredCamPos = currentBallPos.clone()
+            if (ballAnimState.collided && rollingBallMesh && activeTargetBallMesh) {
+                const sepCm = rollingBallMesh.position.distanceTo(activeTargetBallMesh.position);
+                focusPos = rollingBallMesh.position.clone().lerp(activeTargetBallMesh.position, 0.5);
+                followDistCm = 46.0 + Math.min(180.0, sepCm * 0.70);
+                followHeightCm = 30.0 + Math.min(120.0, sepCm * 0.45);
+                lookAheadCm = 12.0;
+            }
+
+            const desiredCamPos = focusPos.clone()
                 .addScaledVector(forwardDir, -followDistCm)
                 .add(new THREE.Vector3(0, followHeightCm, 0));
 
-            const desiredLookAt = currentBallPos.clone()
+            const desiredLookAt = focusPos.clone()
                 .addScaledVector(forwardDir, lookAheadCm)
                 .add(new THREE.Vector3(0, 2.0, 0));
 
@@ -1169,33 +1220,5 @@ export function updateBallAndExplosionAnimation(dtSec, onAnimationComplete = nul
         } else {
             releaseDroneCamera(true);
         }
-    }
-
-    // 2. Update 3D explosion shrapnel particles
-    for (let i = explosionParticles.length - 1; i >= 0; i--) {
-        let p = explosionParticles[i];
-        p.life -= dtSec * 0.85;
-        if (p.life <= 0) {
-            scene.remove(p.mesh);
-            if (p.mesh.geometry) p.mesh.geometry.dispose();
-            if (p.mesh.material) p.mesh.material.dispose();
-            explosionParticles.splice(i, 1);
-            continue;
-        }
-
-        // Apply gravity (-350 cm/s^2) and air drag
-        p.vel.y -= 350.0 * dtSec;
-        p.vel.multiplyScalar(Math.max(0, 1.0 - 1.5 * dtSec));
-        p.mesh.position.addScaledVector(p.vel, dtSec);
-
-        // Bounce off lawn plane (-loadedRadius + pivotBaseY)
-        let floorY = pivotBaseY - loadedRadius + 0.5;
-        if (p.mesh.position.y < floorY) {
-            p.mesh.position.y = floorY;
-            p.vel.y = Math.abs(p.vel.y) * 0.45;
-        }
-
-        p.mesh.material.opacity = Math.max(0, p.life);
-        p.mesh.scale.setScalar(Math.max(0.2, p.life));
     }
 }

@@ -948,3 +948,243 @@ function renderFlinchChart(ctx, windowRows, colors) {
         }
     });
 }
+// ============================================================================
+// SHARED SESSION STATS ENGINE (Used by End-of-Session Report Card & AI Coach)
+// ============================================================================
+export function computeTrainingStats(allRows = []) {
+    const rows = Array.isArray(allRows) ? allRows : [];
+
+    // Group rows by swing_id (or fallback key for standalone offline strikes)
+    const bySwing = new Map();
+    rows.forEach((r, idx) => {
+        const key = r.swing_id || (r.strike_epoch ? `ep-${r.strike_epoch}` : `row-${r.timestamp || idx}-${r.cast_index ?? 0}`);
+        if (!bySwing.has(key)) bySwing.set(key, []);
+        bySwing.get(key).push(r);
+    });
+
+    // Counted pass per swing: strike row if struck, otherwise final cast
+    const countedPasses = [];
+    const castFace = [], strikeFace = [];
+    const castLaunch = [], strikeLaunch = [];
+    const castLean = [], strikeLean = [];
+    const castAccel = [], strikeAccel = [];
+    let pairedFlinchCount = 0;
+
+    bySwing.forEach(list => {
+        list.sort((a, b) => (a.cast_index ?? 0) - (b.cast_index ?? 0));
+        const strike = list.find(c => !!c.is_strike);
+        const casts = list.filter(c => !c.is_strike);
+        const counted = strike || list[list.length - 1];
+        if (counted) countedPasses.push(counted);
+
+        if (strike && casts.length > 0) {
+            const lastCast = casts[casts.length - 1];
+            pairedFlinchCount++;
+            if (lastCast.plane_twist != null && strike.plane_twist != null) {
+                castFace.push(Math.abs(Number(lastCast.plane_twist)));
+                strikeFace.push(Math.abs(Number(strike.plane_twist)));
+            }
+            const cL = getRowLaunchDeg(lastCast);
+            const sL = getRowLaunchDeg(strike);
+            if (cL !== null && sL !== null && !lastCast.is_whiff && !strike.is_whiff) {
+                castLaunch.push(Math.abs(cL));
+                strikeLaunch.push(Math.abs(sL));
+            }
+            if (lastCast.shaft_lean_deg != null && strike.shaft_lean_deg != null) {
+                castLean.push(Math.abs(Number(lastCast.shaft_lean_deg)));
+                strikeLean.push(Math.abs(Number(strike.shaft_lean_deg)));
+            }
+            if (lastCast.accel_pct != null && strike.accel_pct != null) {
+                castAccel.push(Number(lastCast.accel_pct));
+                strikeAccel.push(Number(strike.accel_pct));
+            }
+        }
+    });
+
+    const totalSwings = countedPasses.length;
+    const strikesOnly = countedPasses.filter(c => !!c.is_strike);
+    const strikeCount = strikesOnly.length;
+    const offlineStrikeCount = countedPasses.filter(c => !!c.is_offline_backfill).length;
+    const faultCount = countedPasses.filter(c => !!(c.fault_detected || c.faultDetected)).length;
+
+    // Target Hit % (overall & bucketed by target_dist_m)
+    let hitCount = 0;
+    const distBuckets = new Map();
+    const targetDists = [];
+
+    countedPasses.forEach(c => {
+        if (c.is_hit) hitCount++;
+        if (c.target_dist_m != null && !isNaN(c.target_dist_m)) {
+            const dKey = Number(parseFloat(c.target_dist_m).toFixed(1));
+            targetDists.push(dKey);
+            if (!distBuckets.has(dKey)) distBuckets.set(dKey, { distM: dKey, attempts: 0, hits: 0 });
+            const b = distBuckets.get(dKey);
+            b.attempts++;
+            if (c.is_hit) b.hits++;
+        }
+    });
+
+    const hitPct = totalSwings > 0 ? Math.round((hitCount / totalSwings) * 100) : null;
+    const hitRateByDistance = [...distBuckets.values()]
+        .sort((a, b) => a.distM - b.distM)
+        .map(b => ({ ...b, hitPct: Math.round((b.hits / b.attempts) * 100) }));
+
+    const minDist = targetDists.length ? Math.min(...targetDists) : null;
+    const maxDist = targetDists.length ? Math.max(...targetDists) : null;
+    const targetDistLabel = minDist === null
+        ? '--'
+        : (Math.abs(maxDist - minDist) < 0.05 ? `${minDist}m` : `${minDist}–${maxDist}m`);
+
+    // MRD 80% & Launch Bias +/- SD
+    const mrd80 = computeMRD80(countedPasses);
+    const launchDegs = countedPasses
+        .filter(c => !c.is_whiff)
+        .map(getRowLaunchDeg)
+        .filter(v => v !== null);
+    const launchBiasDeg = mean(launchDegs);
+    const launchSdDeg = stdDev(launchDegs);
+
+    const absFaceDegs = countedPasses
+        .map(c => c.plane_twist)
+        .filter(v => v != null && !isNaN(v))
+        .map(v => Math.abs(Number(v)));
+    const avgAbsFaceDeg = mean(absFaceDegs);
+
+    // Sweet Spot % & Grip Stability (deg/mm)
+    let ssTotal = 0, ssHits = 0;
+    const gripRatios = [];
+    countedPasses.forEach(c => {
+        const ssMm = (Number(c.sweet_spot_cm) || 1.5) * 10.0;
+        if (c.is_strike && c.off_center_mm != null && !isNaN(c.off_center_mm)) {
+            ssTotal++;
+            if (Math.abs(Number(c.off_center_mm)) <= ssMm) ssHits++;
+            if (Math.abs(Number(c.off_center_mm)) >= 2.0 && c.deflection_deg != null && !isNaN(c.deflection_deg)) {
+                gripRatios.push(Math.abs(Number(c.deflection_deg)) / Math.abs(Number(c.off_center_mm)));
+            }
+        } else if (!c.is_strike && c.path_dev_cm != null && !isNaN(c.path_dev_cm)) {
+            ssTotal++;
+            if (Math.abs(Number(c.path_dev_cm)) * 10.0 <= ssMm) ssHits++;
+        }
+    });
+    const sweetSpotPct = ssTotal > 0 ? Math.round((ssHits / ssTotal) * 100) : null;
+    const gripDeflPerMm = mean(gripRatios);
+
+    // Pendulum Purity (Accel % & P-Delta)
+    const accels = countedPasses
+        .map(c => c.accel_pct)
+        .filter(v => v != null && !isNaN(v))
+        .map(Number);
+    const pDeltas = countedPasses
+        .map(c => c.p_delta)
+        .filter(v => v != null && !isNaN(v))
+        .map(Number);
+    const medianAbsAccelPct = accels.length ? Math.round(median(accels.map(Math.abs))) : null;
+    const medianSignedAccelPct = accels.length ? Math.round(median(accels)) : null;
+    const avgPDeltaCm = pDeltas.length ? Math.round(mean(pDeltas)) : null;
+
+    // Error Attribution (0.80 * Face + 0.40 * Deflection + 0.20 * Path)
+    const attrSource = strikesOnly.length > 0 ? strikesOnly : countedPasses;
+    const faceAbs = [], pathAbs = [], recoilAbs = [];
+    const faceSigned = [], pathSigned = [], recoilSigned = [];
+
+    attrSource.forEach(c => {
+        if (c.is_whiff) return;
+        if (c.plane_twist != null && !isNaN(c.plane_twist)) {
+            const fc = 0.80 * Number(c.plane_twist);
+            faceAbs.push(Math.abs(fc));
+            faceSigned.push(fc);
+        }
+        if (c.path_angle_rads != null && !isNaN(c.path_angle_rads)) {
+            const pc = 0.20 * (Number(c.path_angle_rads) * 180.0 / Math.PI);
+            pathAbs.push(Math.abs(pc));
+            pathSigned.push(pc);
+        }
+        if (c.is_strike && c.deflection_deg != null && !isNaN(c.deflection_deg)) {
+            const rc = 0.40 * Number(c.deflection_deg);
+            recoilAbs.push(Math.abs(rc));
+            recoilSigned.push(rc);
+        }
+    });
+
+    const avgFace = mean(faceAbs) ?? 0;
+    const avgRecoil = mean(recoilAbs) ?? 0;
+    const avgPath = mean(pathAbs) ?? 0;
+    const attrTotal = avgFace + avgRecoil + avgPath;
+
+    let attribution = null;
+    if (attrTotal > 0.001) {
+        const facePct = Math.round((avgFace / attrTotal) * 100);
+        const deflectionPct = Math.round((avgRecoil / attrTotal) * 100);
+        const pathPct = Math.max(0, 100 - facePct - deflectionPct);
+        const items = [
+            { name: 'Face Angle', avg: avgFace, pct: facePct, signed: mean(faceSigned) ?? 0 },
+            { name: 'Deflection', avg: avgRecoil, pct: deflectionPct, signed: mean(recoilSigned) ?? 0 },
+            { name: 'Swing Path', avg: avgPath, pct: pathPct, signed: mean(pathSigned) ?? 0 }
+        ];
+        const topDriver = [...items].sort((a, b) => b.avg - a.avg)[0];
+        attribution = {
+            faceAvg: avgFace, facePct, faceSigned: mean(faceSigned) ?? 0,
+            deflectionAvg: avgRecoil, deflectionPct, deflectionSigned: mean(recoilSigned) ?? 0,
+            pathAvg: avgPath, pathPct, pathSigned: mean(pathSigned) ?? 0,
+            topDriver
+        };
+    }
+
+    // Cast-to-Strike Flinch pairing
+    const flinch = pairedFlinchCount >= 1 ? {
+        pairedCount: pairedFlinchCount,
+        castFace: mean(castFace),
+        strikeFace: mean(strikeFace),
+        faceDelta: (mean(strikeFace) != null && mean(castFace) != null) ? (mean(strikeFace) - mean(castFace)) : null,
+        castLaunch: mean(castLaunch),
+        strikeLaunch: mean(strikeLaunch),
+        launchDelta: (mean(strikeLaunch) != null && mean(castLaunch) != null) ? (mean(strikeLaunch) - mean(castLaunch)) : null,
+        castLean: mean(castLean),
+        strikeLean: mean(strikeLean),
+        castAccel: mean(castAccel),
+        strikeAccel: mean(strikeAccel)
+    } : null;
+
+    // Best Strike & Largest Outliers (ranked by |launch error|)
+    const scored = countedPasses.map((c, i) => {
+        const lDeg = getRowLaunchDeg(c);
+        const err = c.is_whiff ? 45.0 : (lDeg !== null ? Math.abs(lDeg) : 99.0);
+        return { row: c, index: i, launchDeg: lDeg, absErr: err };
+    });
+
+    const validScored = scored.filter(s => s.absErr < 99.0);
+    const bestPool = validScored.filter(s => s.row.is_strike && !s.row.is_whiff);
+    const bestStrike = (bestPool.length ? bestPool : validScored)
+        .sort((a, b) => a.absErr - b.absErr)[0]?.row || null;
+    const topOutliers = [...validScored]
+        .sort((a, b) => b.absErr - a.absErr)
+        .slice(0, 4)
+        .map(s => s.row);
+    const largestOutlier = topOutliers[0] || null;
+
+    return {
+        totalSwings,
+        strikeCount,
+        offlineStrikeCount,
+        faultCount,
+        hitCount,
+        hitPct,
+        hitRateByDistance,
+        targetDistRange: { min: minDist, max: maxDist, label: targetDistLabel },
+        mrd80,
+        launchBiasDeg,
+        launchSdDeg,
+        avgAbsFaceDeg,
+        sweetSpotPct,
+        gripDeflPerMm,
+        medianAbsAccelPct,
+        medianSignedAccelPct,
+        avgPDeltaCm,
+        attribution,
+        flinch,
+        bestStrike,
+        largestOutlier,
+        topOutliers,
+        countedPasses
+    };
+}

@@ -66,52 +66,60 @@ export function playSuccessSound() {
 }
 
 export function playBombSound(slowMo = false) {
+    // Crisp croquet ball roquet clack (keeps exported name for backward compatibility)
     if (!audioCtx || !isSoundEnabled) return;
     if (audioCtx.state === 'suspended') audioCtx.resume();
     const now = audioCtx.currentTime;
-    const timeScale = slowMo ? 2.2 : 1.0;
-    const pitchScale = slowMo ? 0.55 : 1.0;
-    const duration = 1.4 * timeScale;
+    const pitchScale = slowMo ? 0.72 : 1.0;
+    const decayScale = slowMo ? 1.55 : 1.0;
 
-    // 1. Sub-bass shockwave thump (pitch sweep down)
-    const subOsc = audioCtx.createOscillator();
-    const subGain = audioCtx.createGain();
-    subOsc.type = 'triangle';
-    subOsc.frequency.setValueAtTime(115 * pitchScale, now);
-    subOsc.frequency.exponentialRampToValueAtTime(22 * pitchScale, now + 0.55 * timeScale);
+    // 1. Primary composite-ball woody resonance (~1.65 kHz & ~2.55 kHz overtone)
+    [
+        { freq: 1650 * pitchScale, peak: 0.65, decay: 0.048 * decayScale },
+        { freq: 2580 * pitchScale, peak: 0.42, decay: 0.032 * decayScale },
+        { freq: 520  * pitchScale, peak: 0.35, decay: 0.035 * decayScale }
+    ].forEach(({ freq, peak, decay }) => {
+        const osc = audioCtx.createOscillator();
+        const gain = audioCtx.createGain();
+        osc.type = 'triangle';
+        osc.frequency.setValueAtTime(freq, now);
+        osc.frequency.exponentialRampToValueAtTime(freq * 0.78, now + decay);
 
-    subGain.gain.setValueAtTime(0.95, now);
-    subGain.gain.exponentialRampToValueAtTime(0.001, now + 0.85 * timeScale);
+        gain.gain.setValueAtTime(peak, now);
+        gain.gain.exponentialRampToValueAtTime(0.001, now + decay);
 
-    subOsc.connect(subGain);
-    subGain.connect(audioCtx.destination);
-    subOsc.start(now);
-    subOsc.stop(now + 0.9 * timeScale);
+        osc.connect(gain);
+        gain.connect(audioCtx.destination);
+        osc.start(now);
+        osc.stop(now + decay + 0.005);
+    });
 
-    // 2. Low-pass filtered explosion rumble & debris burst
-    const bufferSize = Math.floor(audioCtx.sampleRate * duration);
+    // 2. Crisp 14 ms high-passed contact transient ("click")
+    const clickDur = 0.016 * decayScale;
+    const bufferSize = Math.max(64, Math.floor(audioCtx.sampleRate * clickDur));
     const noiseBuffer = audioCtx.createBuffer(1, bufferSize, audioCtx.sampleRate);
     const output = noiseBuffer.getChannelData(0);
     for (let i = 0; i < bufferSize; i++) {
-        output[i] = Math.random() * 2 - 1;
+        output[i] = (Math.random() * 2 - 1) * Math.exp(-i / (bufferSize * 0.25));
     }
 
     const noise = audioCtx.createBufferSource();
     noise.buffer = noiseBuffer;
 
-    const filter = audioCtx.createBiquadFilter();
-    filter.type = 'lowpass';
-    filter.frequency.setValueAtTime(950 * pitchScale, now);
-    filter.frequency.exponentialRampToValueAtTime(85 * pitchScale, now + duration);
+    const hp = audioCtx.createBiquadFilter();
+    hp.type = 'bandpass';
+    hp.frequency.setValueAtTime(2400 * pitchScale, now);
+    hp.Q.setValueAtTime(1.8, now);
 
     const noiseGain = audioCtx.createGain();
     noiseGain.gain.setValueAtTime(0.85, now);
-    noiseGain.gain.exponentialRampToValueAtTime(0.001, now + duration);
+    noiseGain.gain.exponentialRampToValueAtTime(0.001, now + clickDur);
 
-    noise.connect(filter);
-    filter.connect(noiseGain);
+    noise.connect(hp);
+    hp.connect(noiseGain);
     noiseGain.connect(audioCtx.destination);
-
     noise.start(now);
-    noise.stop(now + duration);
+    noise.stop(now + clickDur + 0.005);
 }
+
+export const playClackSound = playBombSound;

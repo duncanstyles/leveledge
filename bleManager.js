@@ -34,9 +34,10 @@ class LevelEdgeBLEManager {
         this.onBatteryUpdate = null;     // (voltage_mV, isCharging, availStrikes)
         this.onFirmwareVersion = null;   // (versionString)
         this.onTelemetryData = null;     // (telemetryObject)
-        this.onLiveStrike = null;        // (parsedStrikeObject)
-        this.onHistoricalStrike = null;  // (parsedStrikeObject)
-        this.onError = null;             // (errorMessage)
+        this.onLiveStrike = null;                // (parsedStrikeObject)
+        this.onHistoricalStrike = null;          // (parsedStrikeObject) - Match Mode backfill
+        this.onHistoricalTrainingStrike = null;  // (parsedStrikeObject) - Training Session backfill
+        this.onError = null;                     // (errorMessage)
 
         // --- Auto-Reconnect & Concurrency State ---
         this.intentionalDisconnect = false;
@@ -415,6 +416,7 @@ class LevelEdgeBLEManager {
 
         const rawAppState = data.getUint8(17);
         const isGameMode = rawAppState >= 80;
+        const isTrainingSession = (rawAppState >= 70 && rawAppState <= 72);
 
         const telemetryObject = {
             hwTimestamp: rawTs + this._tsOffset,
@@ -429,6 +431,8 @@ class LevelEdgeBLEManager {
             appState: isGameMode ? 7 : rawAppState,
             isGameMode: isGameMode,
             gameSubState: isGameMode ? (rawAppState - 80) : 0,
+            isTrainingSession: isTrainingSession,
+            trainSubState: isTrainingSession ? (rawAppState - 70) : 0,
             dynRadius: data.getUint16(18, true) / 1000.0
         };
 
@@ -472,7 +476,8 @@ class LevelEdgeBLEManager {
         const parsedStrike = {
             peakG: data.getInt16(1, true) / 100.0,
             peakTwist: data.getInt16(3, true) / 10.0,
-            dwell: rawDwellByte & 0x3F,
+            dwell: rawDwellByte & 0x1F,
+            isTraining: (rawDwellByte & 0x20) !== 0,
             isGuided: (rawDwellByte & 0x40) !== 0,
             faultDetected: (rawDwellByte & 0x80) !== 0,
             tareLocked: tareLocked,
@@ -496,7 +501,11 @@ class LevelEdgeBLEManager {
         };
 
         if (header === 72) {
-            if (this.onHistoricalStrike) this.onHistoricalStrike(parsedStrike);
+            if (parsedStrike.isTraining) {
+                if (this.onHistoricalTrainingStrike) this.onHistoricalTrainingStrike(parsedStrike);
+            } else {
+                if (this.onHistoricalStrike) this.onHistoricalStrike(parsedStrike);
+            }
         } else {
             if (this.onLiveStrike) this.onLiveStrike(parsedStrike);
         }
