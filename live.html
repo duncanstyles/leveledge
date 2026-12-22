@@ -822,20 +822,14 @@
         });
 
         // --- Theme Handling ---
-        const themeToggleBtn = document.getElementById('themeToggleBtn');
         function applyTheme(theme) {
             document.documentElement.setAttribute('data-theme', theme);
             localStorage.setItem('LVE_ObserverTheme', theme);
-            if (themeToggleBtn) themeToggleBtn.innerText = theme === 'dark' ? '☀️' : '🌙';
             if (viewer3D?.scene) {
                 viewer3D.scene.background = new window.THREE.Color(theme === 'dark' ? 0x0f172a : 0xe2e8f0);
             }
         }
         applyTheme(localStorage.getItem('LVE_ObserverTheme') || 'light');
-        themeToggleBtn?.addEventListener('click', () => {
-            const next = document.documentElement.getAttribute('data-theme') === 'dark' ? 'light' : 'dark';
-            applyTheme(next);
-        });
 
         // --- Utilities ---
         function escHtml(str) {
@@ -936,7 +930,7 @@
                 estDistM,
                 offMm,
                 offDir,
-                impactStr: offMm === null ? 'Soft' : (offMm < 2.0 ? 'Center' : `${Math.round(offMm)}mm ${offDir}`),
+                impactStr: offMm === null ? 'Soft' : (offMm < 2.0 ? 'Centre' : `${Math.round(offMm)}mm ${offDir}`),
                 deflDeg,
                 tareLocked,
                 isGuided,

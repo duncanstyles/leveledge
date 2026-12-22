@@ -29,7 +29,7 @@
         <nav class="nav-links" aria-label="Primary">
             <a href="index.html#hardware">The Arrow</a>
             <a href="index.html#what-we-do">How It Helps</a>
-            <a href="index.html#launch">Pricing</a>
+            <a href="index.html#launch">App &amp; Cloud</a>
             <a href="how-it-works.html" aria-current="page" style="color: var(--accent-primary);">How It Works &amp; Specs</a>
             <a href="index.html#contact">Pre-Order</a>
         </nav>
@@ -39,9 +39,8 @@
                 <span class="live-dot"></span>
                 <span>Live Matches</span>
             </a>
-            <a href="app.html" class="nav-pill nav-pill-primary" title="Sign in to the LevelEdge App">
+            <a href="app.html" class="nav-pill nav-pill-primary" title="Sign in to My Arrow">
                 <span>Sign In</span>
-                <span class="nav-pill-text">→</span>
             </a>
             <button id="mobileMenuBtn" class="icon-btn nav-hamburger" type="button" title="Open Menu" aria-label="Open navigation menu" aria-expanded="false" aria-controls="mobileDrawer">
                 <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round">
@@ -91,11 +90,11 @@
                 Built from first principles for Association and Golf Croquet. Here is the impact physics, kinematics pipeline, hardware specification, and 2027 launch roadmap behind LevelEdge AI.
             </p>
 
-            <div class="hero-cta-row" style="margin-bottom: 18px;">
-                <a href="#physics" class="cta-btn cta-secondary">Impact Physics</a>
-                <a href="#metrics" class="cta-btn cta-secondary">Metrics &amp; Nathaniel AI</a>
-                <a href="#specs" class="cta-btn cta-secondary">Hardware &amp; Tech Specs</a>
-                <a href="#roadmap" class="cta-btn cta-secondary">2027 Roadmap &amp; Partners</a>
+            <div class="hero-cta-row" style="margin-bottom: 18px; gap: 8px;">
+                <a href="#physics" class="nav-pill">Impact Physics</a>
+                <a href="#metrics" class="nav-pill">Metrics &amp; Nathaniel AI</a>
+                <a href="#specs" class="nav-pill">Hardware &amp; Tech Specs</a>
+                <a href="#roadmap" class="nav-pill">2027 Roadmap &amp; Partners</a>
             </div>
 
             <div class="spec-strip">
@@ -105,7 +104,7 @@
                 </div>
                 <div class="spec-item">
                     <span class="spec-num">~2 ms</span>
-                    <span class="spec-lbl">Hertzian impact &amp; recoil modeling</span>
+                    <span class="spec-lbl">Hertzian impact &amp; recoil modelling</span>
                 </div>
                 <div class="spec-item">
                     <span class="spec-num">816</span>
@@ -134,7 +133,7 @@
                 </div>
                 <div class="info-card">
                     <div class="info-card-stat">~2 ms</div>
-                    <h3>Hertzian Contact &amp; Recoil Modeling</h3>
+                    <h3>Hertzian Contact &amp; Recoil Modelling</h3>
                     <p>
                         Mallet-to-ball contact lasts roughly two milliseconds. Even a square mallet face struck 6 mm off-centre twists through impact, deflecting the ball off-line faster than phone video or hand feel can isolate.
                     </p>
@@ -197,6 +196,32 @@
                         <p>
                             Share an unlisted link or broadcast publicly on leveledge.ai. Spectators, coaches, and club members follow real-time stroke speed, estimated distance, sweet-spot rate, twist, and on-demand 3D impact poses within a second of each shot—always free for spectators to watch.
                         </p>
+                        <p style="margin: 12px 0 0; font-size: 0.86rem;">
+                            <a href="live.html" class="feature-link">Browse Live Matches &rarr;</a>
+                        </p>
+                    </div>
+                </div>
+            </div>
+
+            <!-- Compact Metric Glossary -->
+            <div class="info-card" style="margin-top: 22px; padding: clamp(18px, 3vw, 26px);">
+                <div class="font-mono text-accent font-bold" style="font-size: 0.72rem; text-transform: uppercase; letter-spacing: 0.08em; margin-bottom: 12px;">Metric Quick Reference</div>
+                <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 14px;">
+                    <div>
+                        <div class="font-bold" style="font-size: 0.88rem; color: var(--text-main); margin-bottom: 3px;">80% Max Reliable Distance (MRD)</div>
+                        <div class="text-muted" style="font-size: 0.82rem; line-height: 1.5;">The furthest distance at which your face angle and impact twist reliably hit a roquet 8 times out of 10.</div>
+                    </div>
+                    <div>
+                        <div class="font-bold" style="font-size: 0.88rem; color: var(--text-main); margin-bottom: 3px;">Deflection &amp; Grip Stability</div>
+                        <div class="text-muted" style="font-size: 0.82rem; line-height: 1.5;">How much the mallet head twists during ball contact (°/mm off-centre), revealing whether grip tension is holding steady.</div>
+                    </div>
+                    <div>
+                        <div class="font-bold" style="font-size: 0.88rem; color: var(--text-main); margin-bottom: 3px;">Strike Angle &amp; Shaft Lean</div>
+                        <div class="text-muted" style="font-size: 0.82rem; line-height: 1.5;">Whether the mallet is moving level, upward, or downward at impact—key for clean stop shots, rolls, and jump shots.</div>
+                    </div>
+                    <div>
+                        <div class="font-bold" style="font-size: 0.88rem; color: var(--text-main); margin-bottom: 3px;">Downswing Twist &amp; Pendulum Purity</div>
+                        <div class="text-muted" style="font-size: 0.82rem; line-height: 1.5;">Detects last-instant steering, deceleration, or wrist rotation between your backswing and the ball.</div>
                     </div>
                 </div>
             </div>
@@ -209,16 +234,16 @@
             <div class="section-kicker">Technical Specifications</div>
             <h2 class="section-title">LevelEdge Arrow &amp; System Architecture.</h2>
             <p class="section-lead">
-                Designed for tournament durability, competition-rule symmetry, and zero-friction sync across your devices.
+                Designed for tournament durability, natural mallet feel, and zero-friction sync across your devices.
             </p>
 
             <div class="info-card" style="padding: clamp(20px, 3.5vw, 32px);">
                 <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 20px;">
                     <div style="padding: 16px; border-radius: 10px; border: 1px solid var(--border-color); background: var(--bg-base);">
-                        <div class="font-mono text-accent font-bold" style="font-size: 0.72rem; text-transform: uppercase; margin-bottom: 6px;">Dimensions &amp; Mass</div>
-                        <div class="font-bold" style="font-size: 0.96rem; color: var(--text-main); margin-bottom: 6px;">72 &times; 28 &times; 9 mm · Under 20g</div>
+                        <div class="font-mono text-accent font-bold" style="font-size: 0.72rem; text-transform: uppercase; margin-bottom: 6px;">Dimensions, Mass &amp; Competition</div>
+                        <div class="font-bold" style="font-size: 0.96rem; color: var(--text-main); margin-bottom: 6px;">72 &times; 28 &times; 8.3 mm · Under 20g</div>
                         <p class="text-muted" style="margin: 0; font-size: 0.84rem; line-height: 1.55;">
-                            Low-profile, flat-top silhouette that preserves sighting lines and mallet balance. Optional matched-weight <strong>Counterbalance Arrow</strong> attaches to the opposite side so playing characteristics remain identical from either end face under international croquet laws.
+                            Low-profile, flat-top silhouette that preserves sighting lines and mallet balance. We have sought <strong>Croquet England approval</strong> for the Arrow to be allowed on mallets in competition, as it makes no discernible difference to the shot strike using either end face.
                         </p>
                     </div>
 
@@ -234,15 +259,15 @@
                         <div class="font-mono text-accent font-bold" style="font-size: 0.72rem; text-transform: uppercase; margin-bottom: 6px;">Connectivity &amp; Calibration</div>
                         <div class="font-bold" style="font-size: 0.96rem; color: var(--text-main); margin-bottom: 6px;">Web Bluetooth · Guided Wizard &amp; OTA Updates</div>
                         <p class="text-muted" style="margin: 0; font-size: 0.84rem; line-height: 1.55;">
-                            Connects directly to the 3D Web Bluetooth Kinematics System across iPhone, Android, iPad, Android tablets, and desktop browsers. Includes a built-in table calibration wizard and automatic firmware updates.
+                            Connects directly to the My Arrow app via Web Bluetooth across iPhone, Android, iPad, Android tablets, and desktop browsers. Includes a built-in table calibration wizard and automatic firmware updates.
                         </p>
                     </div>
 
                     <div style="padding: 16px; border-radius: 10px; border: 1px solid var(--border-color); background: var(--bg-base);">
-                        <div class="font-mono text-accent font-bold" style="font-size: 0.72rem; text-transform: uppercase; margin-bottom: 6px;">Mallet Compatibility</div>
-                        <div class="font-bold" style="font-size: 0.96rem; color: var(--text-main); margin-bottom: 6px;">Mounting Kits &amp; Factory-Integrated Mallets</div>
+                        <div class="font-mono text-accent font-bold" style="font-size: 0.72rem; text-transform: uppercase; margin-bottom: 6px;">Mallet Mounting &amp; Compatibility</div>
+                        <div class="font-bold" style="font-size: 0.96rem; color: var(--text-main); margin-bottom: 6px;">4mm Bolt Mounting &amp; Smart Mallets</div>
                         <p class="text-muted" style="margin: 0; font-size: 0.84rem; line-height: 1.55;">
-                            Dedicated rigid, removable mounting kits in development for all leading croquet mallet brands, alongside factory-integrated LevelEdge AI-enabled smart mallets built directly with global manufacturers.
+                            Dedicated fitting kits attach securely to the mallet via 4mm bolts so impact data stays rigid, while the Arrow itself is easily removed if required. Also available via factory-integrated LevelEdge AI-enabled smart mallets from leading manufacturers.
                         </p>
                     </div>
                 </div>
@@ -330,13 +355,13 @@
             <div class="auth-modal-header">
                 <img src="images/leveledge_icon.svg" alt="LevelEdge AI icon">
                 <div>
-                    <div class="font-mono text-accent font-bold" style="font-size: 0.7rem; text-transform: uppercase; letter-spacing: 0.06em;">LevelEdge App</div>
+                    <div class="font-mono text-accent font-bold" style="font-size: 0.7rem; text-transform: uppercase; letter-spacing: 0.06em;">My Arrow</div>
                     <h3 id="authModalTitle" style="margin: 2px 0 0; font-size: 1.15rem; color: var(--text-main);">Sign in to LevelEdge AI</h3>
                 </div>
             </div>
 
             <p class="text-muted" style="margin: 0; font-size: 0.86rem; line-height: 1.5;">
-                Sign in with your LevelEdge account to open the 3D Swing &amp; Match App.
+                Sign in with your LevelEdge account to open My Arrow.
             </p>
 
             <form id="landingAuthForm" class="auth-modal-form">
@@ -349,7 +374,7 @@
                     <input type="password" id="authPassword" placeholder="Enter your password" autocomplete="current-password" required>
                 </div>
 
-                <button id="authSubmitBtn" type="submit" class="btn-primary">SIGN IN &amp; OPEN APP</button>
+                <button id="authSubmitBtn" type="submit" class="btn-primary">SIGN IN</button>
                 <div id="authStatus" class="contact-status text-muted" aria-live="polite"></div>
             </form>
 
@@ -363,13 +388,11 @@
     <script type="module">
         (function () {
             // --- THEME TOGGLE ---
-            const themeBtn = document.getElementById('themeToggleBtn');
             const mobileThemeBtn = document.getElementById('mobileThemeToggleBtn');
 
             function applyTheme(theme) {
                 document.documentElement.setAttribute('data-theme', theme);
                 localStorage.setItem('LVE_LandingTheme', theme);
-                if (themeBtn) themeBtn.innerText = theme === 'dark' ? '☀️' : '🌙';
                 if (mobileThemeBtn) mobileThemeBtn.innerText = theme === 'dark' ? '☀️ Switch to Light Mode' : '🌙 Switch to Dark Mode';
             }
             function toggleTheme() {
@@ -377,7 +400,6 @@
                 applyTheme(next);
             }
             applyTheme(localStorage.getItem('LVE_LandingTheme') || 'light');
-            themeBtn?.addEventListener('click', toggleTheme);
             mobileThemeBtn?.addEventListener('click', toggleTheme);
 
             // --- MOBILE / TABLET HAMBURGER DRAWER ---
@@ -431,11 +453,15 @@
             const authCloseBtn = document.getElementById('authModalCloseBtn');
             let pendingAppDestination = 'app.html';
 
-            function openAuthModal(dest) {
+            function isSpectatorAccount(user) {
+                return user?.user_metadata?.account_type === 'spectator';
+            }
+
+            function openAuthModal(dest, noticeMsg = '') {
                 pendingAppDestination = dest || 'app.html';
                 if (!authModal) return;
-                authStatus.className = 'contact-status text-muted';
-                authStatus.innerText = '';
+                authStatus.className = noticeMsg ? 'contact-status text-warning' : 'contact-status text-muted';
+                authStatus.innerText = noticeMsg;
                 authModal.classList.add('open');
                 authModal.setAttribute('aria-hidden', 'false');
                 setTimeout(() => authEmail?.focus(), 60);
@@ -465,8 +491,12 @@
                     const dest = link.getAttribute('href') || 'app.html';
                     try {
                         const { data: { session } } = await sb.auth.getSession();
-                        if (session) {
+                        if (session && !isSpectatorAccount(session.user)) {
                             window.location.href = dest;
+                            return;
+                        }
+                        if (session && isSpectatorAccount(session.user)) {
+                            openAuthModal(dest, 'You are signed in with a free spectator account. Sign in with a LevelEdge player account to open My Arrow.');
                             return;
                         }
                     } catch (err) {
@@ -489,17 +519,24 @@
                 authStatus.innerText = 'Verifying credentials...';
 
                 try {
-                    const { error } = await sb.auth.signInWithPassword({ email, password });
+                    const { data, error } = await sb.auth.signInWithPassword({ email, password });
                     if (error) throw error;
+                    if (isSpectatorAccount(data?.user)) {
+                        authStatus.className = 'contact-status text-warning';
+                        authStatus.innerText = 'This is a free spectator account for Live Matches. Sign in with a LevelEdge player account or join the January 2027 pre-order list below.';
+                        authSubmitBtn.disabled = false;
+                        authSubmitBtn.innerText = 'SIGN IN';
+                        return;
+                    }
                     authStatus.className = 'contact-status text-success';
-                    authStatus.innerText = 'Signed in — opening LevelEdge App...';
+                    authStatus.innerText = 'Signed in — opening My Arrow...';
                     window.location.href = pendingAppDestination;
                 } catch (err) {
                     console.error('Login error:', err);
                     authStatus.className = 'contact-status text-danger';
                     authStatus.innerText = err?.message || 'Invalid email or password.';
                     authSubmitBtn.disabled = false;
-                    authSubmitBtn.innerText = 'SIGN IN & OPEN APP';
+                    authSubmitBtn.innerText = 'SIGN IN';
                 }
             });
         })();

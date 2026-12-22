@@ -37,7 +37,7 @@
         <nav class="nav-links" aria-label="Primary">
             <a href="#hardware">The Arrow</a>
             <a href="#what-we-do">How It Helps</a>
-            <a href="#launch">Pricing</a>
+            <a href="#launch">App &amp; Cloud</a>
             <a href="how-it-works.html">How It Works &amp; Specs</a>
             <a href="#contact">Pre-Order</a>
         </nav>
@@ -74,7 +74,7 @@
         <nav class="mobile-drawer-links">
             <a href="#hardware">The Arrow</a>
             <a href="#what-we-do">How It Helps</a>
-            <a href="#launch">Pricing &amp; 2027 Launch</a>
+            <a href="#launch">App &amp; Cloud · 2027 Launch</a>
             <a href="how-it-works.html">How It Works &amp; Specs</a>
             <a href="#contact">Pre-Order &amp; Contact</a>
         </nav>
@@ -132,20 +132,25 @@
 
             <!-- ANIMATED 3D SWING + LIVE METRICS CARD -->
             <div class="demo-shell" id="demo-showcase">
+                <div class="text-muted font-mono" style="font-size: 0.72rem; padding: 8px 14px 0; letter-spacing: 0.02em;">
+                    Interactive 3D demo &mdash; switch shots below or drag to orbit
+                </div>
                 <div class="demo-toolbar">
                     <span id="demo-phase-pill" class="demo-phase-pill">● ADDRESSING BALL</span>
                     <div class="scenario-tabs" role="tablist" aria-label="Demo Shots">
-                        <button type="button" class="scenario-btn active" data-shot="0">10m Roquet</button>
-                        <button type="button" class="scenario-btn" data-shot="1">14m Firm Rush</button>
+                        <button type="button" class="scenario-btn active" data-shot="0">5m Roquet</button>
+                        <button type="button" class="scenario-btn" data-shot="1">Rush Shot</button>
+                        <button type="button" class="scenario-btn" data-shot="2">8m Miss</button>
                     </div>
                 </div>
 
                 <div id="hero-3d-stage">
                     <div class="stage-overlay-top">
-                        <span id="stage-shot-caption" class="stage-tag">10m Roquet · Clean Pendulum</span>
+                        <span id="stage-shot-caption" class="stage-tag">5m Roquet · 3 Casts + Clean Strike</span>
                         <span class="stage-tag">Drag to Orbit 3D</span>
                     </div>
                     <div class="stage-controls">
+                        <button type="button" id="demoRibbonBtn" class="stage-mini-btn active" title="Toggle Twist Ribbon">〰 Twist</button>
                         <button type="button" id="demoDroneBtn" class="stage-mini-btn active" title="Toggle Tracking Drone View">🚁 Drone</button>
                         <button type="button" id="demoPauseBtn" class="stage-mini-btn">⏸ Pause</button>
                         <button type="button" id="demoReplayBtn" class="stage-mini-btn">↻ Replay</button>
@@ -159,7 +164,7 @@
                             <span id="demo-card-title" class="swing-title">SHOT FEEDBACK</span>
                             <span id="demo-card-badge" style="font-size: 0.75rem; margin-left: 8px;"></span>
                         </div>
-                        <span id="demo-card-dist" class="swing-time">Target: 10m</span>
+                        <span id="demo-card-dist" class="swing-time">Target: 5m</span>
                     </div>
 
                     <div class="card-basic-stats" style="margin-bottom: 6px;">
@@ -168,7 +173,7 @@
                             <span id="m-speed" class="stat-val">--</span>
                         </div>
                         <div class="stat-block metric-cell" data-step="1">
-                            <span id="m-target-lbl" class="stat-lbl">Target: 10m</span>
+                            <span id="m-target-lbl" class="stat-lbl">Target: 5m</span>
                             <span id="m-target" class="stat-val">--</span>
                         </div>
                         <div class="stat-block metric-cell" data-step="2">
@@ -263,7 +268,7 @@
                             Meet the LevelEdge Arrow. Made for the Mallet You Already Trust.
                         </h2>
                         <p class="text-muted" style="margin: 0 0 22px; font-size: 0.96rem; line-height: 1.65;">
-                            Serious players spend years dialling in the balance and feel of their mallet—you shouldn't have to give that up. <strong>The Arrow</strong> attaches securely onto your own mallet, with <strong>dedicated fitting kits in development for all leading brands</strong>. At under 20 grams, you won't notice it's there—and our <strong>optional matched-weight Counterbalance Arrow</strong> keeps both ends symmetrical so competition compliance is beyond dispute.
+                            Serious players spend years dialling in the balance and feel of their mallet—you shouldn't have to give that up. <strong>The Arrow</strong> attaches securely onto your own mallet via 4mm bolts—with <strong>dedicated fitting kits in development for all leading brands</strong>—and is easily removed if required. At under 20 grams, it makes no discernible difference to the shot strike using either end face, and we have sought <strong>Croquet England approval</strong> for the device to be allowed on mallets in competition.
                         </p>
 
                         <div style="display: flex; flex-wrap: wrap; gap: 12px; align-items: center;">
@@ -301,15 +306,15 @@
                             </div>
                             <div style="padding: 14px; border-radius: 10px; border: 1px solid var(--border-color); background: var(--bg-base);">
                                 <div class="font-bold" style="font-size: 0.88rem; color: var(--text-main); margin-bottom: 4px;">Rigid &amp; Removable</div>
-                                <div class="text-muted" style="font-size: 0.8rem; line-height: 1.45;">Locks down securely for clean impact tracking and removes cleanly whenever you switch mallets.</div>
+                                <div class="text-muted" style="font-size: 0.8rem; line-height: 1.45;">Attaches securely via 4mm bolts for clean impact tracking, and the Arrow is easily removed if required.</div>
                             </div>
                             <div style="padding: 14px; border-radius: 10px; border: 1px solid var(--border-color); background: var(--bg-base);">
                                 <div class="font-bold" style="font-size: 0.88rem; color: var(--text-main); margin-bottom: 4px;">Lawn-Ready Build</div>
                                 <div class="text-muted" style="font-size: 0.8rem; line-height: 1.45;">Weather-resistant shell with at-a-glance status LED and side USB-C recharging.</div>
                             </div>
                             <div style="padding: 14px; border-radius: 10px; border: 1px solid var(--border-color); background: var(--bg-base);">
-                                <div class="font-bold" style="font-size: 0.88rem; color: var(--text-main); margin-bottom: 4px;">Kits &amp; Counterbalance</div>
-                                <div class="text-muted" style="font-size: 0.8rem; line-height: 1.45;">Dedicated fitting kits for all leading mallets, plus optional matched-weight Counterbalance Arrow.</div>
+                                <div class="font-bold" style="font-size: 0.88rem; color: var(--text-main); margin-bottom: 4px;">Competition Approval</div>
+                                <div class="text-muted" style="font-size: 0.8rem; line-height: 1.45;">Croquet England approval sought for competition play—no discernible difference from either end face.</div>
                             </div>
                         </div>
 
@@ -360,6 +365,9 @@
                         <p>
                             Get plain-English post-session and post-match debriefs from Nathaniel AI backed by your real numbers, and share live matches with your club, coach, or family (always free to watch).
                         </p>
+                        <p style="margin: 12px 0 0; font-size: 0.86rem;">
+                            <a href="live.html" class="feature-link">Browse Live Matches &rarr;</a>
+                        </p>
                     </div>
                 </div>
             </div>
@@ -398,15 +406,15 @@
         </div>
     </section>
 
-    <!-- SECTION 5: SIMPLE PRICING & 2027 LAUNCH -->
+    <!-- SECTION 5: APP, CLOUD & 2027 LAUNCH -->
     <section class="page-section" id="launch">
         <div class="container">
             <div class="launch-banner">
                 <div>
-                    <div class="section-kicker">Simple Pricing · Launching March 2027</div>
+                    <div class="section-kicker">App &amp; Cloud · Launching March 2027</div>
                     <h2 class="section-title" style="margin-bottom: 10px;">Ready for the 2027 Season.</h2>
                     <p class="text-muted" style="margin: 0; font-size: 0.96rem; line-height: 1.6; max-width: 780px;">
-                        Tested across hundreds of hours on the lawn. <strong>Pre-orders open January 2027</strong> for <strong>March 2027</strong> delivery. The Core App is free forever with your Arrow, and every new device includes 3 months of LevelEdge Cloud free.
+                        Tested across hundreds of hours on the lawn. <strong>Pre-orders open January 2027</strong> for <strong>March 2027</strong> delivery—hardware pricing and early-bird bundles will be announced when pre-orders open. The Core App is free forever with your Arrow, and every new device includes 3 months of LevelEdge Cloud free.
                     </p>
                 </div>
 
@@ -456,6 +464,35 @@
         </div>
     </section>
 
+    <!-- QUICK ANSWERS (FAQ) -->
+    <section class="page-section" id="faq">
+        <div class="container">
+            <div class="section-kicker">Common Questions</div>
+            <h2 class="section-title">Quick Answers Before You Pre-Order.</h2>
+
+            <div class="problem-grid">
+                <div class="info-card">
+                    <h3>Can I use it in competition?</h3>
+                    <p>
+                        We have sought Croquet England approval for the Arrow to be allowed on mallets in competition, as at under 20g it makes no discernible difference to the shot strike using either end face.
+                    </p>
+                </div>
+                <div class="info-card">
+                    <h3>Will it mark or alter my mallet?</h3>
+                    <p>
+                        Yes — the device is attached by 4mm bolts to the mallet so impact measurements stay completely rigid, though the Arrow itself is easily removed if required.
+                    </p>
+                </div>
+                <div class="info-card">
+                    <h3>Association &amp; Golf Croquet?</h3>
+                    <p>
+                        Yes — the 3D Swing Trainer, phone-free Match Mode, Nathaniel AI debriefs, and live match sharing are built for both Association and Golf Croquet.
+                    </p>
+                </div>
+            </div>
+        </div>
+    </section>
+
     <!-- PRE-ORDER & CONTACT SECTION -->
     <section class="page-section" id="contact">
         <div class="container contact-grid">
@@ -499,16 +536,21 @@
                             <option value="manufacturer">Mallet Manufacturer — Integration Partnership</option>
                             <option value="club">Croquet Club / Tournament — Live Broadcasts</option>
                             <option value="coach">Coach / High Performance</option>
-                            <option value="general">General Inquiry</option>
+                            <option value="general">General Enquiry</option>
                         </select>
                     </div>
 
                     <div class="setting-item">
-                        <label for="contactMessage">Message</label>
-                        <textarea id="contactMessage" placeholder="Tell us which mallet you play, your club, or any questions about pre-orders..." required></textarea>
+                        <label for="contactMallet">Mallet You Play <span class="text-muted" style="font-weight: 400; text-transform: none;">(Optional)</span></label>
+                        <input type="text" id="contactMallet" placeholder="e.g. Pidcock, Fenwick, Terminator, George Wood">
                     </div>
 
-                    <button id="contactSubmitBtn" type="submit" class="btn-primary">SEND MESSAGE</button>
+                    <div class="setting-item">
+                        <label for="contactMessage" id="contactMessageLabel">Message <span class="text-muted" style="font-weight: 400; text-transform: none;">(Optional)</span></label>
+                        <textarea id="contactMessage" placeholder="Any questions about pre-orders, fitting kits, or your club (optional)..."></textarea>
+                    </div>
+
+                    <button id="contactSubmitBtn" type="submit" class="btn-primary">JOIN PRE-ORDER LIST</button>
                     <div id="contactStatus" class="contact-status text-muted" aria-live="polite"></div>
                 </form>
             </div>
@@ -560,7 +602,7 @@
                     <input type="password" id="authPassword" placeholder="Enter your password" autocomplete="current-password" required>
                 </div>
 
-                <button id="authSubmitBtn" type="submit" class="btn-primary">SIGN IN &amp; OPEN APP</button>
+                <button id="authSubmitBtn" type="submit" class="btn-primary">SIGN IN</button>
                 <div id="authStatus" class="contact-status text-muted" aria-live="polite"></div>
             </form>
 
@@ -578,17 +620,17 @@
 
         (function () {
             // --- THEME TOGGLE ---
-            const themeBtn = document.getElementById('themeToggleBtn');
             const mobileThemeBtn = document.getElementById('mobileThemeToggleBtn');
             let threeSceneRef = null;
 
             function applyTheme(theme) {
                 document.documentElement.setAttribute('data-theme', theme);
                 localStorage.setItem('LVE_LandingTheme', theme);
-                if (themeBtn) themeBtn.innerText = theme === 'dark' ? '☀️' : '🌙';
                 if (mobileThemeBtn) mobileThemeBtn.innerText = theme === 'dark' ? '☀️ Switch to Light Mode' : '🌙 Switch to Dark Mode';
                 if (threeSceneRef) {
-                    threeSceneRef.background = new THREE.Color(theme === 'dark' ? 0x0f172a : 0xe2e8f0);
+                    const bgCol = new THREE.Color(theme === 'dark' ? 0x0f172a : 0xe2e8f0);
+                    threeSceneRef.background = bgCol;
+                    if (threeSceneRef.fog) threeSceneRef.fog.color.copy(bgCol);
                 }
             }
             function toggleTheme() {
@@ -596,7 +638,6 @@
                 applyTheme(next);
             }
             applyTheme(localStorage.getItem('LVE_LandingTheme') || 'light');
-            themeBtn?.addEventListener('click', toggleTheme);
             mobileThemeBtn?.addEventListener('click', toggleTheme);
 
             // --- MOBILE / TABLET HAMBURGER DRAWER ---
@@ -662,11 +703,15 @@
             const authWaitlistLink = document.getElementById('authWaitlistLink');
             let pendingAppDestination = 'app.html';
 
-            function openAuthModal(dest) {
+            function isSpectatorAccount(user) {
+                return user?.user_metadata?.account_type === 'spectator';
+            }
+
+            function openAuthModal(dest, noticeMsg = '') {
                 pendingAppDestination = dest || 'app.html';
                 if (!authModal) return;
-                authStatus.className = 'contact-status text-muted';
-                authStatus.innerText = '';
+                authStatus.className = noticeMsg ? 'contact-status text-warning' : 'contact-status text-muted';
+                authStatus.innerText = noticeMsg;
                 authModal.classList.add('open');
                 authModal.setAttribute('aria-hidden', 'false');
                 setTimeout(() => authEmail?.focus(), 60);
@@ -703,8 +748,12 @@
                     const dest = link.getAttribute('href') || 'app.html';
                     try {
                         const { data: { session } } = await sb.auth.getSession();
-                        if (session) {
+                        if (session && !isSpectatorAccount(session.user)) {
                             window.location.href = dest;
+                            return;
+                        }
+                        if (session && isSpectatorAccount(session.user)) {
+                            openAuthModal(dest, 'You are signed in with a free spectator account. Sign in with a LevelEdge player account to open My Arrow.');
                             return;
                         }
                     } catch (err) {
@@ -727,63 +776,142 @@
                 authStatus.innerText = 'Verifying credentials...';
 
                 try {
-                    const { error } = await sb.auth.signInWithPassword({ email, password });
+                    const { data, error } = await sb.auth.signInWithPassword({ email, password });
                     if (error) throw error;
+                    if (isSpectatorAccount(data?.user)) {
+                        authStatus.className = 'contact-status text-warning';
+                        authStatus.innerText = 'This is a free spectator account for Live Matches. Sign in with a LevelEdge player account or join the January 2027 pre-order list below.';
+                        authSubmitBtn.disabled = false;
+                        authSubmitBtn.innerText = 'SIGN IN';
+                        return;
+                    }
                     authStatus.className = 'contact-status text-success';
-                    authStatus.innerText = 'Signed in — opening LevelEdge App...';
+                    authStatus.innerText = 'Signed in — opening My Arrow...';
                     window.location.href = pendingAppDestination;
                 } catch (err) {
                     console.error('Login error:', err);
                     authStatus.className = 'contact-status text-danger';
                     authStatus.innerText = err?.message || 'Invalid email or password.';
                     authSubmitBtn.disabled = false;
-                    authSubmitBtn.innerText = 'SIGN IN & OPEN APP';
+                    authSubmitBtn.innerText = 'SIGN IN';
                 }
             });
 
-            // --- DEMO SHOT SCENARIOS ---
+            // --- DEMO SHOT SCENARIOS (All True 1:1 Scale: 5m Roquet, 1m→10m Rush Shot, 8m Miss) ---
             const SHOTS = [
                 {
-                    caption: '10m Roquet · Clean Pendulum',
-                    targetDistM: 10,
+                    caption: '5m Roquet · 3 Casts + Clean Strike',
+                    targetDistM: 5,
                     badgeHtml: '<span class="text-success font-800">● CLEAN ROQUET HIT</span>',
-                    targetResultHtml: '<span class="text-success">Hit 1cm L</span>',
+                    targetResultHtml: '<span class="text-success">Hit 4cm L</span>',
                     isHit: true,
-                    speedKph: 14.8,
-                    impactLabel: 'Center',
-                    offMm: 0.8,
+                    isRush: false,
+                    speedKph: 11.8,
+                    impactLabel: 'Centre',
+                    offMm: 0.7,
                     offDir: 'C',
-                    faceDeg: 0.1,
-                    pathDeg: 0.0,
-                    twistDeg: 0.1,
+                    faceDeg: 0.5,
+                    pathDeg: 0.5,
+                    twistDeg: 0.0,
                     aoaDeg: 0.8,
                     deflDeg: 0.0,
                     accelPct: 2,
-                    backAngleRad: 0.56,
-                    followAngleRad: -0.62,
-                    launchDeg: 0.1,
-                    coach: '<strong>Nathaniel AI:</strong> Smooth pendulum (+2% accel) with a square 0.1° face and centre contact—holding the 9.2 cm corridor cleanly out past 15 m.'
+                    casts: [
+                        { backRad: 1.18, fwdRad: -0.82, offsetX: -0.22, yawPeakDeg: 0.7,  yawMidDeg: 0.3 },
+                        { backRad: 1.22, fwdRad: -0.86, offsetX:  0.18, yawPeakDeg: -0.6, yawMidDeg: 0.1 },
+                        { backRad: 1.24, fwdRad: -0.88, offsetX: -0.06, yawPeakDeg: 0.5,  yawMidDeg: 0.2 }
+                    ],
+                    backAngleRad: 1.26,        // 1.60m backswing arc
+                    followAngleRad: -1.00,
+                    launchDeg: 0.50,           // 0.80*(0.5) + 0.20*(0.5) + 0.40*(0.0) = +0.50°
+                    impactLocalXCm: 0.0,       // Dead-centre contact
+                    visBackYawDeg: 0.7,
+                    visImpactYawDeg: 0.5,
+                    visRecoilYawDeg: 0.4,
+                    visRollPeakDeg: 0.4,
+                    visTargetDistCm: 500.0,    // True 1:1 scale: 5.0m (500 cm)
+                    visLaunchDeg: 0.50,        // Exact 1:1: 500 * sin(0.50°) = +4.36cm L -> Hit 4cm L (~71° ball separation)
+                    visTotalDistCm: 780.0,     // 7.8m unobstructed carry
+                    rollStopTimeSec: 2.65,
+                    faceReturnT: 11.75,
+                    cycleEndT: 15.65,
+                    coach: '<strong>Nathaniel AI:</strong> Three rhythmic 2-second casts carried straight into a dead-centre strike (+0.5° face, +2% accel)—clean green trace with minimal twist, catching the left shoulder of the blue ball at 5 m.'
                 },
                 {
-                    caption: '14m Firm Rush · 6mm Right Impact',
-                    targetDistM: 14,
+                    caption: 'Rush Shot · 1m Object Ball → 10m Cut Rush',
+                    targetDistM: 1,
+                    badgeHtml: '<span class="text-success font-800">● 10M RUSH SENT</span>',
+                    targetResultHtml: '<span class="text-success">Hit 1.5cm L</span>',
+                    isHit: true,
+                    isRush: true,
+                    speedKph: 16.8,
+                    impactLabel: 'Centre',
+                    offMm: 1.0,
+                    offDir: 'C',
+                    faceDeg: 0.9,
+                    pathDeg: 0.6,
+                    twistDeg: 0.3,
+                    aoaDeg: 0.5,
+                    deflDeg: 0.0,
+                    accelPct: 5,
+                    casts: [
+                        { backRad: 1.20, fwdRad: -0.86, offsetX: -0.18, yawPeakDeg: 0.6,  yawMidDeg: 0.2 },
+                        { backRad: 1.26, fwdRad: -0.92, offsetX:  0.14, yawPeakDeg: -0.5, yawMidDeg: 0.1 },
+                        { backRad: 1.30, fwdRad: -0.96, offsetX: -0.05, yawPeakDeg: 0.4,  yawMidDeg: 0.1 }
+                    ],
+                    backAngleRad: 1.35,        // 1.71m firm rush backswing arc
+                    followAngleRad: -1.12,     // 1.42m follow-through
+                    launchDeg: 0.85,           // 0.80*(0.9) + 0.20*(0.6) = +0.84°
+                    impactLocalXCm: 0.0,       // Dead-centre firm strike
+                    visBackYawDeg: 0.6,
+                    visImpactYawDeg: 0.9,
+                    visRecoilYawDeg: 0.4,
+                    visRollPeakDeg: 0.3,
+                    visTargetDistCm: 100.0,    // True 1:1 scale: 1.0m (100 cm) to object ball
+                    visLaunchDeg: 0.85,        // Exact 1:1: 100 * sin(0.85°) = +1.48cm L -> slight ~8.4° cut rush sending blue ~10.2m
+                    visTotalDistCm: 1450.0,    // Firm rush carry (~10.2m object ball send)
+                    rollStopTimeSec: 3.60,
+                    faceReturnT: 12.15,
+                    cycleEndT: 15.95,
+                    coach: '<strong>Nathaniel AI:</strong> Firm, controlled acceleration (+5%) with a centre strike—catching the object ball 1 m away at a slight angle to rush it cleanly 10 m down the lawn.'
+                },
+                {
+                    caption: '8m Miss · 3 Clean Casts + 6mm Right Strike',
+                    targetDistM: 8,
                     badgeHtml: '<span class="text-warning font-800">● OFF-CENTRE TWIST</span>',
                     targetResultHtml: '<span class="text-danger">Miss 4cm R</span>',
                     isHit: false,
-                    speedKph: 18.6,
+                    isRush: false,
+                    speedKph: 14.2,
                     impactLabel: '6mm R',
                     offMm: 6.0,
                     offDir: 'R',
-                    faceDeg: -0.2,
-                    pathDeg: 0.1,
-                    twistDeg: -0.3,
+                    faceDeg: -0.4,
+                    pathDeg: 0.0,
+                    twistDeg: -0.4,
                     aoaDeg: -0.4,
-                    deflDeg: -1.4,
+                    deflDeg: -1.6,
                     accelPct: 9,
-                    backAngleRad: 0.68,
-                    followAngleRad: -0.74,
-                    launchDeg: -0.7,
-                    coach: '<strong>Nathaniel AI:</strong> Your face arrived nearly square (-0.2°), but striking 6 mm right twisted the face -1.4° during impact—pulling the rush right.'
+                    casts: [
+                        { backRad: 1.18, fwdRad: -0.84, offsetX: -0.20, yawPeakDeg: 0.8,  yawMidDeg: 0.2 },
+                        { backRad: 1.23, fwdRad: -0.88, offsetX:  0.16, yawPeakDeg: -0.7, yawMidDeg: 0.0 },
+                        { backRad: 1.26, fwdRad: -0.90, offsetX: -0.04, yawPeakDeg: 0.6,  yawMidDeg: 0.1 }
+                    ],
+                    backAngleRad: 1.32,        // 1.68m backswing arc
+                    followAngleRad: -1.08,
+                    launchDeg: -0.96,          // 0.80*(-0.4) + 0.20*(0.0) + 0.40*(-1.6) = -0.96°
+                    impactLocalXCm: -0.6,      // Exact 1:1 scale: 6.0mm right of centre on 60mm face
+                    visBackYawDeg: 2.6,
+                    visImpactYawDeg: -0.4,
+                    visRecoilYawDeg: -11.5,    // Vivid blue twist ribbon flare on off-centre recoil
+                    visRollPeakDeg: -2.2,
+                    visTargetDistCm: 800.0,    // True 1:1 scale: 8.0m (800 cm)
+                    visLaunchDeg: -0.96,       // Exact 1:1: 800 * sin(-0.96°) = -13.40cm R -> Miss 4.2cm past right edge of blue ball
+                    visTotalDistCm: 1050.0,    // 10.5m roll (passes 2.5m beyond missed blue ball at 8m)
+                    rollStopTimeSec: 2.85,
+                    faceReturnT: 11.95,
+                    cycleEndT: 15.85,
+                    coach: '<strong>Nathaniel AI:</strong> Your three practice casts were dead straight, but on the strike you hit 6 mm right of centre—twisting the face -1.6° through impact (blue twist flare) and pulling the 8 m shot 4 cm right.'
                 }
             ];
 
@@ -826,7 +954,7 @@
 
                 metricCells.forEach(c => c.classList.remove('filled'));
                 coachNote.classList.remove('filled');
-                coachNote.innerHTML = '<strong>Nathaniel AI:</strong> Tracking live stroke...';
+                coachNote.innerHTML = '<strong>Nathaniel AI:</strong> Tracking casting swings...';
             }
 
             function animateMetricsFill(shot) {
@@ -839,14 +967,12 @@
 
                 document.getElementById('demo-card-badge').innerHTML = shot.badgeHtml;
 
-                // Staggered reveal of each metric tile
                 metricCells.forEach((cell, idx) => {
                     cardAnimTimers.push(setTimeout(() => {
                         cell.classList.add('filled');
                     }, idx * 55));
                 });
 
-                // Smooth numerical count-up over 650ms
                 const startT = performance.now();
                 const dur = 650;
                 const elSpeed = document.getElementById('m-speed');
@@ -867,7 +993,7 @@
 
                     elSpeed.innerText = `${(shot.speedKph * e).toFixed(1)} kph`;
                     elImpact.innerText = shot.offDir === 'C'
-                        ? (p < 0.7 ? `${(shot.offMm * e).toFixed(1)}mm` : 'Center')
+                        ? (p < 0.7 ? `${(shot.offMm * e).toFixed(1)}mm` : 'Centre')
                         : `${Math.max(1, Math.round(shot.offMm * e))}mm ${shot.offDir}`;
                     elFace.innerText = fmtSigned(shot.faceDeg * e, 1, '°');
                     elPath.innerText = fmtSigned(shot.pathDeg * e, 1, '°');
@@ -887,44 +1013,48 @@
                 }
                 countAnimFrame = requestAnimationFrame(step);
 
-                // Reveal Nathaniel AI takeaway shortly after metrics lock in
                 cardAnimTimers.push(setTimeout(() => {
                     coachNote.innerHTML = shot.coach;
                     coachNote.classList.add('filled');
                 }, 480));
             }
 
-            // --- 3D ANIMATED SWING SCENE (Three.js) ---
+            // --- 3D ANIMATED SWING SCENE (True-Scale 1.27m Pendulum, 1.5m+ Back Arc, 5.0m Lawn & Exact 6mm Face Zoom) ---
             const stage = document.getElementById('hero-3d-stage');
             const THREE_NS = THREE;
             if (!stage || !THREE_NS) return;
             const scene = new THREE_NS.Scene();
             threeSceneRef = scene;
             const isDarkInit = document.documentElement.getAttribute('data-theme') === 'dark';
-            scene.background = new THREE_NS.Color(isDarkInit ? 0x0f172a : 0xe2e8f0);
+            const initBgCol = new THREE_NS.Color(isDarkInit ? 0x0f172a : 0xe2e8f0);
+            scene.background = initBgCol;
+            scene.fog = new THREE_NS.Fog(initBgCol.clone(), 1350, 2900);
 
             const w0 = stage.clientWidth || 520;
             const h0 = stage.clientHeight || 310;
-            const camera = new THREE_NS.PerspectiveCamera(46, w0 / h0, 0.5, 1000);
-            camera.position.set(62, 34, 48);
+            const camera = new THREE_NS.PerspectiveCamera(46, w0 / h0, 0.5, 4200);
+            camera.position.set(148, 84, -76);
 
             const renderer = new THREE_NS.WebGLRenderer({ antialias: true });
             renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
             renderer.setSize(w0, h0);
+            renderer.toneMapping = THREE_NS.ACESFilmicToneMapping;
+            renderer.toneMappingExposure = 1.05;
             stage.insertBefore(renderer.domElement, stage.firstChild);
 
-            const DEFAULT_CAM_POS = new THREE_NS.Vector3(62, 34, 48);
-            const DEFAULT_CAM_TARGET = new THREE_NS.Vector3(0, 12, 24);
+            const DEFAULT_CAM_POS = new THREE_NS.Vector3(148, 84, -76);
+            const DEFAULT_CAM_TARGET = new THREE_NS.Vector3(0, 32, 16);
             const droneCamPos = new THREE_NS.Vector3();
             const droneCamTarget = new THREE_NS.Vector3();
             let isDroneView = true;
+            let showTwistRibbon = true;
             let returningToOrbit = false;
 
             const controls = new OrbitControls(camera, renderer.domElement);
             controls.enableDamping = true;
             controls.enablePan = false;
-            controls.minDistance = 42;
-            controls.maxDistance = 210;
+            controls.minDistance = 12;
+            controls.maxDistance = 680;
             controls.target.copy(DEFAULT_CAM_TARGET);
             controls.update();
 
@@ -938,38 +1068,91 @@
                 }
             }
 
-            // Release drone tracking immediately if the user manually orbits
             controls.addEventListener('start', () => {
                 returningToOrbit = false;
                 if (isDroneView) setDroneView(false, false);
             });
 
             // Lighting
-            const hemi = new THREE_NS.HemisphereLight(0xffffff, 0x475569, 2.2);
-            hemi.position.set(0, 80, 0);
+            const hemi = new THREE_NS.HemisphereLight(0xf8fafc, 0x2d5a34, 2.0);
+            hemi.position.set(0, 180, 0);
             scene.add(hemi);
-            scene.add(new THREE_NS.AmbientLight(0xffffff, 1.1));
-            const keyLight = new THREE_NS.DirectionalLight(0xffffff, 2.4);
-            keyLight.position.set(45, 70, 30);
+            scene.add(new THREE_NS.AmbientLight(0xffffff, 0.78));
+            const keyLight = new THREE_NS.DirectionalLight(0xfffbeb, 2.2);
+            keyLight.position.set(120, 220, 140);
             scene.add(keyLight);
+            const rimLight = new THREE_NS.DirectionalLight(0xbae6fd, 0.9);
+            rimLight.position.set(-120, 90, -140);
+            scene.add(rimLight);
 
-            // Lawn Floor Grid (y = 0)
-            const floorGrid = new THREE_NS.GridHelper(220, 44, 0x38bdf8, 0x94a3b8);
-            floorGrid.material.transparent = true;
-            floorGrid.material.opacity = 0.32;
-            floorGrid.position.set(0, 0, 35);
-            scene.add(floorGrid);
+            // Procedural Tournament Croquet Lawn Grass Plane (36m x 36m turf, mowed stripes ~15 ball widths = 138.5cm each)
+            function createGrassLawnMesh() {
+                const canvas = document.createElement('canvas');
+                canvas.width = 512;
+                canvas.height = 512;
+                const ctx = canvas.getContext('2d');
 
-            // Geometry constants (cm)
-            const PENDULUM_R = 76;
-            const HEAD_LEN = 27.6;
-            const HALF_LEN = HEAD_LEN / 2;
-            const FACE_WID = 6.0;
-            const BALL_R = 4.6;
-            const HEAD_Y = FACE_WID / 2 + 0.6;
+                // 2 alternating mowed stripes per tile (1 dark + 1 light); across 3600cm with 13 repeats => 138.5cm = 15.05 ball widths per stripe
+                const stripeCount = 2;
+                const stripeW = canvas.width / stripeCount;
+                for (let s = 0; s < stripeCount; s++) {
+                    ctx.fillStyle = s % 2 === 0 ? '#2e6c3b' : '#3a7f48';
+                    ctx.fillRect(s * stripeW, 0, stripeW, canvas.height);
+                }
+
+                let seed = 4219;
+                const rand = () => {
+                    seed = (seed * 16807) % 2147483647;
+                    return (seed - 1) / 2147483646;
+                };
+                for (let i = 0; i < 24000; i++) {
+                    const x = rand() * canvas.width;
+                    const y = rand() * canvas.height;
+                    const w = 0.8 + rand() * 1.2;
+                    const h = 1.5 + rand() * 3.8;
+                    const bright = rand();
+                    if (bright > 0.55) {
+                        ctx.fillStyle = `rgba(122, 190, 108, ${(0.06 + rand() * 0.11).toFixed(3)})`;
+                    } else {
+                        ctx.fillStyle = `rgba(20, 58, 28, ${(0.07 + rand() * 0.12).toFixed(3)})`;
+                    }
+                    ctx.fillRect(x, y, w, h);
+                }
+
+                const grassTex = new THREE_NS.CanvasTexture(canvas);
+                grassTex.wrapS = THREE_NS.RepeatWrapping;
+                grassTex.wrapT = THREE_NS.RepeatWrapping;
+                grassTex.repeat.set(13, 26);
+                grassTex.anisotropy = Math.min(8, renderer.capabilities.getMaxAnisotropy());
+                grassTex.colorSpace = THREE_NS.SRGBColorSpace;
+
+                const lawnGeo = new THREE_NS.PlaneGeometry(3600, 3600);
+                const lawnMat = new THREE_NS.MeshStandardMaterial({
+                    map: grassTex,
+                    roughness: 0.94,
+                    metalness: 0.0
+                });
+                const lawnMesh = new THREE_NS.Mesh(lawnGeo, lawnMat);
+                lawnMesh.rotation.x = -Math.PI / 2;
+                lawnMesh.position.set(0, 0, 820);
+                return lawnMesh;
+            }
+            scene.add(createGrassLawnMesh());
+
+            // True-Scale Croquet Geometry Constants (cm — exact match to scene.js)
+            const PENDULUM_R = 127.0;         // 1.27m true croquet pendulum radius (defaultRad in scene.js)
+            const HEAD_LEN = 27.6;            // 27.6cm mallet head
+            const HALF_LEN = HEAD_LEN / 2;    // 13.8cm
+            const FACE_WID = 6.0;             // 60mm mallet face width (+/- 30mm from centre)
+            const HALF_WID = FACE_WID / 2;    // 30mm
+            const HANDLE_LEN = 91.4;          // 36" standard handle length
+            const BALL_R = 4.6;               // 9.2cm regulation croquet ball diameter
+            const HEAD_Y = BALL_R;            // Equator height
             const PIVOT_Y = HEAD_Y + PENDULUM_R;
-            const BALL_START_Z = HALF_LEN + BALL_R;
-            const TARGET_VISUAL_Z = BALL_START_Z + 88; // Visual scale for target ball in viewport
+            const BALL_START_Z = HALF_LEN + BALL_R;          // 18.4 cm
+            let activeTargetDistCm = 500.0;                  // Dynamic per shot (5.0m or 10.0m)
+            let activeTargetZ = BALL_START_Z + activeTargetDistCm;
+            const TWIST_MAGNIFIER = 3.4;
 
             // Pendulum Pivot & Mallet Head
             const pivotGroup = new THREE_NS.Group();
@@ -979,6 +1162,30 @@
             const malletMount = new THREE_NS.Group();
             malletMount.position.set(0, -PENDULUM_R, 0);
             pivotGroup.add(malletMount);
+
+            // Centre sighting line (0mm) & subtle ±15mm sweet-spot reference marks on the 60mm striking face
+            const faceCentreLine = new THREE_NS.Mesh(
+                new THREE_NS.BoxGeometry(0.14, FACE_WID * 0.90, 0.12),
+                new THREE_NS.MeshBasicMaterial({ color: 0xf8fafc, transparent: true, opacity: 0.90 })
+            );
+            faceCentreLine.position.set(0, 0, HALF_LEN + 0.05);
+            malletMount.add(faceCentreLine);
+
+            [-1.5, 1.5].forEach((sx) => {
+                const sweetTick = new THREE_NS.Mesh(
+                    new THREE_NS.BoxGeometry(0.08, FACE_WID * 0.45, 0.10),
+                    new THREE_NS.MeshBasicMaterial({ color: 0x38bdf8, transparent: true, opacity: 0.48 })
+                );
+                sweetTick.position.set(sx, 0, HALF_LEN + 0.04);
+                malletMount.add(sweetTick);
+            });
+
+            const topSightLine = new THREE_NS.Mesh(
+                new THREE_NS.BoxGeometry(0.16, 0.08, HEAD_LEN * 0.88),
+                new THREE_NS.MeshBasicMaterial({ color: 0xf8fafc, transparent: true, opacity: 0.78 })
+            );
+            topSightLine.position.set(0, HALF_WID + 0.05, 0);
+            malletMount.add(topSightLine);
 
             // Ghost square reference mallet at address
             const ghostGroup = new THREE_NS.Group();
@@ -994,7 +1201,7 @@
                 const ghostMat = new THREE_NS.LineBasicMaterial({
                     color: 0x38bdf8,
                     transparent: true,
-                    opacity: 0.28
+                    opacity: 0.24
                 });
 
                 let headMesh;
@@ -1038,8 +1245,8 @@
                     ghostMesh = new THREE_NS.LineSegments(new THREE_NS.EdgesGeometry(source, 15), ghostMat);
                 }
 
-                const handleGeo = new THREE_NS.CylinderGeometry(1.1, 1.1, 56, 16);
-                handleGeo.translate(0, 28, 0);
+                const handleGeo = new THREE_NS.CylinderGeometry(1.15, 1.15, HANDLE_LEN, 16);
+                handleGeo.translate(0, HANDLE_LEN / 2, 0);
                 const handleMesh = new THREE_NS.Mesh(handleGeo, bodyMat);
                 const ghostHandle = new THREE_NS.LineSegments(new THREE_NS.EdgesGeometry(handleGeo), ghostMat);
 
@@ -1059,25 +1266,75 @@
                 }
             );
 
-            // Green Perfect Target Line + Blue Target Ball
-            const targetLineGeo = new THREE_NS.BufferGeometry().setFromPoints([
-                new THREE_NS.Vector3(0, BALL_R, BALL_START_Z),
-                new THREE_NS.Vector3(0, BALL_R, TARGET_VISUAL_Z)
-            ]);
-            const targetLine = new THREE_NS.Line(
-                targetLineGeo,
-                new THREE_NS.LineDashedMaterial({ color: 0x10b981, dashSize: 3.5, gapSize: 2, transparent: true, opacity: 0.8 })
-            );
-            targetLine.computeLineDistances();
-            scene.add(targetLine);
+            // 3D Cylindrical Dashed Line Helper (from scene.js)
+            function createDashedLineMesh(startPos, endPos, colorHex, radius = 0.34, dashSize = 7.0, gapSize = 4.5, opacity = 0.85) {
+                const dir = new THREE_NS.Vector3().subVectors(endPos, startPos);
+                const totalLen = dir.length();
+                if (totalLen < 0.01) dir.set(0, 0, 1);
+                else dir.divideScalar(totalLen);
 
+                const step = dashSize + gapSize;
+                const count = Math.max(1, Math.floor((totalLen + gapSize) / step));
+                const geo = new THREE_NS.CylinderGeometry(radius, radius, dashSize, 6);
+                const mat = new THREE_NS.MeshBasicMaterial({ color: colorHex, transparent: true, opacity });
+                const inst = new THREE_NS.InstancedMesh(geo, mat, count);
+
+                const quat = new THREE_NS.Quaternion().setFromUnitVectors(new THREE_NS.Vector3(0, 1, 0), dir);
+                const scale = new THREE_NS.Vector3(1, 1, 1);
+                const pos = new THREE_NS.Vector3();
+                const mat4 = new THREE_NS.Matrix4();
+
+                for (let i = 0; i < count; i++) {
+                    const remain = totalLen - i * step;
+                    if (remain <= 0.05) {
+                        scale.set(0, 0, 0);
+                        pos.copy(startPos);
+                    } else {
+                        const segLen = Math.min(dashSize, remain);
+                        scale.set(1, segLen / dashSize, 1);
+                        pos.copy(startPos).addScaledVector(dir, i * step + segLen * 0.5);
+                    }
+                    mat4.compose(pos, quat, scale);
+                    inst.setMatrixAt(i, mat4);
+                }
+                inst.instanceMatrix.needsUpdate = true;
+                inst.frustumCulled = false;
+                return inst;
+            }
+
+            // Mint Dashed Target Aim Line (rebuilt dynamically for 5m or 10m shot distance)
+            const targetStartPos = new THREE_NS.Vector3(0, BALL_R, HALF_LEN);
+            let targetLineMesh = null;
+            function rebuildTargetLine(targetZ) {
+                if (targetLineMesh) {
+                    scene.remove(targetLineMesh);
+                    targetLineMesh.geometry.dispose();
+                    targetLineMesh.material.dispose();
+                    targetLineMesh = null;
+                }
+                const endPos = new THREE_NS.Vector3(0, BALL_R, targetZ);
+                targetLineMesh = createDashedLineMesh(targetStartPos, endPos, 0x34d399, 0.32, 7.0, 4.5, 0.85);
+                scene.add(targetLineMesh);
+            }
+
+            let launchLineMesh = null;
+            function clearLaunchLine() {
+                if (launchLineMesh) {
+                    scene.remove(launchLineMesh);
+                    launchLineMesh.geometry.dispose();
+                    launchLineMesh.material.dispose();
+                    launchLineMesh = null;
+                }
+            }
+
+            // Glossy Croquet Balls with Soft Ground Shadow
             const shadowCanvas = document.createElement('canvas');
             shadowCanvas.width = 64;
             shadowCanvas.height = 64;
             const sCtx = shadowCanvas.getContext('2d');
             const sGrad = sCtx.createRadialGradient(32, 32, 3, 32, 32, 30);
-            sGrad.addColorStop(0, 'rgba(0, 0, 0, 0.48)');
-            sGrad.addColorStop(0.55, 'rgba(0, 0, 0, 0.20)');
+            sGrad.addColorStop(0, 'rgba(0, 0, 0, 0.55)');
+            sGrad.addColorStop(0.55, 'rgba(0, 0, 0, 0.25)');
             sGrad.addColorStop(1, 'rgba(0, 0, 0, 0.0)');
             sCtx.fillStyle = sGrad;
             sCtx.fillRect(0, 0, 64, 64);
@@ -1096,7 +1353,7 @@
                     })
                 ));
                 const sh = new THREE_NS.Mesh(
-                    new THREE_NS.CircleGeometry(BALL_R * 1.15, 24),
+                    new THREE_NS.CircleGeometry(BALL_R * 1.18, 24),
                     new THREE_NS.MeshBasicMaterial({ map: ballShadowTex, transparent: true, depthWrite: false })
                 );
                 sh.rotation.x = -Math.PI / 2;
@@ -1105,128 +1362,544 @@
                 return g;
             }
 
+            const targetHomePos = new THREE_NS.Vector3(0, BALL_R, activeTargetZ);
+            const ballStartCenter = new THREE_NS.Vector3(0, BALL_R, BALL_START_Z);
+
             const targetBall = makeGlossyBall(0x2563eb);
-            targetBall.position.set(0, BALL_R, TARGET_VISUAL_Z);
+            targetBall.position.copy(targetHomePos);
             scene.add(targetBall);
 
             // Red Wireframe Address Ball + Glossy Solid Rolling Red Striker Ball
-            const addressBall = new THREE_NS.Mesh(
-                new THREE_NS.SphereGeometry(BALL_R, 14, 10),
-                new THREE_NS.MeshBasicMaterial({ color: 0xef4444, wireframe: true, transparent: true, opacity: 0.65 })
-            );
-            addressBall.position.set(0, BALL_R, BALL_START_Z);
+            const addressBallMat = new THREE_NS.MeshBasicMaterial({ color: 0xf87171, wireframe: true, transparent: true, opacity: 0.55 });
+            const addressBall = new THREE_NS.Mesh(new THREE_NS.SphereGeometry(BALL_R, 14, 10), addressBallMat);
+            addressBall.position.copy(ballStartCenter);
             scene.add(addressBall);
 
             const rollingBall = makeGlossyBall(0xdc2626);
-            rollingBall.position.set(0, BALL_R, BALL_START_Z);
+            rollingBall.position.copy(ballStartCenter);
             rollingBall.visible = false;
             scene.add(rollingBall);
 
-            // Red Actual Launch Line (shown on impact)
-            const launchLineGeo = new THREE_NS.BufferGeometry().setFromPoints([
-                new THREE_NS.Vector3(0, BALL_R, BALL_START_Z),
-                new THREE_NS.Vector3(0, BALL_R, TARGET_VISUAL_Z + 12)
-            ]);
-            const launchLine = new THREE_NS.Line(
-                launchLineGeo,
-                new THREE_NS.LineDashedMaterial({ color: 0xef4444, dashSize: 3, gapSize: 2, transparent: true, opacity: 0.85 })
-            );
-            launchLine.visible = false;
-            scene.add(launchLine);
-
-            // Impact Flash Marker
-            const impactFlash = new THREE_NS.Mesh(
-                new THREE_NS.SphereGeometry(1.4, 12, 12),
+            // Precise True-Scale Face Contact Dot (3.4mm radius) + Target Ring (5–6.6mm radius) so 6mm right reads accurately on the 60mm face
+            const impactDot = new THREE_NS.Mesh(
+                new THREE_NS.SphereGeometry(0.34, 16, 16),
                 new THREE_NS.MeshBasicMaterial({ color: 0xf59e0b, transparent: true, opacity: 0 })
             );
-            impactFlash.position.set(0, HEAD_Y, HALF_LEN);
-            scene.add(impactFlash);
+            impactDot.position.set(0, HEAD_Y, HALF_LEN + 0.06);
+            scene.add(impactDot);
 
-            // Dynamic Swing Arc Trace Lines (Backswing yellow + Forward green)
-            const MAX_ARC_PTS = 120;
-            const backArcPositions = new Float32Array(MAX_ARC_PTS * 3);
-            const backArcGeo = new THREE_NS.BufferGeometry();
-            backArcGeo.setAttribute('position', new THREE_NS.BufferAttribute(backArcPositions, 3));
-            backArcGeo.setDrawRange(0, 0);
-            const backArcLine = new THREE_NS.Line(
-                backArcGeo,
-                new THREE_NS.LineBasicMaterial({ color: 0xf59e0b, transparent: true, opacity: 0.55 })
+            const faceImpactRing = new THREE_NS.Mesh(
+                new THREE_NS.RingGeometry(0.50, 0.68, 28),
+                new THREE_NS.MeshBasicMaterial({ color: 0xfbbf24, side: THREE_NS.DoubleSide, transparent: true, opacity: 0 })
             );
-            scene.add(backArcLine);
+            faceImpactRing.position.set(0, HEAD_Y, HALF_LEN + 0.10);
+            scene.add(faceImpactRing);
 
-            const fwdArcPositions = new Float32Array(MAX_ARC_PTS * 3);
-            const fwdArcGeo = new THREE_NS.BufferGeometry();
-            fwdArcGeo.setAttribute('position', new THREE_NS.BufferAttribute(fwdArcPositions, 3));
-            fwdArcGeo.setDrawRange(0, 0);
-            const fwdArcLine = new THREE_NS.Line(
-                fwdArcGeo,
-                new THREE_NS.LineBasicMaterial({ color: 0x10b981, transparent: true, opacity: 0.95 })
+            const collisionRing = new THREE_NS.Mesh(
+                new THREE_NS.RingGeometry(2.5, 4.2, 28),
+                new THREE_NS.MeshBasicMaterial({ color: 0x34d399, side: THREE_NS.DoubleSide, transparent: true, opacity: 0 })
             );
-            scene.add(fwdArcLine);
+            collisionRing.rotation.x = -Math.PI / 2;
+            collisionRing.position.set(0, 0.25, activeTargetZ);
+            scene.add(collisionRing);
 
-            // Roquet Hit Particles
-            let particles = [];
-            function clearParticles() {
-                particles.forEach(p => {
-                    scene.remove(p.mesh);
-                    p.mesh.geometry.dispose();
-                    p.mesh.material.dispose();
-                });
-                particles = [];
+            // --- 3D TRACE TUBES (3 Casts + Strike) & TWIST RIBBON ONLY ---
+            const traceTubeMesh = new THREE_NS.Mesh(
+                new THREE_NS.BufferGeometry(),
+                new THREE_NS.MeshBasicMaterial({ vertexColors: true, transparent: true, opacity: 0.94 })
+            );
+            traceTubeMesh.frustumCulled = false;
+            scene.add(traceTubeMesh);
+
+            const twistRibbonMesh = new THREE_NS.Mesh(
+                new THREE_NS.BufferGeometry(),
+                new THREE_NS.MeshBasicMaterial({ vertexColors: true, side: THREE_NS.DoubleSide, transparent: true, opacity: 0.90, depthWrite: false })
+            );
+            twistRibbonMesh.frustumCulled = false;
+            scene.add(twistRibbonMesh);
+
+            // --- TRUE-TEMPO ANIMATION TIMELINE (Each full cast = 2.0s; strike = ~2.5s; 5.0m roll; face zoom) ---
+            const T_ADDR_END = 0.50;
+            const CAST_SEGMENTS = [
+                { backStart: 0.50, fwdStart: 1.55, fwdEnd: 2.50 }, // Cast 1: 2.00s full swing
+                { backStart: 2.50, fwdStart: 3.55, fwdEnd: 4.50 }, // Cast 2: 2.00s full swing
+                { backStart: 4.50, fwdStart: 5.55, fwdEnd: 6.50 }  // Cast 3: 2.00s full swing
+            ];
+            const T_STRIKE_BACK_START = 6.50;
+            const T_STRIKE_DOWN_START = 7.65;  // 1.15s backswing to 1.60–1.68m arc
+            const T_IMPACT = 8.28;             // 0.63s accelerating pendulum downswing
+            const T_FOLLOW_END = 9.05;         // 0.77s follow-through
+            const T_FACE_RETURN = 11.75;       // After 5m ball roll & collision separation, return to impact pose & zoom in on face
+            const T_FACE_SETTLED = 12.35;      // Mallet settled at exact impact pose
+            const T_CYCLE_END = 15.65;         // Generous ~3.3s hold on face close-up
+
+            function easeInOutSine(x) {
+                return -(Math.cos(Math.PI * x) - 1) / 2;
             }
-            function spawnHitBurst(centerPos) {
-                clearParticles();
-                const palette = [0x10b981, 0x38bdf8, 0xf59e0b, 0xef4444];
-                for (let i = 0; i < 26; i++) {
-                    const m = new THREE_NS.Mesh(
-                        new THREE_NS.SphereGeometry(0.65 + Math.random() * 0.65, 6, 6),
-                        new THREE_NS.MeshBasicMaterial({ color: palette[i % palette.length], transparent: true, opacity: 1 })
-                    );
-                    m.position.copy(centerPos);
-                    const th = Math.random() * Math.PI * 2;
-                    const sp = 28 + Math.random() * 60;
-                    particles.push({
-                        mesh: m,
-                        vel: new THREE_NS.Vector3(Math.cos(th) * sp, 18 + Math.random() * 48, Math.sin(th) * sp),
-                        life: 1.0
+            function easeInQuad(x) {
+                return x * x;
+            }
+            function easeOutCubic(x) {
+                return 1 - Math.pow(1 - x, 3);
+            }
+
+            // Compute exact pivot (X, Z) so mallet local impact point (impactLocalXCm, 0, HALF_LEN) lands at world (0, HEAD_Y, HALF_LEN)
+            function solveAnchoredPivotXZ(shot) {
+                const impactYawRad = THREE_NS.MathUtils.degToRad(shot.visImpactYawDeg);
+                const rollPeakRad = THREE_NS.MathUtils.degToRad(shot.visRollPeakDeg);
+                const qImpact = new THREE_NS.Quaternion().setFromEuler(new THREE_NS.Euler(0, impactYawRad, rollPeakRad, 'YXZ'));
+                const localImpact = new THREE_NS.Vector3(shot.impactLocalXCm, -PENDULUM_R, HALF_LEN).applyQuaternion(qImpact);
+                return {
+                    pivotX: -localImpact.x,
+                    pivotZ: HALF_LEN - localImpact.z
+                };
+            }
+
+            // Evaluates continuous mallet pose across Address -> 3 x 2s Casts -> 1.6m+ Strike -> Follow-Through
+            function evaluateShotPose(shot, t) {
+                const backYawRad = THREE_NS.MathUtils.degToRad(shot.visBackYawDeg);
+                const impactYawRad = THREE_NS.MathUtils.degToRad(shot.visImpactYawDeg);
+                const recoilYawRad = THREE_NS.MathUtils.degToRad(shot.visRecoilYawDeg);
+                const rollPeakRad = THREE_NS.MathUtils.degToRad(shot.visRollPeakDeg);
+                const anchor = solveAnchoredPivotXZ(shot);
+
+                let pitchX = 0;
+                let yawY = 0;
+                let rollZ = 0;
+                let offsetX = 0;
+                let offsetZ = 0;
+                let isForward = false;
+
+                if (t <= T_ADDR_END) {
+                    pitchX = 0; yawY = 0; rollZ = 0; offsetX = 0; offsetZ = 0;
+                    isForward = false;
+                } else if (t < T_STRIKE_BACK_START) {
+                    for (let c = 0; c < CAST_SEGMENTS.length; c++) {
+                        const seg = CAST_SEGMENTS[c];
+                        if (t < seg.fwdEnd || c === CAST_SEGMENTS.length - 1) {
+                            const cfg = shot.casts[c];
+                            const prevFwdRad = c === 0 ? 0 : shot.casts[c - 1].fwdRad;
+                            const prevOffX = c === 0 ? 0 : shot.casts[c - 1].offsetX;
+                            const prevYawRad = c === 0 ? 0 : THREE_NS.MathUtils.degToRad(shot.casts[c - 1].yawMidDeg);
+                            const peakYawRad = THREE_NS.MathUtils.degToRad(cfg.yawPeakDeg);
+                            const midYawRad = THREE_NS.MathUtils.degToRad(cfg.yawMidDeg);
+
+                            if (t < seg.fwdStart) {
+                                const u = (t - seg.backStart) / (seg.fwdStart - seg.backStart);
+                                const e = easeInOutSine(u);
+                                pitchX = prevFwdRad + (cfg.backRad - prevFwdRad) * e;
+                                yawY = prevYawRad + (peakYawRad - prevYawRad) * e;
+                                offsetX = prevOffX + (cfg.offsetX - prevOffX) * e;
+                                isForward = false;
+                            } else {
+                                const u = (t - seg.fwdStart) / (seg.fwdEnd - seg.fwdStart);
+                                const e = easeInOutSine(u);
+                                pitchX = cfg.backRad + (cfg.fwdRad - cfg.backRad) * e;
+                                yawY = peakYawRad + (midYawRad - peakYawRad) * e;
+                                offsetX = cfg.offsetX;
+                                isForward = true;
+                            }
+                            break;
+                        }
+                    }
+                } else if (t < T_STRIKE_DOWN_START) {
+                    const lastCast = shot.casts[shot.casts.length - 1];
+                    const lastYaw = THREE_NS.MathUtils.degToRad(lastCast.yawMidDeg);
+                    const u = (t - T_STRIKE_BACK_START) / (T_STRIKE_DOWN_START - T_STRIKE_BACK_START);
+                    const e = easeInOutSine(u);
+                    pitchX = lastCast.fwdRad + (shot.backAngleRad - lastCast.fwdRad) * e;
+                    yawY = lastYaw + (backYawRad - lastYaw) * e;
+                    rollZ = rollPeakRad * 0.45 * e;
+                    offsetX = lastCast.offsetX + (anchor.pivotX - lastCast.offsetX) * e;
+                    offsetZ = anchor.pivotZ * e;
+                    isForward = false;
+                } else if (t < T_IMPACT) {
+                    const u = (t - T_STRIKE_DOWN_START) / (T_IMPACT - T_STRIKE_DOWN_START);
+                    pitchX = shot.backAngleRad * (1 - easeInQuad(u));
+                    yawY = backYawRad + (impactYawRad - backYawRad) * easeInOutSine(u);
+                    rollZ = rollPeakRad * (0.45 + 0.55 * u);
+                    offsetX = anchor.pivotX;
+                    offsetZ = anchor.pivotZ;
+                    isForward = true;
+                } else {
+                    const postT = Math.min(T_FOLLOW_END - T_IMPACT, Math.max(0, t - T_IMPACT));
+                    const followU = postT / (T_FOLLOW_END - T_IMPACT);
+                    const eOut = easeOutCubic(followU);
+                    pitchX = shot.followAngleRad * eOut;
+                    yawY = impactYawRad + recoilYawRad * eOut;
+                    rollZ = rollPeakRad * (1 - 0.35 * eOut);
+                    offsetX = anchor.pivotX;
+                    offsetZ = anchor.pivotZ;
+                    isForward = true;
+                }
+
+                const q = new THREE_NS.Quaternion().setFromEuler(new THREE_NS.Euler(pitchX, yawY, rollZ, 'YXZ'));
+                const headCenterPos = new THREE_NS.Vector3(0, -PENDULUM_R, 0)
+                    .applyQuaternion(q)
+                    .add(new THREE_NS.Vector3(offsetX, PIVOT_Y, offsetZ));
+
+                return { pitchX, yawY, rollZ, offsetX, offsetZ, isForward, q, headCenterPos };
+            }
+
+            let tubeTimeline = [];
+            let twistTimeline = [];
+
+            function buildShotTracesAndTwistRibbon(shot) {
+                const runsSpec = [
+                    { start: CAST_SEGMENTS[0].fwdStart, end: CAST_SEGMENTS[0].fwdEnd, samples: 34, isStrike: false, castIdx: 0 },
+                    { start: CAST_SEGMENTS[1].fwdStart, end: CAST_SEGMENTS[1].fwdEnd, samples: 34, isStrike: false, castIdx: 1 },
+                    { start: CAST_SEGMENTS[2].fwdStart, end: CAST_SEGMENTS[2].fwdEnd, samples: 34, isStrike: false, castIdx: 2 },
+                    { start: T_STRIKE_DOWN_START,       end: T_FOLLOW_END,            samples: 56, isStrike: true,  castIdx: 3 }
+                ];
+
+                const allTubePos = [];
+                const allTubeCol = [];
+                const allTubeIdx = [];
+                let tubeVertOffset = 0;
+                const radialSegments = 7;
+                const indicesPerStep = radialSegments * 6;
+
+                const twistPosList = [];
+                const twistColList = [];
+                let twistVertCount = 0;
+
+                tubeTimeline = [];
+                twistTimeline = [];
+
+                for (let r = 0; r < runsSpec.length; r++) {
+                    const spec = runsSpec[r];
+                    const runPts = [];
+
+                    for (let i = 0; i <= spec.samples; i++) {
+                        const t = spec.start + (i / spec.samples) * (spec.end - spec.start);
+                        const pose = evaluateShotPose(shot, t);
+                        let col;
+                        if (!spec.isStrike) {
+                            const shades = [
+                                { r: 0.22, g: 0.84, b: 0.62 },
+                                { r: 0.14, g: 0.88, b: 0.56 },
+                                { r: 0.08, g: 0.80, b: 0.52 }
+                            ];
+                            col = shades[spec.castIdx % shades.length];
+                        } else if (shot.isHit) {
+                            col = { r: 0.06, g: 0.92, b: 0.52 };
+                        } else {
+                            const sev = t < T_IMPACT
+                                ? Math.min(1, 0.35 + 0.45 * ((t - T_STRIKE_DOWN_START) / (T_IMPACT - T_STRIKE_DOWN_START)))
+                                : 1.0;
+                            col = {
+                                r: 0.14 + 0.84 * sev,
+                                g: 0.78 - 0.52 * sev,
+                                b: 0.30 * (1 - sev)
+                            };
+                        }
+                        runPts.push({ pos: pose.headCenterPos, rot: pose.q, color: col, t });
+                    }
+
+                    // 1. 3D Trace Tube along front striking face
+                    const facePts = runPts.map(p => {
+                        const vNormal = new THREE_NS.Vector3(0, 0, 1).applyQuaternion(p.rot);
+                        return p.pos.clone().addScaledVector(vNormal, HALF_LEN);
                     });
-                    scene.add(m);
+                    const curve = new THREE_NS.CatmullRomCurve3(facePts, false, 'centripetal', 0.5);
+                    const tubeSteps = spec.samples * 2;
+                    const tubeRadius = spec.isStrike ? 0.42 : 0.24;
+                    const tube = new THREE_NS.TubeGeometry(curve, tubeSteps, tubeRadius, radialSegments, false);
+
+                    const pArr = tube.attributes.position.array;
+                    for (let k = 0; k < pArr.length; k++) allTubePos.push(pArr[k]);
+
+                    for (let s = 0; s <= tubeSteps; s++) {
+                        const frac = s / tubeSteps;
+                        const ri = frac * (runPts.length - 1);
+                        const i1 = Math.floor(ri);
+                        const i2 = Math.min(runPts.length - 1, Math.ceil(ri));
+                        const f = ri - i1;
+                        const c1 = runPts[i1].color;
+                        const c2 = runPts[i2].color;
+                        const cR = c1.r + (c2.r - c1.r) * f;
+                        const cG = c1.g + (c2.g - c1.g) * f;
+                        const cB = c1.b + (c2.b - c1.b) * f;
+                        for (let v = 0; v <= radialSegments; v++) {
+                            allTubeCol.push(cR, cG, cB);
+                        }
+                    }
+
+                    const runIdxStart = allTubeIdx.length;
+                    const iArr = tube.index.array;
+                    for (let k = 0; k < iArr.length; k++) allTubeIdx.push(iArr[k] + tubeVertOffset);
+                    const runIdxEnd = allTubeIdx.length;
+
+                    for (let m = 0; m < runPts.length; m++) {
+                        const stepsUpToM = Math.round((m / (runPts.length - 1)) * tubeSteps);
+                        const drawCount = Math.min(runIdxStart + stepsUpToM * indicesPerStep, runIdxEnd);
+                        tubeTimeline.push({ t: runPts[m].t, drawCount });
+                    }
+
+                    tubeVertOffset += tube.attributes.position.count;
+                    tube.dispose();
+
+                    // 2. Twist Flaring Ribbon ONLY (exact scene.js algorithm)
+                    const centerCurve = new THREE_NS.CatmullRomCurve3(runPts.map(p => p.pos), false, 'centripetal', 0.5);
+                    const ribSteps = spec.samples * 2;
+                    const smoothPts = centerCurve.getPoints(ribSteps);
+                    const lastValidTangent = new THREE_NS.Vector3(0, 0, 1);
+                    const tLeft = [];
+                    const tRight = [];
+                    const tTimes = [];
+
+                    for (let i = 0; i <= ribSteps; i++) {
+                        const frac = i / ribSteps;
+                        const ri = frac * (runPts.length - 1);
+                        const i1 = Math.floor(ri);
+                        const i2 = Math.min(runPts.length - 1, Math.ceil(ri));
+                        const lf = ri - i1;
+
+                        const qInterp = runPts[i1].rot.clone().slerp(runPts[i2].rot, lf);
+                        const vNormal = new THREE_NS.Vector3(0, 0, 1).applyQuaternion(qInterp);
+                        const faceCenter = smoothPts[i].clone().addScaledVector(vNormal, HALF_LEN);
+
+                        const iPrev = Math.max(0, i - 2);
+                        const iNext = Math.min(ribSteps, i + 2);
+                        const pathTangent = new THREE_NS.Vector3().subVectors(smoothPts[iNext], smoothPts[iPrev]);
+                        const chordLen = pathTangent.length();
+                        const segLen = chordLen / Math.max(1, iNext - iPrev);
+                        if (chordLen > 0.15) {
+                            pathTangent.divideScalar(chordLen);
+                            if (pathTangent.dot(vNormal) > 0.35) lastValidTangent.copy(pathTangent);
+                            else pathTangent.copy(lastValidTangent);
+                        } else {
+                            pathTangent.copy(lastValidTangent);
+                        }
+
+                        const vUp = new THREE_NS.Vector3(0, 1, 0).applyQuaternion(qInterp);
+                        let vLeft = new THREE_NS.Vector3().crossVectors(vUp, pathTangent).normalize();
+                        if (vLeft.lengthSq() < 0.001) vLeft = new THREE_NS.Vector3(1, 0, 0).applyQuaternion(qInterp);
+
+                        let edgeFade = 1.0;
+                        if (frac < 0.10) edgeFade = frac / 0.10;
+                        else if (frac > 0.90) edgeFade = (1.0 - frac) / 0.10;
+                        const speedFade = segLen < 0.25 ? Math.max(0, segLen / 0.25) : 1.0;
+
+                        const mag = spec.isStrike ? TWIST_MAGNIFIER : (TWIST_MAGNIFIER * 0.65);
+                        let exposure = vNormal.dot(vLeft) * (HALF_LEN * 2.0) * mag * edgeFade * speedFade;
+                        exposure = Math.max(-16.0, Math.min(16.0, exposure));
+
+                        const pRoot = faceCenter.clone();
+                        const pEdge = faceCenter.clone().addScaledVector(vLeft, -exposure);
+                        const cRoot = { r: 1.0, g: 1.0, b: 1.0 };
+                        let cEdge = { r: 1.0, g: 1.0, b: 1.0 };
+                        if (exposure > 0.08) cEdge = { r: 1.0, g: 0.22, b: 0.22 };      // Left twist flare (Red)
+                        else if (exposure < -0.08) cEdge = { r: 0.0, g: 0.58, b: 1.0 }; // Right twist flare (Blue)
+
+                        tLeft.push({ pos: pRoot, color: cRoot });
+                        tRight.push({ pos: pEdge, color: cEdge });
+                        tTimes.push(spec.start + frac * (spec.end - spec.start));
+                    }
+
+                    const pushVert = (v, c) => {
+                        twistPosList.push(v.x, v.y, v.z);
+                        twistColList.push(c.r, c.g, c.b);
+                        twistVertCount++;
+                    };
+
+                    for (let i = 1; i <= ribSteps; i++) {
+                        pushVert(tLeft[i - 1].pos, tLeft[i - 1].color);
+                        pushVert(tRight[i - 1].pos, tRight[i - 1].color);
+                        pushVert(tLeft[i].pos, tLeft[i].color);
+
+                        pushVert(tRight[i - 1].pos, tRight[i - 1].color);
+                        pushVert(tRight[i].pos, tRight[i].color);
+                        pushVert(tLeft[i].pos, tLeft[i].color);
+
+                        twistTimeline.push({ t: tTimes[i], drawCount: twistVertCount });
+                    }
+                }
+
+                const mergedTube = new THREE_NS.BufferGeometry();
+                mergedTube.setAttribute('position', new THREE_NS.Float32BufferAttribute(allTubePos, 3));
+                mergedTube.setAttribute('color', new THREE_NS.Float32BufferAttribute(allTubeCol, 3));
+                mergedTube.setIndex(allTubeIdx);
+                mergedTube.setDrawRange(0, 0);
+                if (traceTubeMesh.geometry) traceTubeMesh.geometry.dispose();
+                traceTubeMesh.geometry = mergedTube;
+
+                const twistGeo = new THREE_NS.BufferGeometry();
+                twistGeo.setAttribute('position', new THREE_NS.Float32BufferAttribute(twistPosList, 3));
+                twistGeo.setAttribute('color', new THREE_NS.Float32BufferAttribute(twistColList, 3));
+                twistGeo.setDrawRange(0, 0);
+                if (twistRibbonMesh.geometry) twistRibbonMesh.geometry.dispose();
+                twistRibbonMesh.geometry = twistGeo;
+                twistRibbonMesh.visible = showTwistRibbon;
+            }
+
+            function lookupDrawCount(timeline, t) {
+                if (!timeline.length || t < timeline[0].t) return 0;
+                let lo = 0;
+                let hi = timeline.length - 1;
+                while (lo < hi) {
+                    const mid = (lo + hi + 1) >> 1;
+                    if (timeline[mid].t <= t) lo = mid;
+                    else hi = mid - 1;
+                }
+                return timeline[lo].drawCount;
+            }
+
+            function updateTraceDrawProgress(t) {
+                traceTubeMesh.geometry.setDrawRange(0, lookupDrawCount(tubeTimeline, t));
+                twistRibbonMesh.geometry.setDrawRange(0, lookupDrawCount(twistTimeline, t));
+            }
+
+            // --- TWO-BALL CROQUET COLLISION PHYSICS (ported directly from scene.js) ---
+            function findFirstBallContactT(prevPos, newPos, targetPos, diameterCm = 9.2) {
+                const dx = newPos.x - prevPos.x;
+                const dz = newPos.z - prevPos.z;
+                const fx = prevPos.x - targetPos.x;
+                const fz = prevPos.z - targetPos.z;
+                const c = (fx * fx + fz * fz) - (diameterCm * diameterCm);
+                if (c <= 0) return 0;
+
+                const a = dx * dx + dz * dz;
+                if (a < 1e-8) return -1;
+                const b = 2.0 * (fx * dx + fz * dz);
+                const disc = b * b - 4.0 * a * c;
+                if (disc < 0) return -1;
+
+                const root = (-b - Math.sqrt(disc)) / (2.0 * a);
+                return (root >= 0 && root <= 1.0) ? root : -1;
+            }
+
+            function advanceRollingBall(mesh, dir, speed, decel, stepDt) {
+                if (!mesh || speed <= 0.01 || stepDt <= 0) return 0;
+                const dv = Math.min(speed, decel * stepDt);
+                mesh.position.addScaledVector(dir, (speed - 0.5 * dv) * stepDt);
+                return Math.max(0, speed - dv);
+            }
+
+            let ballAnimState = null;
+            let collisionRingTimer = 0;
+
+            function startDemoBallRoll(shot) {
+                const launchRad = THREE_NS.MathUtils.degToRad(shot.visLaunchDeg);
+                const launchDir = new THREE_NS.Vector3(Math.sin(launchRad), 0, Math.cos(launchRad)).normalize();
+
+                clearLaunchLine();
+                const launchLineLen = shot.isRush ? (activeTargetDistCm + BALL_R * 2) : shot.visTotalDistCm;
+                const launchEnd = targetStartPos.clone().addScaledVector(launchDir, launchLineLen);
+                launchLineMesh = createDashedLineMesh(targetStartPos, launchEnd, 0xef4444, 0.32, 7.0, 4.5, 0.85);
+                scene.add(launchLineMesh);
+
+                addressBall.visible = false;
+                rollingBall.position.copy(ballStartCenter);
+                rollingBall.visible = true;
+                targetBall.position.copy(targetHomePos);
+                targetBall.visible = true;
+
+                const stopTimeSec = shot.rollStopTimeSec || (shot.isHit ? 2.65 : 2.45);
+                const initialSpeed = (2.0 * shot.visTotalDistCm) / stopTimeSec;
+                const decel = Math.max(85.0, initialSpeed / stopTimeSec);
+
+                ballAnimState = {
+                    shot,
+                    launchDir,
+                    totalDistCm: shot.visTotalDistCm,
+                    stopTimeSec,
+                    initialSpeed,
+                    decel,
+                    elapsedSec: 0,
+                    collided: false,
+                    passedMiss: false,
+                    stopped: false,
+                    redDir: launchDir.clone(),
+                    redSpeed: initialSpeed,
+                    blueDir: new THREE_NS.Vector3(0, 0, 1),
+                    blueSpeed: 0
+                };
+            }
+
+            function stepDemoBallRoll(dt) {
+                if (!ballAnimState) return;
+                const st = ballAnimState;
+
+                if (!st.collided && !st.stopped) {
+                    const prevElapsed = st.elapsedSec;
+                    const prevPos = rollingBall.position.clone();
+                    st.elapsedSec += dt;
+                    const u = Math.min(1.0, st.elapsedSec / st.stopTimeSec);
+                    const traveled = st.totalDistCm * (2.0 * u - u * u);
+                    const newPos = ballStartCenter.clone().addScaledVector(st.launchDir, traveled);
+                    rollingBall.position.copy(newPos);
+
+                    const tHit = findFirstBallContactT(prevPos, newPos, targetBall.position, 9.2);
+                    if (tHit >= 0) {
+                        const hitPos = prevPos.clone().lerp(newPos, tHit);
+                        hitPos.y = BALL_R;
+                        rollingBall.position.copy(hitPos);
+
+                        const normal = new THREE_NS.Vector3(
+                            targetBall.position.x - hitPos.x,
+                            0,
+                            targetBall.position.z - hitPos.z
+                        );
+                        if (normal.lengthSq() < 1e-6) normal.copy(st.launchDir);
+                        normal.y = 0;
+                        normal.normalize();
+
+                        const uHit = Math.min(1.0, (prevElapsed + tHit * dt) / st.stopTimeSec);
+                        const vImpact = Math.max(120.0, st.initialSpeed * (1.0 - uHit));
+                        const vIn = st.launchDir.clone().multiplyScalar(vImpact);
+                        vIn.y = 0;
+                        const vNormal = Math.max(0, vIn.dot(normal));
+                        const vTangent = vIn.clone().addScaledVector(normal, -vNormal);
+
+                        // Composite croquet ball collision: blue takes ~88% normal; red keeps tangent + ~18% topspin follow
+                        const blueVel = normal.clone().multiplyScalar(0.88 * vNormal);
+                        const redVel = vTangent.clone().addScaledVector(normal, 0.18 * vNormal);
+
+                        st.blueSpeed = blueVel.length();
+                        st.blueDir = st.blueSpeed > 1e-4 ? blueVel.clone().divideScalar(st.blueSpeed) : normal.clone();
+                        st.redSpeed = redVel.length();
+                        st.redDir = st.redSpeed > 1e-4 ? redVel.clone().divideScalar(st.redSpeed) : st.launchDir.clone();
+                        st.collided = true;
+
+                        const contactMid = hitPos.clone().lerp(targetBall.position, 0.5);
+                        collisionRing.position.set(contactMid.x, 0.25, contactMid.z);
+                        collisionRing.scale.setScalar(1.0);
+                        collisionRing.material.opacity = 0.92;
+                        collisionRingTimer = 0.85;
+
+                        phasePill.innerText = st.shot.isRush ? '● RUSH SENT 10M' : '● ROQUET COLLISION';
+                        phasePill.className = 'demo-phase-pill phase-impact';
+
+                        const remDt = Math.max(0, (1.0 - tHit) * dt);
+                        if (remDt > 0) {
+                            st.redSpeed = advanceRollingBall(rollingBall, st.redDir, st.redSpeed, st.decel, remDt);
+                            st.blueSpeed = advanceRollingBall(targetBall, st.blueDir, st.blueSpeed, st.decel, remDt);
+                        }
+                    } else if (!st.shot.isHit && !st.passedMiss && newPos.z >= activeTargetZ + 6) {
+                        st.passedMiss = true;
+                        phasePill.innerText = '● MISSED RIGHT';
+                        phasePill.className = 'demo-phase-pill phase-swing';
+                    }
+
+                    if (!st.collided && u >= 1.0) {
+                        st.stopped = true;
+                    }
+                } else if (st.collided && !st.stopped) {
+                    st.redSpeed = advanceRollingBall(rollingBall, st.redDir, st.redSpeed, st.decel, dt);
+                    st.blueSpeed = advanceRollingBall(targetBall, st.blueDir, st.blueSpeed, st.decel, dt);
+                    if (st.redSpeed <= 0.01 && st.blueSpeed <= 0.01) {
+                        st.stopped = true;
+                    }
                 }
             }
-
-            // --- ANIMATION CYCLE TIMELINE (seconds) ---
-            const T_BACK_START = 0.65;
-            const T_DOWN_START = 1.55;
-            const T_IMPACT = 2.05;
-            const T_FOLLOW_END = 2.68;
-            const T_CYCLE_END = 5.75;
 
             let cycleElapsed = 0;
             let isPaused = false;
             let isVisible = true;
             let lastTime = performance.now();
-            let backPtsCount = 0;
-            let fwdPtsCount = 0;
-            let hitBurstSpawned = false;
-            let droneBallX = 0;
-            let droneBallZ = BALL_START_Z;
-
-            function getFaceWorldPos(pitchX, yawY, offsetX) {
-                const q = new THREE_NS.Quaternion().setFromEuler(new THREE_NS.Euler(pitchX, yawY, 0, 'YXZ'));
-                return new THREE_NS.Vector3(0, -PENDULUM_R, HALF_LEN)
-                    .applyQuaternion(q)
-                    .add(new THREE_NS.Vector3(offsetX, PIVOT_Y, 0));
-            }
-
-            function appendArcPt(arr, geo, count, vec) {
-                if (count >= MAX_ARC_PTS) return count;
-                arr[count * 3] = vec.x;
-                arr[count * 3 + 1] = vec.y;
-                arr[count * 3 + 2] = vec.z;
-                geo.attributes.position.needsUpdate = true;
-                geo.setDrawRange(0, count + 1);
-                return count + 1;
-            }
+            let impactPoseCache = null;
+            let followEndPoseCache = null;
 
             function selectShot(idx, resetClock = true) {
                 activeShotIdx = idx % SHOTS.length;
@@ -1236,18 +1909,35 @@
                 const shot = SHOTS[activeShotIdx];
                 if (resetClock) {
                     cycleElapsed = 0;
-                    backPtsCount = 0;
-                    fwdPtsCount = 0;
-                    hitBurstSpawned = false;
-                    droneBallX = 0;
-                    droneBallZ = BALL_START_Z;
-                    backArcGeo.setDrawRange(0, 0);
-                    fwdArcGeo.setDrawRange(0, 0);
+                    ballAnimState = null;
+                    collisionRingTimer = 0;
+                    collisionRing.material.opacity = 0;
+                    clearLaunchLine();
+
+                    activeTargetDistCm = shot.visTargetDistCm || 500.0;
+                    activeTargetZ = BALL_START_Z + activeTargetDistCm;
+                    targetHomePos.set(0, BALL_R, activeTargetZ);
+                    rebuildTargetLine(activeTargetZ);
+
+                    addressBall.visible = true;
+                    addressBallMat.opacity = 0.55;
                     rollingBall.visible = false;
+                    rollingBall.position.copy(ballStartCenter);
                     targetBall.visible = true;
-                    launchLine.visible = false;
-                    impactFlash.material.opacity = 0;
-                    clearParticles();
+                    targetBall.position.copy(targetHomePos);
+
+                    impactDot.material.opacity = 0;
+                    impactDot.scale.setScalar(1);
+                    faceImpactRing.material.opacity = 0;
+
+                    pivotGroup.position.set(0, PIVOT_Y, 0);
+                    pivotGroup.rotation.set(0, 0, 0, 'YXZ');
+
+                    impactPoseCache = evaluateShotPose(shot, T_IMPACT);
+                    followEndPoseCache = evaluateShotPose(shot, T_FOLLOW_END);
+
+                    buildShotTracesAndTwistRibbon(shot);
+                    updateTraceDrawProgress(0);
                     resetMetricsCard(shot);
                 }
             }
@@ -1260,6 +1950,13 @@
                     document.getElementById('demoPauseBtn').innerText = '⏸ Pause';
                     selectShot(Number(btn.dataset.shot), true);
                 });
+            });
+
+            document.getElementById('demoRibbonBtn')?.addEventListener('click', () => {
+                showTwistRibbon = !showTwistRibbon;
+                twistRibbonMesh.visible = showTwistRibbon;
+                const ribBtn = document.getElementById('demoRibbonBtn');
+                if (ribBtn) ribBtn.classList.toggle('active', showTwistRibbon);
             });
 
             document.getElementById('demoDroneBtn')?.addEventListener('click', () => {
@@ -1277,7 +1974,6 @@
                 selectShot(activeShotIdx, true);
             });
 
-            // Pause GPU work when hero scrolls off screen
             if ('IntersectionObserver' in window) {
                 const observer = new IntersectionObserver(entries => {
                     isVisible = entries[0]?.isIntersecting ?? true;
@@ -1295,16 +1991,6 @@
                 }
             });
 
-            function easeInOutSine(x) {
-                return -(Math.cos(Math.PI * x) - 1) / 2;
-            }
-            function easeInQuad(x) {
-                return x * x;
-            }
-            function easeOutCubic(x) {
-                return 1 - Math.pow(1 - x, 3);
-            }
-
             function animate(now) {
                 requestAnimationFrame(animate);
                 const dt = Math.min(0.05, Math.max(0.001, (now - lastTime) / 1000));
@@ -1315,128 +2001,148 @@
 
                 if (!isPaused) {
                     cycleElapsed += dt;
-                    if (cycleElapsed >= T_CYCLE_END) {
+                    const curShotTiming = SHOTS[activeShotIdx];
+                    const shotFaceReturnT = curShotTiming.faceReturnT || T_FACE_RETURN;
+                    const shotFaceSettledT = shotFaceReturnT + 0.60;
+                    const shotCycleEndT = curShotTiming.cycleEndT || T_CYCLE_END;
+                    if (cycleElapsed >= shotCycleEndT) {
                         selectShot((activeShotIdx + 1) % SHOTS.length, true);
                     }
 
                     const shot = SHOTS[activeShotIdx];
-                    const visualYaw = THREE_NS.MathUtils.degToRad(shot.faceDeg * 3.5);
-                    const visualOffsetX = shot.offDir === 'R' ? 1.4 : (shot.offDir === 'L' ? -1.4 : 0);
+                    const faceReturnT = shot.faceReturnT || T_FACE_RETURN;
+                    const faceSettledT = faceReturnT + 0.60;
+                    const cycleEndT = shot.cycleEndT || T_CYCLE_END;
 
-                    let pitchX = 0;
-                    let yawY = 0;
-                    let curOffsetX = 0;
+                    if (cycleElapsed < faceReturnT) {
+                        const pose = evaluateShotPose(shot, Math.min(cycleElapsed, T_FOLLOW_END));
 
-                    if (cycleElapsed < T_BACK_START) {
-                        phasePill.innerText = '● ADDRESSING BALL';
-                        phasePill.className = 'demo-phase-pill';
-                        pitchX = 0;
-                        yawY = 0;
-                    } else if (cycleElapsed < T_DOWN_START) {
-                        phasePill.innerText = '● BACKSWING';
-                        phasePill.className = 'demo-phase-pill phase-swing';
-                        const u = (cycleElapsed - T_BACK_START) / (T_DOWN_START - T_BACK_START);
-                        pitchX = shot.backAngleRad * easeInOutSine(u);
-                        yawY = visualYaw * 0.4 * u;
-                        curOffsetX = visualOffsetX * u;
-                        backPtsCount = appendArcPt(backArcPositions, backArcGeo, backPtsCount, getFaceWorldPos(pitchX, yawY, curOffsetX));
-                    } else if (cycleElapsed < T_IMPACT) {
-                        phasePill.innerText = '● DOWNSWING';
-                        phasePill.className = 'demo-phase-pill phase-swing';
-                        const u = (cycleElapsed - T_DOWN_START) / (T_IMPACT - T_DOWN_START);
-                        pitchX = shot.backAngleRad * (1 - easeInQuad(u));
-                        yawY = visualYaw * (0.4 + 0.6 * u);
-                        curOffsetX = visualOffsetX;
-                        fwdPtsCount = appendArcPt(fwdArcPositions, fwdArcGeo, fwdPtsCount, getFaceWorldPos(pitchX, yawY, curOffsetX));
+                        if (cycleElapsed < T_ADDR_END) {
+                            phasePill.innerText = '● ADDRESSING BALL';
+                            phasePill.className = 'demo-phase-pill';
+                        } else if (cycleElapsed < CAST_SEGMENTS[0].fwdEnd) {
+                            phasePill.innerText = '● CAST 1 / 3';
+                            phasePill.className = 'demo-phase-pill phase-swing';
+                        } else if (cycleElapsed < CAST_SEGMENTS[1].fwdEnd) {
+                            phasePill.innerText = '● CAST 2 / 3';
+                            phasePill.className = 'demo-phase-pill phase-swing';
+                        } else if (cycleElapsed < CAST_SEGMENTS[2].fwdEnd) {
+                            phasePill.innerText = '● CAST 3 / 3';
+                            phasePill.className = 'demo-phase-pill phase-swing';
+                        } else if (cycleElapsed < T_IMPACT) {
+                            phasePill.innerText = '● STRIKE SWING';
+                            phasePill.className = 'demo-phase-pill phase-swing';
+                        } else {
+                            if (!metricsFilledForCycle) {
+                                phasePill.innerText = '● IMPACT CAPTURED';
+                                phasePill.className = 'demo-phase-pill phase-impact';
+                                animateMetricsFill(shot);
+                                startDemoBallRoll(shot);
+                            }
+
+                            const postT = cycleElapsed - T_IMPACT;
+                            impactDot.position.set(0, HEAD_Y, HALF_LEN + 0.06);
+                            impactDot.material.opacity = postT < 0.35 ? 1.0 : 0.90;
+                            impactDot.scale.setScalar(postT < 0.25 ? (1.0 + postT * 1.5) : 1.0);
+                            faceImpactRing.material.opacity = 0;
+
+                            stepDemoBallRoll(dt);
+                        }
+
+                        pivotGroup.position.set(pose.offsetX, PIVOT_Y, pose.offsetZ);
+                        pivotGroup.quaternion.copy(pose.q);
+                        updateTraceDrawProgress(cycleElapsed);
                     } else {
-                        if (!metricsFilledForCycle) {
-                            phasePill.innerText = '● IMPACT CAPTURED';
-                            phasePill.className = 'demo-phase-pill phase-impact';
-                            animateMetricsFill(shot);
+                        // Phase: Return mallet smoothly to exact impact pose & zoom tightly onto the 60mm striking face
+                        const retU = Math.min(1, (cycleElapsed - faceReturnT) / (faceSettledT - faceReturnT));
+                        const eRet = easeInOutSine(retU);
 
-                            const visLaunchRad = THREE_NS.MathUtils.degToRad(shot.isHit ? shot.launchDeg * 2.0 : shot.launchDeg * 8.5);
-                            const dir = new THREE_NS.Vector3(Math.sin(visLaunchRad), 0, Math.cos(visLaunchRad));
-                            const endPt = new THREE_NS.Vector3(0, BALL_R, BALL_START_Z).addScaledVector(dir, 102);
-                            launchLine.geometry.setFromPoints([new THREE_NS.Vector3(0, BALL_R, BALL_START_Z), endPt]);
-                            launchLine.computeLineDistances();
-                            launchLine.visible = true;
-                        }
+                        const qRewind = followEndPoseCache.q.clone().slerp(impactPoseCache.q, eRet);
+                        const xRewind = followEndPoseCache.offsetX + (impactPoseCache.offsetX - followEndPoseCache.offsetX) * eRet;
+                        const zRewind = followEndPoseCache.offsetZ + (impactPoseCache.offsetZ - followEndPoseCache.offsetZ) * eRet;
+                        pivotGroup.position.set(xRewind, PIVOT_Y, zRewind);
+                        pivotGroup.quaternion.copy(qRewind);
 
-                        const postT = cycleElapsed - T_IMPACT;
-                        const followU = Math.min(1, postT / (T_FOLLOW_END - T_IMPACT));
-                        pitchX = shot.followAngleRad * easeOutCubic(followU);
-                        const recoilYaw = THREE_NS.MathUtils.degToRad(shot.deflDeg * 4.0) * easeOutCubic(followU);
-                        yawY = visualYaw + recoilYaw;
-                        curOffsetX = visualOffsetX;
+                        updateTraceDrawProgress(T_FOLLOW_END);
 
-                        if (followU < 0.99) {
-                            fwdPtsCount = appendArcPt(fwdArcPositions, fwdArcGeo, fwdPtsCount, getFaceWorldPos(pitchX, yawY, curOffsetX));
-                        }
+                        // Subtle translucent wireframe ball so you see the ball silhouette AND exact contact on the face
+                        addressBall.visible = true;
+                        addressBallMat.opacity = 0.28;
+                        impactDot.position.set(0, HEAD_Y, HALF_LEN + 0.06);
+                        impactDot.material.opacity = 1.0;
+                        impactDot.scale.setScalar(1.0);
 
-                        impactFlash.position.set(curOffsetX * 0.5, HEAD_Y, HALF_LEN);
-                        impactFlash.material.opacity = Math.max(0, 1 - postT * 3.0);
-                        impactFlash.scale.setScalar(1 + postT * 2.5);
+                        faceImpactRing.position.set(0, HEAD_Y, HALF_LEN + 0.12);
+                        faceImpactRing.quaternion.copy(impactPoseCache.q);
+                        faceImpactRing.material.opacity = 0.92 * eRet;
+                        const pulse = 1.0 + 0.14 * Math.sin((cycleElapsed - faceReturnT) * 6.0);
+                        faceImpactRing.scale.setScalar(pulse);
 
-                        const rollDur = 1.45;
-                        const rollU = Math.min(1, postT / rollDur);
-                        const distTraveled = (shot.isHit ? 88 : 102) * (2 * rollU - rollU * rollU);
-                        const visLaunchRad = THREE_NS.MathUtils.degToRad(shot.isHit ? shot.launchDeg * 2.0 : shot.launchDeg * 8.5);
-                        const bx = Math.sin(visLaunchRad) * distTraveled;
-                        const bz = BALL_START_Z + Math.cos(visLaunchRad) * distTraveled;
-
-                        if (shot.isHit && distTraveled >= 80 && !hitBurstSpawned) {
-                            hitBurstSpawned = true;
-                            rollingBall.visible = false;
-                            targetBall.visible = false;
-                            droneBallX = 0;
-                            droneBallZ = TARGET_VISUAL_Z;
-                            spawnHitBurst(new THREE_NS.Vector3(0, BALL_R, TARGET_VISUAL_Z));
-                        } else if (!hitBurstSpawned) {
-                            rollingBall.visible = true;
-                            rollingBall.position.set(bx, BALL_R, bz);
-                            droneBallX = bx;
-                            droneBallZ = bz;
-                        }
+                        phasePill.innerText = shot.isHit
+                            ? '● FACE IMPACT · CENTRE'
+                            : '● FACE IMPACT · 6MM RIGHT';
+                        phasePill.className = 'demo-phase-pill phase-impact';
                     }
 
-                    pivotGroup.position.set(curOffsetX, PIVOT_Y, 0);
-                    pivotGroup.rotation.set(pitchX, yawY, 0, 'YXZ');
+                    if (collisionRingTimer > 0) {
+                        collisionRingTimer = Math.max(0, collisionRingTimer - dt);
+                        const progress = 1 - (collisionRingTimer / 0.85);
+                        collisionRing.scale.setScalar(1 + progress * 4.0);
+                        collisionRing.material.opacity = Math.max(0, 0.92 * (1 - progress));
+                    }
 
+                    // Cinematic Drone Camera:
+                    // 1) Wide angled view framing the entire 1.6m+ backswing & follow-through across all 3 casts + strike
+                    // 2) Smoothly chases the red ball across the full 5.0m lawn & widens to frame angled roquet separation
+                    // 3) Glides back and zooms right in on the 60mm mallet face to inspect exact 0mm vs 6mm right contact
                     if (isDroneView) {
-                        if (cycleElapsed < T_DOWN_START) {
-                            const u = Math.max(0, (cycleElapsed - T_BACK_START) / (T_DOWN_START - T_BACK_START));
-                            droneCamPos.set(22 - 8 * u, 44, -46);
-                            droneCamTarget.set(0, 10, 32);
-                        } else if (cycleElapsed < T_IMPACT + 0.25) {
-                            droneCamPos.set(16, 58, -16);
-                            droneCamTarget.set(0, 6, 36);
-                        } else {
-                            const trackZ = Math.min(TARGET_VISUAL_Z, droneBallZ);
-                            droneCamPos.set(droneBallX * 0.45 + 14, 62, trackZ - 48);
-                            droneCamTarget.set(droneBallX * 0.35, 5, Math.min(TARGET_VISUAL_Z + 4, trackZ + 18));
+                        if (cycleElapsed < T_STRIKE_BACK_START) {
+                            const u = Math.max(0, (cycleElapsed - T_ADDR_END) / (T_STRIKE_BACK_START - T_ADDR_END));
+                            droneCamPos.set(152 - 14 * u, 84 + 4 * u, -78 - 10 * u);
+                            droneCamTarget.set(0, 32, 16);
+                        } else if (cycleElapsed < T_IMPACT + (shot.isRush ? 0.30 : 0.55)) {
+                            droneCamPos.set(126, 78, -82);
+                            droneCamTarget.set(0, 26, shot.isRush ? 55 : 36);
+                        } else if (cycleElapsed < faceReturnT && ballAnimState) {
+                            const fwd = (shot.isRush && ballAnimState.collided) ? ballAnimState.blueDir : ballAnimState.launchDir;
+                            let focusPos = rollingBall.position.clone();
+                            let backDist = 60.0;
+                            let height = 34.0;
+                            let lookAhead = 65.0;
+
+                            if (ballAnimState.collided) {
+                                const sep = rollingBall.position.distanceTo(targetBall.position);
+                                if (shot.isRush) {
+                                    // Track the rushed blue object ball surging 10m down the lawn
+                                    const blueBias = Math.min(0.92, 0.55 + sep / 420.0);
+                                    focusPos = rollingBall.position.clone().lerp(targetBall.position, blueBias);
+                                    backDist = 85.0 + Math.min(110.0, sep * 0.14);
+                                    height = 44.0 + Math.min(48.0, sep * 0.06);
+                                    lookAhead = 55.0;
+                                } else {
+                                    focusPos = rollingBall.position.clone().lerp(targetBall.position, 0.5);
+                                    backDist = 68.0 + Math.min(180.0, sep * 0.70);
+                                    height = 38.0 + Math.min(115.0, sep * 0.45);
+                                    lookAhead = 14.0;
+                                }
+                            }
+                            droneCamPos.copy(focusPos)
+                                .addScaledVector(fwd, -backDist)
+                                .add(new THREE_NS.Vector3(shot.isRush ? 24 : 14, height, 0));
+                            droneCamTarget.copy(focusPos)
+                                .addScaledVector(fwd, lookAhead)
+                                .add(new THREE_NS.Vector3(0, 3, 0));
+                        } else if (cycleElapsed >= faceReturnT) {
+                            // Tight front-3/4 close-up (~15cm away) so the 60mm mallet face fills ~45% of the viewport
+                            const zoomU = Math.min(1, (cycleElapsed - faceReturnT) / (cycleEndT - faceReturnT));
+                            const sweepX = 5.2 - 3.6 * zoomU;
+                            droneCamPos.set(sweepX, HEAD_Y + 3.0, HALF_LEN + 15.5);
+                            droneCamTarget.set(impactPoseCache.offsetX * 0.5, HEAD_Y + 0.1, HALF_LEN);
                         }
-                        const dk = 1 - Math.exp(-4.2 * dt);
+                        const camLerpRate = cycleElapsed >= faceReturnT ? 4.2 : 4.4;
+                        const dk = 1 - Math.exp(-camLerpRate * dt);
                         camera.position.lerp(droneCamPos, dk);
                         controls.target.lerp(droneCamTarget, dk);
-                    }
-
-                    for (let i = particles.length - 1; i >= 0; i--) {
-                        const p = particles[i];
-                        p.life -= dt * 1.1;
-                        if (p.life <= 0) {
-                            scene.remove(p.mesh);
-                            p.mesh.geometry.dispose();
-                            p.mesh.material.dispose();
-                            particles.splice(i, 1);
-                            continue;
-                        }
-                        p.vel.y -= 120 * dt;
-                        p.mesh.position.addScaledVector(p.vel, dt);
-                        if (p.mesh.position.y < 0.8) {
-                            p.mesh.position.y = 0.8;
-                            p.vel.y = Math.abs(p.vel.y) * 0.4;
-                        }
-                        p.mesh.material.opacity = Math.max(0, p.life);
                     }
                 }
 
@@ -1456,93 +2162,134 @@
 
             requestAnimationFrame(animate);
 
-            // --- CONTACT FORM SUBMISSION (Supabase) ---
+            // --- CONTACT FORM MODE & SUBMISSION (Supabase) ---
             const contactForm = document.getElementById('contactForm');
+            const contactTypeEl = document.getElementById('contactType');
+            const contactMalletEl = document.getElementById('contactMallet');
+            const contactMessageEl = document.getElementById('contactMessage');
+            const contactMessageLabel = document.getElementById('contactMessageLabel');
+            const contactSubmitBtn = document.getElementById('contactSubmitBtn');
+
+            function updateContactFormMode() {
+                if (!contactTypeEl || !contactMessageEl) return;
+                const isPreOrder = contactTypeEl.value === 'player';
+                contactMessageEl.required = !isPreOrder;
+                if (contactMessageLabel) {
+                    contactMessageLabel.innerHTML = isPreOrder
+                        ? 'Message <span class="text-muted" style="font-weight: 400; text-transform: none;">(Optional)</span>'
+                        : 'Message';
+                }
+                if (contactSubmitBtn && !contactSubmitBtn.disabled) {
+                    contactSubmitBtn.innerText = isPreOrder ? 'JOIN PRE-ORDER LIST' : 'SEND MESSAGE';
+                }
+                if (isPreOrder && !contactMessageEl.value.trim()) {
+                    contactMessageEl.placeholder = 'Any questions about pre-orders, fitting kits, or your club (optional)...';
+                }
+            }
+
+            contactTypeEl?.addEventListener('change', updateContactFormMode);
+            updateContactFormMode();
+
             if (contactForm && sb) {
                 contactForm.addEventListener('submit', async (e) => {
                     e.preventDefault();
                     const hp = document.getElementById('contactCompanyHp')?.value;
                     if (hp) return; // Ignore bots
 
-                    const btn = document.getElementById('contactSubmitBtn');
+                    const btn = contactSubmitBtn;
                     const statusEl = document.getElementById('contactStatus');
                     const name = document.getElementById('contactName').value.trim();
                     const email = document.getElementById('contactEmail').value.trim();
-                    const inquiryType = document.getElementById('contactType').value;
-                    const message = document.getElementById('contactMessage').value.trim();
+                    const inquiryType = contactTypeEl.value;
+                    const mallet = contactMalletEl ? contactMalletEl.value.trim() : '';
+                    const rawMessage = contactMessageEl.value.trim();
+                    const isPreOrder = inquiryType === 'player';
 
-                    if (!name || !email || !message) {
+                    if (!name || !email || (!isPreOrder && !rawMessage)) {
                         statusEl.className = 'contact-status text-danger';
-                        statusEl.innerText = 'Please complete your name, email, and message.';
+                        statusEl.innerText = isPreOrder
+                            ? 'Please enter your name and email address.'
+                            : 'Please complete your name, email, and message.';
                         return;
                     }
 
+                    let finalMessage = rawMessage;
+                    if (mallet && rawMessage) {
+                        finalMessage = `Mallet: ${mallet}
+
+${rawMessage}`;
+                    } else if (mallet) {
+                        finalMessage = `Mallet: ${mallet} — January 2027 pre-order & launch updates.`;
+                    } else if (!rawMessage) {
+                        finalMessage = 'January 2027 pre-order & launch updates request.';
+                    }
+
                     btn.disabled = true;
-                    btn.innerText = 'SENDING...';
+                    btn.innerText = isPreOrder ? 'JOINING...' : 'SENDING...';
                     statusEl.className = 'contact-status text-muted';
-                    statusEl.innerText = 'Sending message...';
+                    statusEl.innerText = isPreOrder ? 'Saving your spot...' : 'Sending message...';
 
                     try {
                         const { error } = await sb.from('contact_inquiries').insert([{
                             name,
                             email,
                             inquiry_type: inquiryType,
-                            message
+                            message: finalMessage
                         }]);
 
                         if (error) throw error;
 
                         contactForm.reset();
+                        updateContactFormMode();
                         statusEl.className = 'contact-status text-success';
-                        statusEl.innerText = 'Thanks — your message has been received. We will get back to you shortly.';
+                        statusEl.innerText = isPreOrder
+                            ? "You're on the January 2027 pre-order list — we will email you as soon as pre-orders open."
+                            : 'Thanks — your message has been received. We will get back to you shortly.';
                     } catch (err) {
                         console.error('Contact submit error:', err);
                         statusEl.className = 'contact-status text-danger';
                         statusEl.innerText = 'Could not send right now. Please email info@leveledge.ai directly.';
                     } finally {
                         btn.disabled = false;
-                        btn.innerText = 'SEND MESSAGE';
+                        updateContactFormMode();
                     }
                 });
             }
 
             window.prefillMalletInquiry = function () {
-                const typeSelect = document.getElementById('contactType');
-                const msgBox = document.getElementById('contactMessage');
-                if (typeSelect) typeSelect.value = 'player';
-                if (msgBox) {
-                    if (!msgBox.value.trim()) {
-                        msgBox.placeholder = 'Tell us which mallet brand/model you play with, and whether you are interested in the LevelEdge Arrow, fitting kits, or the matched-weight Counterbalance Arrow...';
-                    }
-                    setTimeout(() => msgBox.focus(), 350);
+                if (contactTypeEl) contactTypeEl.value = 'player';
+                updateContactFormMode();
+                const nameInput = document.getElementById('contactName');
+                if (nameInput && !nameInput.value.trim()) {
+                    setTimeout(() => nameInput.focus(), 350);
+                } else if (contactMalletEl) {
+                    setTimeout(() => contactMalletEl.focus(), 350);
                 }
             };
             window.prefillBetaApplication = function () {
-                const typeSelect = document.getElementById('contactType');
-                const msgBox = document.getElementById('contactMessage');
-                if (typeSelect) typeSelect.value = 'beta';
-                if (msgBox) {
-                    if (!msgBox.value.trim()) {
-                        msgBox.placeholder = 'Apply for the Beta Programme wait list — tell us your discipline (AC/GC), club, handicap, and what mallet you currently play...';
+                if (contactTypeEl) contactTypeEl.value = 'beta';
+                updateContactFormMode();
+                if (contactMessageEl) {
+                    if (!contactMessageEl.value.trim()) {
+                        contactMessageEl.placeholder = 'Apply for the Beta Programme wait list — tell us your discipline (AC/GC), club, handicap, and what mallet you currently play...';
                     }
-                    setTimeout(() => msgBox.focus(), 350);
+                    setTimeout(() => contactMessageEl.focus(), 350);
                 }
             };
 
-            // Pre-select inquiry type when arriving from how-it-works.html links
+            // Pre-select enquiry type when arriving from how-it-works.html links
             const urlParams = new URLSearchParams(window.location.search);
             const inquiryParam = urlParams.get('inquiry');
             if (inquiryParam) {
-                const typeSelect = document.getElementById('contactType');
-                const msgBox = document.getElementById('contactMessage');
                 if (inquiryParam === 'beta') {
                     window.prefillBetaApplication();
                 } else if (inquiryParam === 'player') {
                     window.prefillMalletInquiry();
-                } else if (inquiryParam === 'manufacturer' && typeSelect) {
-                    typeSelect.value = 'manufacturer';
-                    if (msgBox && !msgBox.value.trim()) {
-                        msgBox.placeholder = 'Tell us about your mallet range and how you would like to explore factory-integrated LevelEdge AI mallets...';
+                } else if (inquiryParam === 'manufacturer' && contactTypeEl) {
+                    contactTypeEl.value = 'manufacturer';
+                    updateContactFormMode();
+                    if (contactMessageEl && !contactMessageEl.value.trim()) {
+                        contactMessageEl.placeholder = 'Tell us about your mallet range and how you would like to explore factory-integrated LevelEdge AI mallets...';
                     }
                 }
             }
