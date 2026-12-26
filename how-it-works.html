@@ -39,7 +39,7 @@
                 <span class="live-dot"></span>
                 <span>Live Matches</span>
             </a>
-            <a href="app.html" class="nav-pill nav-pill-primary" title="Sign in to My Arrow">
+            <a id="navAppAuthLink" href="app.html" class="nav-pill nav-pill-primary" title="Sign in to My Arrow">
                 <span>Sign In</span>
             </a>
             <button id="mobileMenuBtn" class="icon-btn nav-hamburger" type="button" title="Open Menu" aria-label="Open navigation menu" aria-expanded="false" aria-controls="mobileDrawer">
@@ -76,7 +76,7 @@
                 <span class="live-dot"></span>
                 Watch a Live Match
             </a>
-            <a href="app.html" class="cta-btn cta-secondary" style="width: 100%; box-sizing: border-box;">Player Sign In →</a>
+            <a id="mobileAppAuthLink" href="app.html" class="cta-btn cta-secondary" style="width: 100%; box-sizing: border-box;">Player Sign In →</a>
             <button id="mobileThemeToggleBtn" class="cta-btn cta-secondary" style="width: 100%; box-sizing: border-box; cursor: pointer;" type="button">🌙 Switch to Dark Mode</button>
         </div>
     </aside>
@@ -100,7 +100,7 @@
             <div class="spec-strip">
                 <div class="spec-item">
                     <span class="spec-num">0.1°</span>
-                    <span class="spec-lbl">Face, path &amp; launch resolution</span>
+                    <span class="spec-lbl">Face, twist &amp; launch resolution</span>
                 </div>
                 <div class="spec-item">
                     <span class="spec-num">~2 ms</span>
@@ -184,7 +184,7 @@
                         <span class="feature-tag">Performance Trends &amp; Nathaniel AI</span>
                         <h3>Croquet-Native Biomechanics</h3>
                         <p>
-                            Track your 80% Max Reliable Distance (MRD), launch bias, grip stability (°/mm deflection), face angle, swing path, strike angle, shaft lean, pendulum purity, and late-match fatigue. Ask Nathaniel AI for focused post-session or post-match debriefs backed by your exact numbers.
+                            Track your 80% Max Reliable Distance (MRD), launch bias, sweet-spot accuracy, collision deflection, face angle, downswing twist, strike angle, shaft lean, pendulum purity, and late-match fatigue. Ask Nathaniel AI for focused post-session or post-match debriefs backed by your exact numbers.
                         </p>
                     </div>
                 </div>
@@ -212,8 +212,8 @@
                         <div class="text-muted" style="font-size: 0.82rem; line-height: 1.5;">The furthest distance at which your face angle and impact twist reliably hit a roquet 8 times out of 10.</div>
                     </div>
                     <div>
-                        <div class="font-bold" style="font-size: 0.88rem; color: var(--text-main); margin-bottom: 3px;">Deflection &amp; Grip Stability</div>
-                        <div class="text-muted" style="font-size: 0.82rem; line-height: 1.5;">How much the mallet head twists during ball contact (°/mm off-centre), revealing whether grip tension is holding steady.</div>
+                        <div class="font-bold" style="font-size: 0.88rem; color: var(--text-main); margin-bottom: 3px;">Off-Centre Impact &amp; Deflection</div>
+                        <div class="text-muted" style="font-size: 0.82rem; line-height: 1.5;">How far off-centre you struck the mallet face (mm L/R) and how many degrees the head twisted during ball contact.</div>
                     </div>
                     <div>
                         <div class="font-bold" style="font-size: 0.88rem; color: var(--text-main); margin-bottom: 3px;">Strike Angle &amp; Shaft Lean</div>
@@ -455,6 +455,32 @@
 
             function isSpectatorAccount(user) {
                 return user?.user_metadata?.account_type === 'spectator';
+            }
+
+            const navAppAuthLink = document.getElementById('navAppAuthLink');
+            const mobileAppAuthLink = document.getElementById('mobileAppAuthLink');
+
+            function syncSignedInUI(session) {
+                const isPlayer = Boolean(session && !isSpectatorAccount(session.user));
+                if (navAppAuthLink) {
+                    navAppAuthLink.title = isPlayer ? 'Open My Arrow' : 'Sign in to My Arrow';
+                    const span = navAppAuthLink.querySelector('span');
+                    if (span) span.innerText = isPlayer ? 'My Arrow' : 'Sign In';
+                }
+                if (mobileAppAuthLink) {
+                    mobileAppAuthLink.innerText = isPlayer ? 'Open My Arrow →' : 'Player Sign In →';
+                }
+            }
+
+            if (sb) {
+                const refreshSpecsAuthUI = () => {
+                    sb.auth.getSession()
+                        .then(({ data: { session } }) => syncSignedInUI(session))
+                        .catch(() => syncSignedInUI(null));
+                };
+                refreshSpecsAuthUI();
+                sb.auth.onAuthStateChange((_event, session) => syncSignedInUI(session));
+                window.addEventListener('pageshow', refreshSpecsAuthUI);
             }
 
             function openAuthModal(dest, noticeMsg = '') {

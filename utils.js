@@ -25,16 +25,16 @@ export function formatOffset(val) {
 
 export function buildCastRowHTML(c, castIndex, swingIndex, isCloud = false) {
     let f2t = c.planeTwist !== undefined ? c.planeTwist : c.faceAngle; 
-    let pathDeg = (c.pathAngleRads || 0) * (180 / Math.PI);
-    let f2p = f2t - pathDeg; 
+    let dsTwist = c.downswingTwistDeg ?? c.faceToPathDeg ?? null;
     
     let arcStr = c.backArc ? `Arc: ${Math.round(c.backArc)}cm` : `Arc: --`;
     let upTimeStr = c.backswingTime ? `Up: ${c.backswingTime}ms` : `Up: --`;
 
     let rF2t = Math.round(f2t || 0);
-    let rF2p = Math.round(f2p || 0);
     let f2tStr = `${rF2t > 0 ? '+' : ''}${rF2t}°`;
-    let f2pStr = `${rF2p > 0 ? '+' : ''}${rF2p}°`;
+    let f2pStr = (dsTwist !== null && dsTwist !== undefined && !isNaN(dsTwist))
+        ? (() => { let r = Math.round(Number(dsTwist)); return `${r > 0 ? '+' : ''}${r}°`; })()
+        : `--`;
 
     let speedStr = `Vel: ${((c.passSpeed || 0) * 3.6).toFixed(1)}kph`;
     

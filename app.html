@@ -6,7 +6,7 @@
     <title>LevelEdge AI</title>
     <script>
         // UPDATE THE VERSION HERE
-        const APP_VERSION = "10.00.01"; // Change this single variable to update the version everywhere
+        const APP_VERSION = "10.00.02"; // Change this single variable to update the version everywhere
         
         document.addEventListener("DOMContentLoaded", () => {
             document.title = `LevelEdge v${APP_VERSION}`;
@@ -51,7 +51,7 @@
                 <img src="images/leveledge_icon.svg" alt="LevelEdge AI icon">
                 <div>
                     <div class="font-mono text-accent font-bold" style="font-size: 0.7rem; text-transform: uppercase; letter-spacing: 0.06em;">Kinematics System</div>
-                    <h2 id="gateTitle" style="margin: 2px 0 0; font-size: 1.15rem; color: var(--text-main);">Sign in to LevelEdge AI</h2>
+                    <h2 id="gateTitle" style="margin: 2px 0 0; font-size: 1.15rem; color: var(--text-main);">LevelEdge AI</h2>
                 </div>
             </div>
 
@@ -393,7 +393,7 @@
                         <span id="dash-kpi-sd" class="dash-kpi-sub text-muted">--</span>
                     </div>
                     <div class="stat-block">
-                        <span class="stat-lbl tooltip-trigger" onclick="this.classList.toggle('active-tooltip')" data-tooltip="Percentage of strikes inside your sweet spot, plus average Deflection per mm off-center (lower = firmer grip through impact).">Sweet Spot</span>
+                        <span class="stat-lbl tooltip-trigger" onclick="this.classList.toggle('active-tooltip')" data-tooltip="Percentage of strikes inside your sweet spot, plus average off-center contact distance on strikes.">Sweet Spot</span>
                         <span id="dash-kpi-sweet" class="stat-val text-warning">--</span>
                         <span id="dash-kpi-grip" class="dash-kpi-sub text-muted">--</span>
                     </div>
@@ -1117,10 +1117,9 @@
                 <div style="display: flex; width: 100%; height: 10px; border-radius: 5px; overflow: hidden; background: var(--border-color); margin-bottom: 6px;">
                     <div id="rc-bar-face" style="width: 0%; background: #38bdf8;"></div>
                     <div id="rc-bar-defl" style="width: 0%; background: #f59e0b;"></div>
-                    <div id="rc-bar-path" style="width: 0%; background: #a855f7;"></div>
                 </div>
                 <div id="rc-attr-legend" class="flex justify-between font-mono text-muted" style="font-size: 0.68rem;">
-                    <span>Face --%</span><span>Defl --%</span><span>Path --%</span>
+                    <span>Face --%</span><span>Deflection --%</span>
                 </div>
                 <div id="rc-attr-callout" class="text-main mt-2" style="font-size: 0.78rem; line-height: 1.35;">--</div>
             </div>
@@ -1218,6 +1217,8 @@
             }
 
             // No active session: reveal login form inside the gate
+            const gateTitleEl = document.getElementById('gateTitle');
+            if (gateTitleEl) gateTitleEl.innerText = 'Sign in to LevelEdge AI';
             checkingEl?.classList.add('hidden');
             loginWrap?.classList.remove('hidden');
             setTimeout(() => emailEl?.focus(), 60);

@@ -896,9 +896,11 @@
                     ? Math.abs(Number(s.off_center_mm))
                     : Math.abs(calculateOffCenterImpact(Math.abs(s.peak_twist || 0), speedMps, massG)));
             const offDir = offMm === null ? '' : (s.off_center_dir || (offMm < 2.0 ? 'C' : ((s.peak_twist || 0) > 0 ? 'R' : 'L')));
+            const rawFallbackDefl = 0.5 * Math.abs(s.peak_twist || 0) * (dwellMs / 1000.0);
+            const signedFallbackDefl = (s.peak_twist || 0) > 0 ? -rawFallbackDefl : ((s.peak_twist || 0) < 0 ? rawFallbackDefl : 0);
             const deflDeg = (s.deflection_deg !== null && s.deflection_deg !== undefined)
                 ? Number(s.deflection_deg)
-                : Math.abs(s.peak_twist || 0) * (dwellMs / 1000.0);
+                : signedFallbackDefl;
 
             const hasNewSchema = (s.tare_locked !== null && s.tare_locked !== undefined) || (s.downswing_twist_deg !== null && s.downswing_twist_deg !== undefined);
             const tareLocked   = hasNewSchema ? Boolean(s.tare_locked) : false;
@@ -907,7 +909,7 @@
             const downswingTwistDeg = (s.downswing_twist_deg !== null && s.downswing_twist_deg !== undefined) ? Number(s.downswing_twist_deg) : null;
             const launchDevDeg = (s.launch_dev_deg !== null && s.launch_dev_deg !== undefined)
                 ? Number(s.launch_dev_deg)
-                : (faceAngleDeg !== null ? (0.80 * faceAngleDeg) + (0.40 * deflDeg) : null);
+                : (faceAngleDeg !== null ? (faceAngleDeg + (0.25 * deflDeg)) : null);
 
             const aoaDeg = (s.aoa_deg !== null && s.aoa_deg !== undefined) ? Number(s.aoa_deg) : null;
             const leanDeg = (s.lean_deg !== null && s.lean_deg !== undefined) ? Number(s.lean_deg) : null;
@@ -1791,12 +1793,6 @@
                         .multiply(new THREE.Quaternion(st.q1, st.q2, st.q3, st.q0).normalize())
                         .multiply(qIn)
                         .normalize();
-                    // Keep Face Angle (yaw) & Shaft Lean (roll) from q0..q3, but match pitch to Strike Angle (AoA)
-                    if (st.aoaDeg !== null && st.aoaDeg !== undefined && !isNaN(st.aoaDeg)) {
-                        const impEuler = new THREE.Euler().setFromQuaternion(qImpact, 'YXZ');
-                        impEuler.x = -THREE.MathUtils.degToRad(st.aoaDeg);
-                        qImpact.setFromEuler(impEuler, 'YXZ');
-                    }
                 } else {
                     const yaw   = THREE.MathUtils.degToRad(st.faceAngleDeg || 0);
                     const pitch = THREE.MathUtils.degToRad(-(st.aoaDeg || 0));
@@ -1867,7 +1863,7 @@
 
                 const launchDeg = (st.tareLocked && st.launchDevDeg !== null)
                     ? st.launchDevDeg
-                    : (0.40 * (st.deflDeg || 0));
+                    : (0.25 * (st.deflDeg || 0));
                 const launchRad = THREE.MathUtils.degToRad(launchDeg);
                 const launchDir = new THREE.Vector3(Math.sin(launchRad), 0, Math.cos(launchRad)).normalize();
 
@@ -2330,6 +2326,10 @@
                 loadDirectoryView();
             }
         }
+
+        window.addEventListener('pageshow', () => {
+            refreshAuthState();
+        });
 
         bootLiveObserver();
     </script>

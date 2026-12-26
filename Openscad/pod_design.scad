@@ -1,13 +1,12 @@
-// ### Telemetry Pod v5.12 — Print-Ready Final (Centered 90° CW Logo, Flush USB-C, Locked Reset) ###
+// ### Telemetry Pod v5.15 — Wider Wire Pass-Through Gap (Shortened -Y Divider Wall) ###
 // Standalone removable enclosure for Seeed XIAO nRF52840 Sense + 15x18x4.5 mm LiPo
 // Footprint: 72.4 x 28.0 x 8.5 mm | Bolt Spacing: 52.4 mm C-to-C | Est. Mass: ~15.2 g (PETG)
-// Updates from v5.11:
-//   1. Restored LE logo to dead center (0.0, 0.0) at 16.0 x 16.6 mm, rot = -90° (1.34 mm clear of
-//      LED rim, 4.68 mm clear of roof edges, balanced between both M4 bolts).
-//   2. Restored 0.50 mm curved LED top fillet flush to the full-height flat roof (Z = 8.50 mm) so
-//      UV epoxy domes cleanly without wicking into the debossed logo.
-//   3. Retained all v5.11 print-ready defaults (assembly view, sacrificial_bridge = true) and the
-//      sliver-free base -Y lip relief.
+// Updates from v5.14:
+//   1. Shortened -Y (USB-end) divider stopper from Y = -6.2 to -8.2 mm, widening the wire gap
+//      between the two divider walls from 5.0 mm to 7.0 mm (+2.0 mm).
+//   2. Widened the matching left GPIO rail notch & recessed center floor channel from 3.8 mm to
+//      5.2 mm (Y = -6.55..-1.35 mm) and extended the under-XIAO pad trough to 14.0 x 14.0 mm.
+//   3. Lid geometry is unchanged from v5.14 (100% drop-in compatible).
 
 $fn = 0;
 $fa = 5.0;
@@ -17,12 +16,12 @@ $fs = 0.4;
 // --- 1. VIEW & HARDWARE CONTROLS ---
 // ==========================================
 // Render options:
-//   "assembly"    - Assembled pod with M4 bolts, washers, twin lenses & side-by-side electronics
+//   "assembly"    - Assembled pod with M4 bolts, washers & side-by-side electronics
 //   "exploded"    - Exploded vertical stack showing base, LiPo, XIAO, lid & bolts
 //   "print_plate" - Base & Lid laid flat on Z=0 ready for STL export (100% support-free)
 //   "base"        - Flat bottom base resting on Z=0 (STL export)
 //   "lid"         - Interlocking lid flipped print-ready on Z=0 (STL export)
-render_target = "exploded";
+render_target = "lid";
 
 // LED sealing strategy:
 //   "epoxy_lens"    - Curved-rim hourglass epoxy well (optional divider bridge via led_bridge_w)
@@ -45,7 +44,9 @@ base_color = "#E05A00";          // Slightly deeper orange so seam is visible in
 // Feature toggles
 enable_snap_detents       = true; // 5 snap-fit nubs (3 on +Y, 2 on -Y) keep lid locked when unbolted
 enable_lightening_pockets = true; // Hollows unused rear-corner plastic inside lid
-sacrificial_bridge        = true; // 0.20 mm FDM bridge in M4 pockets (poke through with M4 bolt)
+sacrificial_bridge        = false; // 0.20 mm FDM bridge in M4 pockets (poke through with M4 bolt)
+enable_jack_nut_relief    = true; // Ø 12.0 x 2.0 mm pockets over jack nut flange (false = solid Ø 4.5 mm)
+enable_breakaway_bosses   = true; // Captive Ø 11.2 x 1.9 mm knockout bosses in base (snip out for jack nuts)
 
 // ==========================================
 // --- 2. MASTER DIMENSIONS (SIDE-BY-SIDE) ---
@@ -124,13 +125,23 @@ shoulder_x  =  12.5 + len_shift;     // +19.7 mm
 tip_x       =  31.5 + len_shift;     // +38.7 mm
 pod_l       = tip_x - rear_x;        //  72.4 mm overall length
 
-// Deeply recessed M4 bolt parameters (2 x M4 DIN 912 [4.0 mm head] + DIN 125 washer [0.8 mm] flush at Z=8.5)
-m4_clear_r    = 2.25;            // Ø 4.5 mm clearance bore
-cbore_r       = 4.75;            // Ø 9.5 mm counterbore for Ø 9.0 mm DIN 125 M4 washer
-cbore_floor_z = pod_h - 4.8;     // 3.7 mm clamped stack (1.4 base + 2.3 lid; + 4.8 hardware = 8.5 flush)
-cbore_chamfer = 0.5;
-bolt_x_rear   = -19.0 - len_shift;   // -26.2 mm (52.4 mm center-to-center spacing)
-bolt_x_front  =  19.0 + len_shift;   // +26.2 mm
+// Deeply recessed M4 bolt, jack nut relief & captive breakaway knockout boss parameters
+// (2 x M4 DIN 912 [4.0 mm head] + DIN 125 washer [0.8 mm] sit flush at Z = 8.5 mm)
+m4_clear_r       = 2.25;           // Ø 4.5 mm clearance bore
+cbore_r          = 4.75;           // Ø 9.5 mm counterbore for Ø 9.0 mm DIN 125 M4 washer
+cbore_floor_z    = pod_h - 4.8;    // 3.7 mm washer seat (+ 4.8 mm hardware = 8.5 mm flush)
+cbore_chamfer    = 0.5;
+bolt_x_rear      = -19.0 - len_shift; // -26.2 mm (52.4 mm center-to-center spacing)
+bolt_x_front     =  19.0 + len_shift; // +26.2 mm
+
+jack_nut_d       = 12.0;           // Ø 12.0 mm jack nut flange clearance pocket
+jack_nut_r       = jack_nut_d / 2; //  6.0 mm radius (1.50 mm rear wall, 2.37 mm front side walls)
+jack_nut_h       = 2.0;            //  2.0 mm tall (1.4 base + 0.6 lid; leaves 1.70 mm lid clamping web)
+boss_radial_gap  = 0.40;           //  0.40 mm PETG-safe air gap -> Ø 11.20 mm knockout boss (> Ø 9.0 washer)
+boss_z_clear     = 0.10;           //  Boss height = 1.90 mm (clears 2.00 mm lid recess; closes under torque)
+boss_top_chamf   = 0.35;           //  45-deg top lead-in chamfer for self-aligning lid closure
+boss_tab_w       = 0.80;           //  2 x 0.40 mm perimeters on ±Y (away from thin rear rim & lip bridge)
+boss_tab_h       = 0.40;           //  2 layers @ 0.20 mm flush on Z=0 (clean snip or twist-out)
 
 // Flush Laptop-Style USB-C Cutout (-Y side): closed pill slot with outer chamfer
 usbc_x           = xiao_x;                              // +8.68 mm
@@ -324,86 +335,123 @@ module divider_stopper(y_min, y_max) {
     }
 }
 
+// Captive breakaway knockout boss (Ø 11.20 x 1.90 mm) anchored by twin ±Y bottom tabs
+// Prints inside the base Ø 12.0 mm hole with a 0.40 mm radial air gap; snip or twist out for jack nuts.
+module jack_nut_breakaway_boss() {
+    boss_r = jack_nut_r - boss_radial_gap; // 5.60 mm (Ø 11.20 mm)
+    boss_h = jack_nut_h - boss_z_clear;    // 1.90 mm (clears 2.00 mm lid recess roof by 0.10 mm)
+    ch     = boss_top_chamf;               // 0.35 mm top alignment bevel
+
+    difference() {
+        union() {
+            // 1. Main raised cylindrical column (Z = 0.0..1.55 mm) + 45-deg top lead-in (1.55..1.90 mm)
+            cylinder(h = (boss_h - ch) + 0.01, r = boss_r, $fn = 40);
+            translate([0, 0, boss_h - ch])
+                cylinder(h = ch, r1 = boss_r, r2 = boss_r - ch, $fn = 40);
+
+            // 2. Twin bottom breakaway tabs aligned on ±Y (embedded 0.40 mm into thick ±Y base walls)
+            translate([0, 0, boss_tab_h / 2])
+                cube([boss_tab_w, 2 * (jack_nut_r + 0.40), boss_tab_h], center = true);
+        }
+
+        // 3. Center Ø 4.5 mm M4 clearance bore
+        translate([0, 0, -0.5])
+            cylinder(h = boss_h + 1.0, r = m4_clear_r, $fn = 32);
+    }
+}
+
 // ==========================================
 // --- 4. SOLID BOTTOM BASE (FLAT PRINT) ---
 // ==========================================
 module telemetry_pod_base() {
     rail_w         = 1.8;   // Twin XIAO GPIO edge rails
     left_rail_x    = xiao_bay_xmin + rail_w / 2;            // +0.56 mm
-    center_ch_ymin = xiao_y - 3.9;                          // -5.85 mm (clears BAT- @ -4.49 mm)
-    center_ch_ymax = xiao_y - 0.1;                          // -2.05 mm (clears BAT+ @ -2.59 mm)
+    center_ch_ymin = xiao_y - 4.6;                          // -6.55 mm (widened +0.70 mm toward USB; rail supports clamping post)
+    center_ch_ymax = xiao_y + 0.6;                          // -1.35 mm (widened +0.70 mm to match +Y stopper -> 5.20 mm notch)
     xiao_y_stop    = xiao_y + xiao_w / 2 + xiao_y_clear;    // +8.65 mm (+Y PCB locating face)
     plus_y_rib_d   = (cavity_w / 2) - xiao_y_stop;          //  2.35 mm rib depth from +11.0 mm wall
     lip_relief_l   = xiao_bay_w_x + lip_t + 0.2;            // Extends past (+X, -Y) corner -> zero slivers
+    base_bolt_r    = enable_jack_nut_relief ? jack_nut_r : m4_clear_r;
 
     color(base_color, pod_alpha)
-    difference() {
-        union() {
-            // 1. Flat arrow-profile bottom plate (Z = 0 to 1.4 mm)
-            linear_extrude(height = base_floor_t)
-                pod_footprint_2d();
+    union() {
+        difference() {
+            union() {
+                // 1. Flat arrow-profile bottom plate (Z = 0 to 1.4 mm)
+                linear_extrude(height = base_floor_t)
+                    pod_footprint_2d();
 
-            // 2. Raised interlocking perimeter lip (relieved on -Y in XIAO zone for flush USB-C)
-            difference() {
-                union() {
-                    translate([0, 0, base_floor_t + (lip_h - 0.6) / 2 - 0.05])
-                        rounded_rect(lip_outer_l, lip_outer_w, lip_h - 0.6 + 0.14, 2.4);
-                    hull() {
-                        rounded_rect_slice(lip_outer_l, lip_outer_w, 2.4, base_floor_t + lip_h - 0.62);
-                        rounded_rect_slice(lip_outer_l - 1.2, lip_outer_w - 1.2, 1.8, base_floor_t + lip_h - 0.01);
+                // 2. Raised interlocking perimeter lip (relieved on -Y in XIAO zone for flush USB-C)
+                difference() {
+                    union() {
+                        translate([0, 0, base_floor_t + (lip_h - 0.6) / 2 - 0.05])
+                            rounded_rect(lip_outer_l, lip_outer_w, lip_h - 0.6 + 0.14, 2.4);
+                        hull() {
+                            rounded_rect_slice(lip_outer_l, lip_outer_w, 2.4, base_floor_t + lip_h - 0.62);
+                            rounded_rect_slice(lip_outer_l - 1.2, lip_outer_w - 1.2, 1.8, base_floor_t + lip_h - 0.01);
+                        }
                     }
+                    translate([0, 0, base_floor_t + lip_h / 2 + 0.5])
+                        cube([cavity_l, cavity_w, lip_h + 2.0], center=true);
+
+                    // Relieve -Y lip across XIAO bay & past (+X, -Y) corner (X = -0.34..+19.30, Y < -10.80)
+                    translate([xiao_bay_xmin + lip_relief_l / 2, -(cavity_w / 2 + lip_t / 2 + 0.2), base_floor_t + lip_h / 2 + 0.2])
+                        cube([lip_relief_l, lip_t + 0.8, lip_h + 0.6], center=true);
                 }
-                translate([0, 0, base_floor_t + lip_h / 2 + 0.5])
-                    cube([cavity_l, cavity_w, lip_h + 2.0], center=true);
 
-                // Relieve -Y lip across XIAO bay & past (+X, -Y) corner (X = -0.34..+19.30, Y < -10.80)
-                translate([xiao_bay_xmin + lip_relief_l / 2, -(cavity_w / 2 + lip_t / 2 + 0.2), base_floor_t + lip_h / 2 + 0.2])
-                    cube([lip_relief_l, lip_t + 0.8, lip_h + 0.6], center=true);
+                // 3. Optional snap-fit detent nubs (5 firmer clips total)
+                if (enable_snap_detents) {
+                    snap_detent_bumps(radial_offset = 0, extra_r = 0);
+                }
+
+                // 4. Twin Divider Stoppers between Rear LiPo (-X) and Front XIAO (+X)
+                //    -Y stopper shortened 2.0 mm (-6.2 -> -8.2 mm) -> 7.0 mm wire pass-through gap!
+                divider_stopper(-10.8, -8.2);
+                translate([stopper_x, -11.0, base_floor_t + (lip_h - 0.4) / 2 - 0.05])
+                    cube([stopper_t, 0.8, (lip_h - 0.4) + 0.1], center=true);
+                divider_stopper(-1.2, 5.0);
+
+                // 5. Twin 0.8 mm XIAO GPIO Edge Standoff Rails (shifted with xiao_y = -1.95 mm)
+                translate([left_rail_x, ((xiao_y - 9.5) + center_ch_ymin) / 2, base_floor_t + xiao_standoff_h / 2 - 0.05])
+                    cube([rail_w, center_ch_ymin - (xiao_y - 9.5), xiao_standoff_h + 0.05], center=true);
+                translate([left_rail_x, (center_ch_ymax + (xiao_y + 7.5)) / 2, base_floor_t + xiao_standoff_h / 2 - 0.05])
+                    cube([rail_w, (xiao_y + 7.5) - center_ch_ymax, xiao_standoff_h + 0.05], center=true);
+                translate([xiao_bay_xmax - rail_w / 2, xiao_y, base_floor_t + xiao_standoff_h / 2 - 0.05])
+                    cube([rail_w, 19.0, xiao_standoff_h + 0.05], center=true);
+
+                // 6. Twin +Y Locating Ribs (capture XIAO +Y edge at +8.65 mm; lid wall captures -Y at -12.55 mm;
+                //    11.4 mm center gap stays completely open for BLE antenna & battery wire routing)
+                for (nx = [xiao_x - 6.5, xiao_x + 6.5]) {
+                    translate([nx, xiao_y_stop + plus_y_rib_d / 2 + 0.05, base_floor_t + (lip_h - 0.2) / 2 - 0.05])
+                        cube([1.6, plus_y_rib_d + 0.1, (lip_h - 0.2) + 0.05], center=true);
+                }
             }
 
-            // 3. Optional snap-fit detent nubs (5 firmer clips total)
-            if (enable_snap_detents) {
-                snap_detent_bumps(radial_offset = 0, extra_r = 0);
-            }
+            // 7. Recessed 0.7 mm Solder-Wire Channels cut into base floor (leaves 0.7 mm solid floor below)
+            //    Combined with 0.8 mm rails -> 1.5 mm total clearance under BAT+ & BAT- pads!
+            //    (a) Main pad trough under XIAO (extended 1.0 mm toward -Y to blend cleanly with wider channel)
+            translate([xiao_x, xiao_y + 1.5, base_floor_t - wire_recess_d / 2 + 0.05])
+                rounded_rect(14.0, 14.0, wire_recess_d + 0.1, 1.5);
+            //    (b) Widened 5.2 mm straight-through center wire channel between divider stoppers
+            translate([0.05, (center_ch_ymin + center_ch_ymax) / 2, base_floor_t - wire_recess_d / 2 + 0.05])
+                rounded_rect(6.2, center_ch_ymax - center_ch_ymin, wire_recess_d + 0.1, 1.0);
+            //    (c) Alternate +Y entry runway from rear LiPo wire bay across open gate into XIAO trough
+            translate([-0.10, 7.3, base_floor_t - wire_recess_d / 2 + 0.05])
+                rounded_rect(6.5, 3.8, wire_recess_d + 0.1, 1.2);
 
-            // 4. Twin Divider Stoppers between Rear LiPo (-X) and Front XIAO (+X)
-            divider_stopper(-10.8, -6.2);
-            translate([stopper_x, -11.0, base_floor_t + (lip_h - 0.4) / 2 - 0.05])
-                cube([stopper_t, 0.8, (lip_h - 0.4) + 0.1], center=true);
-            divider_stopper(-1.2, 5.0);
-
-            // 5. Twin 0.8 mm XIAO GPIO Edge Standoff Rails (shifted with xiao_y = -1.95 mm)
-            translate([left_rail_x, ((xiao_y - 9.5) + center_ch_ymin) / 2, base_floor_t + xiao_standoff_h / 2 - 0.05])
-                cube([rail_w, center_ch_ymin - (xiao_y - 9.5), xiao_standoff_h + 0.05], center=true);
-            translate([left_rail_x, (center_ch_ymax + (xiao_y + 7.5)) / 2, base_floor_t + xiao_standoff_h / 2 - 0.05])
-                cube([rail_w, (xiao_y + 7.5) - center_ch_ymax, xiao_standoff_h + 0.05], center=true);
-            translate([xiao_bay_xmax - rail_w / 2, xiao_y, base_floor_t + xiao_standoff_h / 2 - 0.05])
-                cube([rail_w, 19.0, xiao_standoff_h + 0.05], center=true);
-
-            // 6. Twin +Y Locating Ribs (capture XIAO +Y edge at +8.65 mm; lid wall captures -Y at -12.55 mm;
-            //    11.4 mm center gap stays completely open for BLE antenna & battery wire routing)
-            for (nx = [xiao_x - 6.5, xiao_x + 6.5]) {
-                translate([nx, xiao_y_stop + plus_y_rib_d / 2 + 0.05, base_floor_t + (lip_h - 0.2) / 2 - 0.05])
-                    cube([1.6, plus_y_rib_d + 0.1, (lip_h - 0.2) + 0.05], center=true);
+            // 8. Twin Mounting Bolt Holes (Ø 12.0 mm jack nut pass-through or Ø 4.5 mm M4 clearance)
+            for (bx = [bolt_x_rear, bolt_x_front]) {
+                translate([bx, 0, -0.5])
+                    cylinder(h = base_floor_t + 1.0, r = base_bolt_r, $fn=40);
             }
         }
 
-        // 7. Recessed 0.7 mm Solder-Wire Channels cut into base floor (leaves 0.7 mm solid floor below)
-        //    Combined with 0.8 mm rails -> 1.5 mm total clearance under BAT+ & BAT- pads!
-        //    (a) Main pad trough under XIAO
-        translate([xiao_x, xiao_y + 2.0, base_floor_t - wire_recess_d / 2 + 0.05])
-            rounded_rect(14.0, 13.0, wire_recess_d + 0.1, 1.5);
-        //    (b) Straight-through center wire channel between divider stoppers
-        translate([0.05, (center_ch_ymin + center_ch_ymax) / 2, base_floor_t - wire_recess_d / 2 + 0.05])
-            rounded_rect(6.2, center_ch_ymax - center_ch_ymin, wire_recess_d + 0.1, 1.0);
-        //    (c) Alternate +Y entry runway from rear LiPo wire bay across open gate into XIAO trough
-        translate([-0.10, 7.3, base_floor_t - wire_recess_d / 2 + 0.05])
-            rounded_rect(6.5, 3.8, wire_recess_d + 0.1, 1.2);
-
-        // 8. Twin Ø 4.5 mm M4 clearance bolt holes
-        for (bx = [bolt_x_rear, bolt_x_front]) {
-            translate([bx, 0, -0.5])
-                cylinder(h = base_floor_t + 1.0, r = m4_clear_r, $fn=32);
+        // 9. Captive Breakaway Knockout Bosses (raised to Z = 1.90 mm; snip ±Y tabs to clear jack nuts)
+        if (enable_jack_nut_relief && enable_breakaway_bosses) {
+            for (bx = [bolt_x_rear, bolt_x_front]) {
+                translate([bx, 0, 0])
+                    jack_nut_breakaway_boss();
+            }
         }
     }
 }
@@ -575,7 +623,7 @@ module telemetry_pod_lid() {
                 // 6. Curved-Rim LED Epoxy Well / Filament Light-Pipe Holes (-X side of XIAO)
                 top_led_port_cutter();
 
-                // 7. Twin Deeply-Recessed M4 Mounting Bolt Pockets (Ø 4.5 mm bore + Ø 9.5 mm washer seat)
+                // 7. Twin Deeply-Recessed M4 Mounting Bolt Pockets + Underside Ø 12.0 x 2.0 mm Jack Nut Relief
                 for (bx = [bolt_x_rear, bolt_x_front]) {
                     bridge_gap = sacrificial_bridge ? 0.20 : -0.20;
                     translate([bx, 0, base_floor_t - 0.2])
@@ -586,16 +634,22 @@ module telemetry_pod_lid() {
 
                     translate([bx, 0, pod_h - cbore_chamfer])
                         cylinder(h = cbore_chamfer + 0.1, r1 = cbore_r, r2 = cbore_r + cbore_chamfer + 0.1, $fn=36);
+
+                    // Support-free underside jack nut counterbore (Z = 1.40..2.00 mm; receives base boss or jack nut)
+                    if (enable_jack_nut_relief && jack_nut_h > base_floor_t) {
+                        translate([bx, 0, base_floor_t - 0.2])
+                            cylinder(h = (jack_nut_h - base_floor_t) + 0.2, r = jack_nut_r, $fn=40);
+                    }
                 }
 
-                // 8. Hidden underside rear-corner lightening pockets
+                // 8. Hidden underside rear-corner lightening pockets (1.70 mm wall clear of Ø 12.0 mm recess)
                 if (enable_lightening_pockets) {
                     for (sy = [-1, 1]) {
                         hull() {
-                            translate([-16.2 - len_shift, sy * 9.0, base_floor_t - 0.1])
-                                cylinder(h = cavity_h - 1.3, r = 2.0, $fn=20);
-                            translate([-22.0 - len_shift, sy * 9.0, base_floor_t - 0.1])
-                                cylinder(h = cavity_h - 1.3, r = 1.8, $fn=20);
+                            translate([-16.2 - len_shift, sy * 9.3, base_floor_t - 0.1])
+                                cylinder(h = cavity_h - 1.3, r = 1.7, $fn=20);
+                            translate([-21.8 - len_shift, sy * 9.3, base_floor_t - 0.1])
+                                cylinder(h = cavity_h - 1.3, r = 1.5, $fn=20);
                         }
                     }
                 }
@@ -617,7 +671,7 @@ module telemetry_pod_lid() {
                             leveledge_logo_2d();
             }
 
-            // 11. Four downward vertical XIAO clamping posts (shifted with xiao_y; 100% over solid rails)
+            // 11. Four downward vertical XIAO clamping posts (shifted with xiao_y; over solid rails)
             for (px = [xiao_x - 7.5, xiao_x + 7.5]) {
                 for (py = [xiao_y - 5.2, xiao_y + 4.0]) {
                     translate([px, py, cavity_ceil_z - clamp_post_h])
@@ -762,12 +816,12 @@ if (render_target == "assembly") {
 }
 
 echo("======================================================================");
-echo(" TELEMETRY POD v5.12 (PRINT-READY: CENTERED 90° CW LOGO + FLUSH USB-C)");
+echo(" TELEMETRY POD v5.15 (7.0 mm WIRE GAP + CAPTIVE JACK NUT BOSSES)");
 echo("======================================================================");
 echo("Pod Size       : ", pod_l, " x ", pod_w, " x ", pod_h, " mm (Bolt C-to-C: 52.4 mm)");
+echo("Wire Pass-Thru : 7.0 mm divider gap (Y = -8.2..-1.2 mm) + 5.2 mm rail/floor channel");
+echo("Jack Nut Pocket: ", enable_jack_nut_relief ? str("Ø ", jack_nut_d, " x ", jack_nut_h, " mm", enable_breakaway_bosses ? " w/ Ø 11.2 x 1.9 mm breakaway bosses" : " (open)") : "Disabled (solid Ø 4.5 mm)");
 echo("LE Logo        : 16.0 x 16.6 mm @ (0.0, 0.0), rot = -90 deg (1.34 mm clear of LED rim)");
 echo("USB-C Flushness: Metal face at Y = -13.45 mm (0.55 mm inside -14.00 mm outer wall)");
 echo("Reset Shaft    : X = +14.38, Y = -10.55 mm (0.98 mm flat roof margin; 0.40 mm dome gap)");
-echo("LED Window     : Y = -11.10..-9.40 mm, 0.50 mm curved rim on Z = 8.50 mm flat roof");
-echo("Wire Clearance : 1.50 mm total (0.80 mm rails + 0.70 mm floor channel; 0.70 mm solid floor)");
 echo("======================================================================");

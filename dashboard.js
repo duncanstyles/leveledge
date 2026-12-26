@@ -91,9 +91,7 @@ function getRowLaunchRads(c) {
         return Number(c.true_launch_deg) * (Math.PI / 180.0);
     }
     if (c.plane_twist !== null && c.plane_twist !== undefined && !isNaN(c.plane_twist)) {
-        const faceRads = Number(c.plane_twist) * (Math.PI / 180.0);
-        const pathRads = Number(c.path_angle_rads) || 0;
-        return (0.80 * faceRads) + (0.20 * pathRads);
+        return Number(c.plane_twist) * (Math.PI / 180.0);
     }
     return null;
 }
@@ -269,23 +267,23 @@ function updateKPIStrip(rows, priorRows, mode) {
         if (sdEl) sdEl.innerText = 'No launch data';
     }
 
-    // 3. Sweet-Spot Rate & Grip Stability (°/mm recoil)
+    // 3. Sweet-Spot Rate & Avg Off-Center Contact
     let ssTotal = 0, ssHits = 0;
-    const gripRatios = [];
-    const pathDevs = [];
+    const offCenterMms = [];
+    const castDevs = [];
 
     rows.forEach(c => {
         const ssMm = (Number(c.sweet_spot_cm) || 1.5) * 10.0;
         if (c.is_strike && c.off_center_mm !== null && c.off_center_mm !== undefined) {
             ssTotal++;
-            if (Math.abs(c.off_center_mm) <= ssMm) ssHits++;
-            if (Math.abs(c.off_center_mm) >= 2.0 && c.deflection_deg !== null && c.deflection_deg !== undefined) {
-                gripRatios.push(Math.abs(c.deflection_deg) / Math.abs(c.off_center_mm));
-            }
+            const absMm = Math.abs(Number(c.off_center_mm));
+            if (absMm <= ssMm) ssHits++;
+            offCenterMms.push(absMm);
         } else if (!c.is_strike && c.path_dev_cm !== null && c.path_dev_cm !== undefined) {
             ssTotal++;
-            if (Math.abs(c.path_dev_cm) * 10.0 <= ssMm) ssHits++;
-            pathDevs.push(Math.abs(c.path_dev_cm));
+            const absCm = Math.abs(Number(c.path_dev_cm));
+            if (absCm * 10.0 <= ssMm) ssHits++;
+            castDevs.push(absCm);
         }
     });
 
@@ -293,12 +291,12 @@ function updateKPIStrip(rows, priorRows, mode) {
     const gripEl = document.getElementById('dash-kpi-grip');
     if (sweetEl) sweetEl.innerText = ssTotal > 0 ? `${Math.round((ssHits / ssTotal) * 100)}%` : '--';
     if (gripEl) {
-        if (gripRatios.length > 0) {
-            gripEl.innerText = `Deflection: ${mean(gripRatios).toFixed(2)}°/mm`;
-        } else if (pathDevs.length > 0) {
-            gripEl.innerText = `Avg Path: ${mean(pathDevs).toFixed(1)} cm`;
+        if (offCenterMms.length > 0) {
+            gripEl.innerText = `Avg ${mean(offCenterMms).toFixed(1)}mm off`;
+        } else if (castDevs.length > 0) {
+            gripEl.innerText = `Avg ${mean(castDevs).toFixed(1)}cm off`;
         } else {
-            gripEl.innerText = mode === 'strikes' ? 'Deflection: --' : 'Path: --';
+            gripEl.innerText = 'Avg --';
         }
     }
 
@@ -730,26 +728,21 @@ function renderLongitudinalTrendChart(ctx, rows, colors) {
 
 // ============================================================================
 // CHART 4: "WHY AM I MISSING?" ERROR ATTRIBUTION
-// Physics: trueLaunch = 0.80 * face + 0.20 * path + 0.40 * deflection
+// Physics: trueLaunch = face + 0.25 * deflection
 // ============================================================================
 function renderErrorAttributionChart(ctx, rows, colors) {
-    const faceAbs = [], pathAbs = [], recoilAbs = [];
-    const faceSigned = [], pathSigned = [], recoilSigned = [];
+    const faceAbs = [], recoilAbs = [];
+    const faceSigned = [], recoilSigned = [];
 
     rows.forEach(c => {
         if (c.is_whiff) return;
         if (c.plane_twist !== null && c.plane_twist !== undefined && !isNaN(c.plane_twist)) {
-            const fc = 0.80 * Number(c.plane_twist);
+            const fc = Number(c.plane_twist);
             faceAbs.push(Math.abs(fc));
             faceSigned.push(fc);
         }
-        if (c.path_angle_rads !== null && c.path_angle_rads !== undefined && !isNaN(c.path_angle_rads)) {
-            const pc = 0.20 * (Number(c.path_angle_rads) * 180.0 / Math.PI);
-            pathAbs.push(Math.abs(pc));
-            pathSigned.push(pc);
-        }
         if (c.is_strike && c.deflection_deg !== null && c.deflection_deg !== undefined && !isNaN(c.deflection_deg)) {
-            const rc = 0.40 * Number(c.deflection_deg);
+            const rc = 0.25 * Number(c.deflection_deg);
             recoilAbs.push(Math.abs(rc));
             recoilSigned.push(rc);
         }
@@ -757,8 +750,7 @@ function renderErrorAttributionChart(ctx, rows, colors) {
 
     const avgFace = mean(faceAbs) ?? 0;
     const avgRecoil = mean(recoilAbs) ?? 0;
-    const avgPath = mean(pathAbs) ?? 0;
-    const total = avgFace + avgRecoil + avgPath;
+    const total = avgFace + avgRecoil;
 
     if (total <= 0.001) {
         setInsight('Not enough launch-angle breakdown data in this filter yet.');
@@ -766,13 +758,11 @@ function renderErrorAttributionChart(ctx, rows, colors) {
     }
 
     const pctFace = Math.round((avgFace / total) * 100);
-    const pctRecoil = Math.round((avgRecoil / total) * 100);
-    const pctPath = Math.max(0, 100 - pctFace - pctRecoil);
+    const pctRecoil = Math.max(0, 100 - pctFace);
 
     const items = [
         { name: 'Face Angle', avg: avgFace, pct: pctFace, signed: mean(faceSigned) ?? 0 },
-        { name: 'Deflection', avg: avgRecoil, pct: pctRecoil, signed: mean(recoilSigned) ?? 0 },
-        { name: 'Swing Path', avg: avgPath, pct: pctPath, signed: mean(pathSigned) ?? 0 }
+        { name: 'Deflection', avg: avgRecoil, pct: pctRecoil, signed: mean(recoilSigned) ?? 0 }
     ];
     const top = [...items].sort((a, b) => b.avg - a.avg)[0];
     const dirTxt = Math.abs(top.signed) < 0.08 ? 'balanced L/R' : (top.signed > 0 ? 'pulling Left' : 'pushing Right');
@@ -781,16 +771,15 @@ function renderErrorAttributionChart(ctx, rows, colors) {
     chartInstance = new Chart(ctx, {
         type: 'bar',
         data: {
-            labels: [`Face (${pctFace}%)`, `Deflection (${pctRecoil}%)`, `Path (${pctPath}%)`],
+            labels: [`Face (${pctFace}%)`, `Deflection (${pctRecoil}%)`],
             datasets: [{
                 label: 'Avg Launch Error (°)',
-                data: [Number(avgFace.toFixed(2)), Number(avgRecoil.toFixed(2)), Number(avgPath.toFixed(2))],
+                data: [Number(avgFace.toFixed(2)), Number(avgRecoil.toFixed(2))],
                 backgroundColor: [
                     'rgba(56, 189, 248, 0.55)',
-                    'rgba(245, 158, 11, 0.55)',
-                    'rgba(168, 85, 247, 0.55)'
+                    'rgba(245, 158, 11, 0.55)'
                 ],
-                borderColor: ['#38bdf8', '#f59e0b', '#a855f7'],
+                borderColor: ['#38bdf8', '#f59e0b'],
                 borderWidth: 1,
                 borderRadius: 4
             }]
@@ -1050,24 +1039,23 @@ export function computeTrainingStats(allRows = []) {
         .map(v => Math.abs(Number(v)));
     const avgAbsFaceDeg = mean(absFaceDegs);
 
-    // Sweet Spot % & Grip Stability (deg/mm)
+    // Sweet Spot % & Avg Off-Center Contact (mm)
     let ssTotal = 0, ssHits = 0;
-    const gripRatios = [];
+    const offCenterMms = [];
     countedPasses.forEach(c => {
         const ssMm = (Number(c.sweet_spot_cm) || 1.5) * 10.0;
         if (c.is_strike && c.off_center_mm != null && !isNaN(c.off_center_mm)) {
             ssTotal++;
-            if (Math.abs(Number(c.off_center_mm)) <= ssMm) ssHits++;
-            if (Math.abs(Number(c.off_center_mm)) >= 2.0 && c.deflection_deg != null && !isNaN(c.deflection_deg)) {
-                gripRatios.push(Math.abs(Number(c.deflection_deg)) / Math.abs(Number(c.off_center_mm)));
-            }
+            const absMm = Math.abs(Number(c.off_center_mm));
+            if (absMm <= ssMm) ssHits++;
+            offCenterMms.push(absMm);
         } else if (!c.is_strike && c.path_dev_cm != null && !isNaN(c.path_dev_cm)) {
             ssTotal++;
             if (Math.abs(Number(c.path_dev_cm)) * 10.0 <= ssMm) ssHits++;
         }
     });
     const sweetSpotPct = ssTotal > 0 ? Math.round((ssHits / ssTotal) * 100) : null;
-    const gripDeflPerMm = mean(gripRatios);
+    const avgOffCenterMm = mean(offCenterMms);
 
     // Pendulum Purity (Accel % & P-Delta)
     const accels = countedPasses
@@ -1082,25 +1070,20 @@ export function computeTrainingStats(allRows = []) {
     const medianSignedAccelPct = accels.length ? Math.round(median(accels)) : null;
     const avgPDeltaCm = pDeltas.length ? Math.round(mean(pDeltas)) : null;
 
-    // Error Attribution (0.80 * Face + 0.40 * Deflection + 0.20 * Path)
+    // Error Attribution (Face + 0.25 * Deflection)
     const attrSource = strikesOnly.length > 0 ? strikesOnly : countedPasses;
-    const faceAbs = [], pathAbs = [], recoilAbs = [];
-    const faceSigned = [], pathSigned = [], recoilSigned = [];
+    const faceAbs = [], recoilAbs = [];
+    const faceSigned = [], recoilSigned = [];
 
     attrSource.forEach(c => {
         if (c.is_whiff) return;
         if (c.plane_twist != null && !isNaN(c.plane_twist)) {
-            const fc = 0.80 * Number(c.plane_twist);
+            const fc = Number(c.plane_twist);
             faceAbs.push(Math.abs(fc));
             faceSigned.push(fc);
         }
-        if (c.path_angle_rads != null && !isNaN(c.path_angle_rads)) {
-            const pc = 0.20 * (Number(c.path_angle_rads) * 180.0 / Math.PI);
-            pathAbs.push(Math.abs(pc));
-            pathSigned.push(pc);
-        }
         if (c.is_strike && c.deflection_deg != null && !isNaN(c.deflection_deg)) {
-            const rc = 0.40 * Number(c.deflection_deg);
+            const rc = 0.25 * Number(c.deflection_deg);
             recoilAbs.push(Math.abs(rc));
             recoilSigned.push(rc);
         }
@@ -1108,24 +1091,20 @@ export function computeTrainingStats(allRows = []) {
 
     const avgFace = mean(faceAbs) ?? 0;
     const avgRecoil = mean(recoilAbs) ?? 0;
-    const avgPath = mean(pathAbs) ?? 0;
-    const attrTotal = avgFace + avgRecoil + avgPath;
+    const attrTotal = avgFace + avgRecoil;
 
     let attribution = null;
     if (attrTotal > 0.001) {
         const facePct = Math.round((avgFace / attrTotal) * 100);
-        const deflectionPct = Math.round((avgRecoil / attrTotal) * 100);
-        const pathPct = Math.max(0, 100 - facePct - deflectionPct);
+        const deflectionPct = Math.max(0, 100 - facePct);
         const items = [
             { name: 'Face Angle', avg: avgFace, pct: facePct, signed: mean(faceSigned) ?? 0 },
-            { name: 'Deflection', avg: avgRecoil, pct: deflectionPct, signed: mean(recoilSigned) ?? 0 },
-            { name: 'Swing Path', avg: avgPath, pct: pathPct, signed: mean(pathSigned) ?? 0 }
+            { name: 'Deflection', avg: avgRecoil, pct: deflectionPct, signed: mean(recoilSigned) ?? 0 }
         ];
         const topDriver = [...items].sort((a, b) => b.avg - a.avg)[0];
         attribution = {
             faceAvg: avgFace, facePct, faceSigned: mean(faceSigned) ?? 0,
             deflectionAvg: avgRecoil, deflectionPct, deflectionSigned: mean(recoilSigned) ?? 0,
-            pathAvg: avgPath, pathPct, pathSigned: mean(pathSigned) ?? 0,
             topDriver
         };
     }
@@ -1176,7 +1155,7 @@ export function computeTrainingStats(allRows = []) {
         launchSdDeg,
         avgAbsFaceDeg,
         sweetSpotPct,
-        gripDeflPerMm,
+        avgOffCenterMm,
         medianAbsAccelPct,
         medianSignedAccelPct,
         avgPDeltaCm,

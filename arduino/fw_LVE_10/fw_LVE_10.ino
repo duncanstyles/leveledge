@@ -1,15 +1,10 @@
 /* =====================================================================================
  * PROJECT: LevelEdge Croquet
- * Firmware v10.00.02:
- *   - Unified LED color language: Blue = BLE connectivity (fast pulse searching/offline,
- *     slow pulse connected idle/waiting), Green = ready/good, Red = calibrating/miss,
- *     Magenta = fault/DFU, White = unified sleep/power-off
- *   - Hands-Free On-Court Training Sessions ('T', states 70/71/72 -> 4 -> 5 -> 71)
- *   - Preserves Single-Shot Swing Trainer ('Z'/'G') & Passive Match Mode ('K'/'L')
- *   - Dedicated 6-sample untared calQ history for 500 Hz t-8ms calm address tare
- *   - Firmware Shot Clock synced via 'C' byte 10 (3..60s, default 10s)
- *   - Offline Training Strike buffering (StrikePacket.dwell bit 5 = isTrainingStrike)
- *   - Back-face strike rejection (preOmegaY < -5.0 deg/s) preserved across all modes
+ * Firmware v10.00.03:
+ *   - Head-center Strike Angle (AoA): 0.0 deg Level = vertical shaft / parallel mallet
+ *   - Unified body-frame Downswing Twist in StrikePacket byte 27 across all modes
+ *   - Pre-impact Accel % normalized to a common 25ms reference window
+ *   - Retains v10.00.02 unified LEDs, Hands-Free On-Court Sessions, Passive Match Mode
  * ===================================================================================== */
 #include <ArduinoBLE.h>
 #include <LSM6DS3.h>
@@ -17,7 +12,7 @@
 #include <mbed.h>
 #include "FastMadgwick.h"
 
-const char* FW_VERSION = "10.00.02";
+const char* FW_VERSION = "10.00.03";
 
 // --- FEATURE TOGGLES ---
 const bool          ENABLE_WATCHDOG      = false;
@@ -106,7 +101,7 @@ struct __attribute__((packed)) StrikePacket {
     int16_t  q2;                // Bytes 19-20
     int16_t  q3;                // Bytes 21-22
     uint32_t matchTime;         // Bytes 23-26: Exact strike Unix epoch in Match & Training Sessions
-    int8_t   pathAngle;         // Byte 27: Path angle (Trainer/Session) or Downswing Twist (Match)
+    int8_t   pathAngle;         // Byte 27: Body-frame Downswing Twist deg*4 (all modes)
     int8_t   aoaAngle;          // Byte 28
     uint16_t downwardSwingTime; // Bytes 29-30
     int8_t   decelFactor;       // Byte 31
@@ -2552,11 +2547,12 @@ void updateKinematics(unsigned long currentMillis, unsigned long currentMicros, 
                     midPitchRads = (tmPitch[idxShortMid] + activePitchOffset) * DEG_TO_RAD;
                 }
 
+                const float ACCEL_REF_WINDOW_SEC = 0.025f; // Common 25ms reference window across all branches & modes
                 float dvGravity = -9.81f * sinf(midPitchRads) * dtSec;
                 float dvPlayer  = (vEnd - vStart) - dvGravity;
                 float vRef      = 0.5f * (vStart + vEnd);
-                if (vRef > 0.25f) {
-                    float accelPct = (dvPlayer / vRef) * 100.0f;
+                if (vRef > 0.25f && dtSec > 0.001f) {
+                    float accelPct = (dvPlayer / vRef) * (ACCEL_REF_WINDOW_SEC / dtSec) * 100.0f;
                     pristineAccelPct = (int8_t)constrain((int)roundf(accelPct), -128, 127);
                 } else {
                     pristineAccelPct = 0;
@@ -2591,18 +2587,15 @@ void updateKinematics(unsigned long currentMillis, unsigned long currentMicros, 
                 }
                 pristineVel = vEnd;
 
-                // 500Hz Pre-Impact Swing Path (Trainer / Training Session) & Strike Angle (AoA) over 12ms pre-onset chord
+                // 500Hz Pre-Impact Head-Center Strike Angle (AoA) & Unified Downswing Twist over 12ms pre-onset chord
                 int pathEarlyIdx = (tmIdx + TM_BUF_SIZE - (faceBack + 6)) % TM_BUF_SIZE; // 16ms before onset
                 int pathLateIdx  = faceIdx;                                              // 4ms before onset
                 if (tmPitch[pathEarlyIdx] > tmPitch[pathLateIdx]) {
                     pathEarlyIdx = (tmIdx + TM_BUF_SIZE - (faceBack + 3)) % TM_BUF_SIZE; // 10ms fallback
                 }
 
-                // Use measured dynamic radius (down to 30cm) when pitch rate is crisp enough to reject accel drift
-                bool useDynRadiusForAoa = hasValidDynRadius && (omegaPitchPre >= 1.2f) && (vIntEnd > 0.30f);
-                float aoaRadius_cm      = (useDynRadiusForAoa ? pristineEffectiveRadius_m : radius_m) * 100.0f;
-                float pathRadius_cm     = radius_m * 100.0f;
-                float halfHeadLen_cm    = malletProfile.headLength_cm * 0.5f;
+                // Head-center AoA (0 forward offset): radius cancels out of atan2, keeping 0.0 deg Level = vertical shaft
+                const float aoaRadius_cm = 100.0f;
 
                 int spanSamples = (pathLateIdx - pathEarlyIdx + TM_BUF_SIZE) % TM_BUF_SIZE;
                 if (spanSamples < 2) spanSamples = 6;
@@ -2627,16 +2620,12 @@ void updateKinematics(unsigned long currentMillis, unsigned long currentMicros, 
                         qLate.x = -qLate.x; qLate.y = -qLate.y; qLate.z = -qLate.z; qLate.w = -qLate.w;
                     }
 
-                    Vec3 soleEarly = applyQuat({0.0f, -pathRadius_cm, 0.0f}, qEarly);
-                    Vec3 soleLate  = applyQuat({0.0f, -pathRadius_cm, 0.0f}, qLate);
-                    Vec3 pathChord = {soleLate.x - soleEarly.x, soleLate.y - soleEarly.y, soleLate.z - soleEarly.z};
+                    Vec3 headEarly = applyQuat({0.0f, -aoaRadius_cm, 0.0f}, qEarly);
+                    Vec3 headLate  = applyQuat({0.0f, -aoaRadius_cm, 0.0f}, qLate);
+                    Vec3 aoaChord  = {headLate.x - headEarly.x, headLate.y - headEarly.y, headLate.z - headEarly.z};
 
-                    Vec3 faceEarly = applyQuat({0.0f, -aoaRadius_cm, halfHeadLen_cm}, qEarly);
-                    Vec3 faceLate  = applyQuat({0.0f, -aoaRadius_cm, halfHeadLen_cm}, qLate);
-                    Vec3 aoaChord  = {faceLate.x - faceEarly.x, faceLate.y - faceEarly.y, faceLate.z - faceEarly.z};
-
-                    pristinePathDeg = (fabsf(pathChord.z) > 0.01f) ? (atan2f(pathChord.x, fabsf(pathChord.z)) * RAD_TO_DEG) : 0.0f;
-                    float rawAoaDeg = (fabsf(aoaChord.z) > 0.01f)  ? (atan2f(aoaChord.y,  fabsf(aoaChord.z))  * RAD_TO_DEG) : 0.0f;
+                    pristinePathDeg = pristineDownTwistDeg; // Unified Byte 27: body-frame Downswing Twist
+                    float rawAoaDeg = (fabsf(aoaChord.z) > 0.01f) ? (atan2f(aoaChord.y, fabsf(aoaChord.z)) * RAD_TO_DEG) : 0.0f;
 
                     pristineAoaDeg = rawAoaDeg + aoaProjStepDeg;
                 } else {
@@ -2674,12 +2663,12 @@ void updateKinematics(unsigned long currentMillis, unsigned long currentMicros, 
                     pristineFaceDeg = impactHadTareLock
                         ? computeTwistDeg(pristineQ0, pristineQ1, pristineQ2, pristineQ3)
                         : 0.0f;
-                    pristinePathDeg = pristineDownTwistDeg; // Repurposed Byte 27 in Match Mode
+                    pristinePathDeg = pristineDownTwistDeg; // Unified Byte 27: body-frame Downswing Twist
 
-                    // Untared Strike Angle (AoA) + gyro-rate projection in World ENU
-                    Vec3 faceEarly  = applyQuat({-halfHeadLen_cm, 0.0f, aoaRadius_cm}, calEarly);
-                    Vec3 faceLate   = applyQuat({-halfHeadLen_cm, 0.0f, aoaRadius_cm}, calLate);
-                    Vec3 aoaChord   = {faceLate.x - faceEarly.x, faceLate.y - faceEarly.y, faceLate.z - faceEarly.z};
+                    // Untared Strike Angle (AoA) at head center + gyro-rate projection in World ENU
+                    Vec3 headEarly  = applyQuat({0.0f, 0.0f, aoaRadius_cm}, calEarly);
+                    Vec3 headLate   = applyQuat({0.0f, 0.0f, aoaRadius_cm}, calLate);
+                    Vec3 aoaChord   = {headLate.x - headEarly.x, headLate.y - headEarly.y, headLate.z - headEarly.z};
                     float aoaHoriz  = hypotf(aoaChord.x, aoaChord.y);
                     float rawAoaDeg = (aoaHoriz > 0.01f) ? (atan2f(aoaChord.z, aoaHoriz) * RAD_TO_DEG) : 0.0f;
 

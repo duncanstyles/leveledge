@@ -47,7 +47,7 @@
                 <span class="live-dot"></span>
                 <span>Live Matches</span>
             </a>
-            <a href="app.html" class="nav-pill nav-pill-primary" title="Sign in to My Arrow">
+            <a id="navAppAuthLink" href="app.html" class="nav-pill nav-pill-primary" title="Sign in to My Arrow">
                 <span>Sign In</span>
             </a>
             <button id="mobileMenuBtn" class="icon-btn nav-hamburger" type="button" title="Open Menu" aria-label="Open navigation menu" aria-expanded="false" aria-controls="mobileDrawer">
@@ -85,7 +85,7 @@
                 <span class="live-dot"></span>
                 Watch a Live Match
             </a>
-            <a href="app.html" class="cta-btn cta-secondary" style="width: 100%; box-sizing: border-box;">Player Sign In →</a>
+            <a id="mobileAppAuthLink" href="app.html" class="cta-btn cta-secondary" style="width: 100%; box-sizing: border-box;">Player Sign In →</a>
             <button id="mobileThemeToggleBtn" class="cta-btn cta-secondary" style="width: 100%; box-sizing: border-box; cursor: pointer;" type="button">🌙 Switch to Dark Mode</button>
         </div>
     </aside>
@@ -110,8 +110,8 @@
                 </div>
 
                 <p class="text-muted" style="margin: 12px 0 20px; font-size: 0.88rem;">
-                    Already playing with LevelEdge?
-                    <a href="app.html" class="text-accent font-bold" style="text-decoration: none;">Sign in to the app &rarr;</a>
+                    <span id="heroAuthLead">Already playing with LevelEdge?</span>
+                    <a id="heroAppAuthLink" href="app.html" class="text-accent font-bold" style="text-decoration: none;">Sign in to the app &rarr;</a>
                 </p>
 
                 <div class="spec-strip">
@@ -188,12 +188,12 @@
                             <span id="m-face" class="stat-val">--</span>
                         </div>
                         <div class="stat-block metric-cell" data-step="4">
-                            <span class="stat-lbl">Swing Path</span>
-                            <span id="m-path" class="stat-val">--</span>
+                            <span class="stat-lbl">Downswing Twist</span>
+                            <span id="m-dstwist" class="stat-val">--</span>
                         </div>
                         <div class="stat-block metric-cell" data-step="5">
-                            <span class="stat-lbl">Twist</span>
-                            <span id="m-twist" class="stat-val">--</span>
+                            <span class="stat-lbl">Est Dist</span>
+                            <span id="m-estdist" class="stat-val text-accent">--</span>
                         </div>
                         <div class="stat-block metric-cell" data-step="6">
                             <span class="stat-lbl">Strike Angle</span>
@@ -446,7 +446,7 @@
                                 Every new device includes 3 months of full LevelEdge Cloud access free, then continues as an optional subscription.
                             </p>
                             <ul class="tier-list">
-                                <li>Full 3D swing diagnostics: face angle, swing path, twist, deflection &amp; strike angle</li>
+                                <li>Full 3D swing diagnostics: face angle, downswing twist, deflection, strike angle &amp; shaft lean</li>
                                 <li>Long-term accuracy trends, distance reliability &amp; flinch tracking</li>
                                 <li>Unlimited cloud storage synced across iPhone, Android, tablets &amp; browsers</li>
                                 <li>Nathaniel AI coach &amp; plain-English post-match debriefs</li>
@@ -707,6 +707,40 @@
                 return user?.user_metadata?.account_type === 'spectator';
             }
 
+            const navAppAuthLink = document.getElementById('navAppAuthLink');
+            const mobileAppAuthLink = document.getElementById('mobileAppAuthLink');
+            const heroAuthLead = document.getElementById('heroAuthLead');
+            const heroAppAuthLink = document.getElementById('heroAppAuthLink');
+
+            function syncSignedInUI(session) {
+                const isPlayer = Boolean(session && !isSpectatorAccount(session.user));
+                if (navAppAuthLink) {
+                    navAppAuthLink.title = isPlayer ? 'Open My Arrow' : 'Sign in to My Arrow';
+                    const span = navAppAuthLink.querySelector('span');
+                    if (span) span.innerText = isPlayer ? 'My Arrow' : 'Sign In';
+                }
+                if (mobileAppAuthLink) {
+                    mobileAppAuthLink.innerText = isPlayer ? 'Open My Arrow →' : 'Player Sign In →';
+                }
+                if (heroAuthLead) {
+                    heroAuthLead.innerText = isPlayer ? 'Signed in to LevelEdge —' : 'Already playing with LevelEdge?';
+                }
+                if (heroAppAuthLink) {
+                    heroAppAuthLink.innerHTML = isPlayer ? 'Open My Arrow &rarr;' : 'Sign in to the app &rarr;';
+                }
+            }
+
+            if (sb) {
+                const refreshLandingAuthUI = () => {
+                    sb.auth.getSession()
+                        .then(({ data: { session } }) => syncSignedInUI(session))
+                        .catch(() => syncSignedInUI(null));
+                };
+                refreshLandingAuthUI();
+                sb.auth.onAuthStateChange((_event, session) => syncSignedInUI(session));
+                window.addEventListener('pageshow', refreshLandingAuthUI);
+            }
+
             function openAuthModal(dest, noticeMsg = '') {
                 pendingAppDestination = dest || 'app.html';
                 if (!authModal) return;
@@ -811,8 +845,8 @@
                     offMm: 0.7,
                     offDir: 'C',
                     faceDeg: 0.5,
-                    pathDeg: 0.5,
-                    twistDeg: 0.0,
+                    dsTwistDeg: 0.2,
+                    estDistM: 7.8,
                     aoaDeg: 0.8,
                     deflDeg: 0.0,
                     accelPct: 2,
@@ -823,7 +857,7 @@
                     ],
                     backAngleRad: 1.26,        // 1.60m backswing arc
                     followAngleRad: -1.00,
-                    launchDeg: 0.50,           // 0.80*(0.5) + 0.20*(0.5) + 0.40*(0.0) = +0.50°
+                    launchDeg: 0.50,           // 0.5 + 0.25*(0.0) = +0.50°
                     impactLocalXCm: 0.0,       // Dead-centre contact
                     visBackYawDeg: 0.7,
                     visImpactYawDeg: 0.5,
@@ -849,8 +883,8 @@
                     offMm: 1.0,
                     offDir: 'C',
                     faceDeg: 0.9,
-                    pathDeg: 0.6,
-                    twistDeg: 0.3,
+                    dsTwistDeg: 0.3,
+                    estDistM: 14.5,
                     aoaDeg: 0.5,
                     deflDeg: 0.0,
                     accelPct: 5,
@@ -861,7 +895,7 @@
                     ],
                     backAngleRad: 1.35,        // 1.71m firm rush backswing arc
                     followAngleRad: -1.12,     // 1.42m follow-through
-                    launchDeg: 0.85,           // 0.80*(0.9) + 0.20*(0.6) = +0.84°
+                    launchDeg: 0.85,           // +0.85° clean centre strike
                     impactLocalXCm: 0.0,       // Dead-centre firm strike
                     visBackYawDeg: 0.6,
                     visImpactYawDeg: 0.9,
@@ -886,11 +920,11 @@
                     impactLabel: '6mm R',
                     offMm: 6.0,
                     offDir: 'R',
-                    faceDeg: -0.4,
-                    pathDeg: 0.0,
-                    twistDeg: -0.4,
+                    faceDeg: -0.6,
+                    dsTwistDeg: -0.5,
+                    estDistM: 10.5,
                     aoaDeg: -0.4,
-                    deflDeg: -1.6,
+                    deflDeg: -1.4,
                     accelPct: 9,
                     casts: [
                         { backRad: 1.18, fwdRad: -0.84, offsetX: -0.20, yawPeakDeg: 0.8,  yawMidDeg: 0.2 },
@@ -899,19 +933,19 @@
                     ],
                     backAngleRad: 1.32,        // 1.68m backswing arc
                     followAngleRad: -1.08,
-                    launchDeg: -0.96,          // 0.80*(-0.4) + 0.20*(0.0) + 0.40*(-1.6) = -0.96°
+                    launchDeg: -0.95,          // -0.6 + 0.25*(-1.4) = -0.95°
                     impactLocalXCm: -0.6,      // Exact 1:1 scale: 6.0mm right of centre on 60mm face
                     visBackYawDeg: 2.6,
-                    visImpactYawDeg: -0.4,
+                    visImpactYawDeg: -0.6,
                     visRecoilYawDeg: -11.5,    // Vivid blue twist ribbon flare on off-centre recoil
                     visRollPeakDeg: -2.2,
                     visTargetDistCm: 800.0,    // True 1:1 scale: 8.0m (800 cm)
-                    visLaunchDeg: -0.96,       // Exact 1:1: 800 * sin(-0.96°) = -13.40cm R -> Miss 4.2cm past right edge of blue ball
+                    visLaunchDeg: -0.95,       // Exact 1:1: 800 * sin(-0.95°) = -13.26cm R -> Miss 4.1cm past right edge of blue ball
                     visTotalDistCm: 1050.0,    // 10.5m roll (passes 2.5m beyond missed blue ball at 8m)
                     rollStopTimeSec: 2.85,
                     faceReturnT: 11.95,
                     cycleEndT: 15.85,
-                    coach: '<strong>Nathaniel AI:</strong> Your three practice casts were dead straight, but on the strike you hit 6 mm right of centre—twisting the face -1.6° through impact (blue twist flare) and pulling the 8 m shot 4 cm right.'
+                    coach: '<strong>Nathaniel AI:</strong> Your three practice casts were dead straight, but on the strike you hit 6 mm right of centre—deflecting the face -1.4° through impact (blue twist flare) and pushing the 8 m shot 4 cm right.'
                 }
             ];
 
@@ -949,7 +983,7 @@
                 document.getElementById('m-target-lbl').innerText = `Target: ${shot.targetDistM}m`;
                 document.getElementById('demo-card-badge').innerHTML = '';
 
-                ['m-speed', 'm-target', 'm-impact', 'm-face', 'm-path', 'm-twist', 'm-aoa', 'm-defl', 'm-accel']
+                ['m-speed', 'm-target', 'm-impact', 'm-face', 'm-dstwist', 'm-estdist', 'm-aoa', 'm-defl', 'm-accel']
                     .forEach(id => { document.getElementById(id).innerText = '--'; });
 
                 metricCells.forEach(c => c.classList.remove('filled'));
@@ -979,8 +1013,8 @@
                 const elTarget = document.getElementById('m-target');
                 const elImpact = document.getElementById('m-impact');
                 const elFace = document.getElementById('m-face');
-                const elPath = document.getElementById('m-path');
-                const elTwist = document.getElementById('m-twist');
+                const elDsTwist = document.getElementById('m-dstwist');
+                const elEstDist = document.getElementById('m-estdist');
                 const elAoa = document.getElementById('m-aoa');
                 const elDefl = document.getElementById('m-defl');
                 const elAccel = document.getElementById('m-accel');
@@ -996,8 +1030,8 @@
                         ? (p < 0.7 ? `${(shot.offMm * e).toFixed(1)}mm` : 'Centre')
                         : `${Math.max(1, Math.round(shot.offMm * e))}mm ${shot.offDir}`;
                     elFace.innerText = fmtSigned(shot.faceDeg * e, 1, '°');
-                    elPath.innerText = fmtSigned(shot.pathDeg * e, 1, '°');
-                    elTwist.innerText = fmtSigned(shot.twistDeg * e, 1, '°');
+                    elDsTwist.innerText = fmtSigned(shot.dsTwistDeg * e, 1, '°');
+                    elEstDist.innerText = `${(shot.estDistM * e).toFixed(1)} m`;
 
                     const aoaCur = shot.aoaDeg * e;
                     const aoaDir = Math.abs(aoaCur) < 0.15 ? 'Lvl' : (aoaCur > 0 ? 'Up' : 'Dn');

@@ -1275,9 +1275,8 @@ function handleHistoricalTrainingStrike(s) {
     const dir = offCenterMm < 2.0 ? 'C' : ((s.peakTwist || 0) > 0 ? 'R' : 'L');
 
     const faceDeg = (s.faceAngle !== null && s.faceAngle !== undefined) ? s.faceAngle : 0;
-    const pathDeg = s.pathAngle || 0;
-    const pathRads = THREE.MathUtils.degToRad(pathDeg);
-    const accData = calcAccuracyData(rawDevCm, faceDeg, pathRads, s.peakTwist || 0, hertzDwellMs);
+    const dsTwistDeg = s.downswingTwist ?? s.pathAngle ?? 0;
+    const accData = calcAccuracyData(rawDevCm, faceDeg, 0, s.peakTwist || 0, hertzDwellMs);
     const estDistM = parseFloat(calculateEstimatedDistance(strokeSpeedMps, massKg, lawnSpeed).toFixed(2));
     const isHit = Math.abs((targetDistM * 100.0) * Math.sin(accData.trueLaunchRads)) <= 9.2 && estDistM >= targetDistM;
     const passRating = getStarRating(rawDevCm, accData.trueLaunchDeg, true);
@@ -1314,7 +1313,7 @@ function handleHistoricalTrainingStrike(s) {
         lean_dir: leanDir,
         plane_twist: parseFloat(faceDeg.toFixed(2)),
         impact_twist: parseFloat(faceDeg.toFixed(2)),
-        face_to_path_deg: parseFloat((faceDeg - pathDeg).toFixed(2)),
+        face_to_path_deg: parseFloat(dsTwistDeg.toFixed(2)),
         strike_angle_deg: parseFloat((s.aoaAngle || 0).toFixed(2)),
         deflection_deg: parseFloat(accData.collisionDeflection.toFixed(2)),
         true_launch_deg: parseFloat(accData.trueLaunchDeg.toFixed(2)),
@@ -1324,7 +1323,7 @@ function handleHistoricalTrainingStrike(s) {
         tempo_bpm: null,
         est_acc_range: accData.estAccRange,
         true_acc_range: accData.trueAccRange,
-        path_angle_rads: pathRads,
+        path_angle_rads: null,
         pass_force: parseFloat(calculateImpactForce(strokeSpeedMps, massKg).toFixed(1)),
         applied_force_n: null,
         accel_pct: s.decelFactor ?? 0,
@@ -1575,12 +1574,12 @@ function handleMatchStrikePacket(s, isHistorical = false) {
         offCenterDir = offCenterMm < 2.0 ? 'C' : ((s.peakTwist || 0) > 0 ? 'R' : 'L');
     }
 
-    const rawDefl = Math.abs(s.peakTwist || 0) * (hertzDwellMs / 1000.0);
+    const rawDefl = 0.5 * Math.abs(s.peakTwist || 0) * (hertzDwellMs / 1000.0);
     const deflectionDeg = parseFloat(((s.peakTwist || 0) > 0 ? -rawDefl : ((s.peakTwist || 0) < 0 ? rawDefl : 0)).toFixed(2));
 
     const faceAngleDeg      = tareLocked ? parseFloat(s.faceAngle.toFixed(2)) : null;
     const downswingTwistDeg = parseFloat((s.downswingTwist ?? s.pathAngle ?? 0).toFixed(2));
-    const launchDevDeg      = tareLocked ? parseFloat(((0.80 * faceAngleDeg) + (0.40 * deflectionDeg)).toFixed(2)) : null;
+    const launchDevDeg      = tareLocked ? parseFloat((faceAngleDeg + (0.25 * deflectionDeg)).toFixed(2)) : null;
     const aoaDeg            = parseFloat((s.aoaAngle || 0).toFixed(2));
 
     const qThree     = mapFirmwareQuatToThree(s.q0, s.q1, s.q2, s.q3);
@@ -1872,12 +1871,32 @@ function computeFallbackPreImpactAccelPct(trailIndex, traceArr = rawTracePoints)
     if (v1 < 0.25 || vRef < 0.25) return null;
 
     // In Three.js YXZ Euler, pitch (x) is positive before bottom of arc and negative on upswing
+    const ACCEL_REF_WINDOW_SEC = 0.025; // Matches firmware 25ms reference window
     let midPitchX = new THREE.Euler().setFromQuaternion(pM.rot, 'YXZ').x;
     let dtMidSec = 0.5 * (dt1Sec + dt2Sec);
     let dvGravity = 9.81 * Math.sin(midPitchX) * dtMidSec;
     let dvPlayer = (v2 - v1) - dvGravity;
 
-    return Math.round(Math.max(-50, Math.min(60, (dvPlayer / vRef) * 100.0)));
+    return Math.round(Math.max(-50, Math.min(60, (dvPlayer / vRef) * (ACCEL_REF_WINDOW_SEC / dtMidSec) * 100.0)));
+}
+
+function computeCastDownswingTwistDeg(trailIndex, currentFaceDeg, traceArr = rawTracePoints) {
+    if (!traceArr || traceArr.length < 2 || currentFaceDeg === null || currentFaceDeg === undefined || isNaN(currentFaceDeg)) {
+        return null;
+    }
+    let endIdx = Math.min(Math.max(0, trailIndex ?? (traceArr.length - 1)), traceArr.length - 1);
+    let topIdx = endIdx;
+    for (let i = endIdx - 1; i >= 0; i--) {
+        const pt = traceArr[i];
+        if (!pt) continue;
+        if (!pt.isForward) break;
+        topIdx = i;
+    }
+    if (topIdx >= endIdx || !traceArr[topIdx]?.rot) return 0.0;
+    let delta = currentFaceDeg - getShaftTwist(traceArr[topIdx].rot);
+    while (delta > 180) delta -= 360;
+    while (delta < -180) delta += 360;
+    return parseFloat(delta.toFixed(2));
 }
 
 function getFrontFaceBackswingMetricsCm(trailIndex, minSearchIndex = 0) {
@@ -1912,15 +1931,15 @@ function getFrontFaceBackswingMetricsCm(trailIndex, minSearchIndex = 0) {
             minSwingAngleRad = swingAngleRad;
         }
 
-        let forward = new THREE.Vector3(0, 0, 1).applyQuaternion(pt.rot);
-        let faceWorld = new THREE.Vector3(
+        // Track head center directly beneath shaft so live lift matches Match & offline backfill
+        let headWorld = new THREE.Vector3(
             pt.pos.x,
             pt.pos.y - (pt.driftShiftY || 0),
             pt.pos.z
-        ).addScaledVector(forward, halfLength);
+        );
 
-        let localFace = faceWorld.sub(pivotOrigin).applyQuaternion(ghostInvQuat);
-        let heightCm = localFace.y + loadedRadius;
+        let localHead = headWorld.sub(pivotOrigin).applyQuaternion(ghostInvQuat);
+        let heightCm = localHead.y + loadedRadius;
 
         if (heightCm > maxHeightCm) maxHeightCm = heightCm;
     }
@@ -2191,7 +2210,7 @@ document.getElementById('btnForgotPassword').onclick = async () => {
 
 let hasLoadedCloudProfile = false;
 
-supabaseClient.auth.onAuthStateChange((event, session) => {
+function handleAuthSessionUpdate(event, session) {
     if (event === 'PASSWORD_RECOVERY') {
         document.getElementById('update-password-modal').showModal();
     }
@@ -2199,8 +2218,8 @@ supabaseClient.auth.onAuthStateChange((event, session) => {
     if (session && session.user) {
         setCurrentUser(session.user);
         
-        // Extract the name from Supabase metadata
-        let playerName = session.user.user_metadata?.display_name || "Player";
+        // Extract the name from Supabase metadata or loaded profile
+        let playerName = playerProfile?.display_name || session.user.user_metadata?.display_name || "Player";
         
         // --- NEW: Populate the Email field ---
         let emailDisplay = document.getElementById('playerEmailDisplay');
@@ -2226,6 +2245,11 @@ supabaseClient.auth.onAuthStateChange((event, session) => {
             if (!hasLoadedCloudProfile) {
                 hasLoadedCloudProfile = true;
                 loadPlayerProfile().then(async () => {
+                    const resolvedName = playerProfile?.display_name || session.user.user_metadata?.display_name || "Player";
+                    const authBtn = document.getElementById('openAuthBtn');
+                    if (authBtn && currentUser) {
+                        authBtn.innerHTML = `Sign Out ${resolvedName} <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><polyline points="16 17 21 12 16 7"/><line x1="21" y1="12" x2="9" y2="12"/></svg>`;
+                    }
                     if (window.bleManager?.isConnected() && window.bleManager.deviceMac) {
                         await syncConnectedMallet(
                             window.bleManager.deviceMac,
@@ -2262,7 +2286,12 @@ supabaseClient.auth.onAuthStateChange((event, session) => {
             document.getElementById('menu-drawer').classList.remove('open'); 
         };
     }
-});
+}
+
+supabaseClient.auth.onAuthStateChange(handleAuthSessionUpdate);
+supabaseClient.auth.getSession().then(({ data: { session } }) => {
+    if (session) handleAuthSessionUpdate('INITIAL_SESSION', session);
+}).catch(() => {});
 document.getElementById('btnSaveNewPassword').onclick = async () => {
     const newPassword = document.getElementById('newPassword').value;
     if(!newPassword) return showToast("Please enter a new password.");
@@ -2942,7 +2971,7 @@ function getOptimumArcHalfAngleDeg(radiusCm) {
     let massKg = AppConfig.massKg || 1.0;
     let radiusM = (radiusCm || loadedRadius || 127) / 100.0;
 
-    let lawnMult = Math.max(0.1, 0.50 + (lawnSpd - 10.0) * 0.075);
+    let lawnMult = Math.max(0.1, 0.50 * Math.pow(lawnSpd / 10.0, 2));
     let reqBallSpeed = Math.sqrt(Math.max(0.1, targetDist) / lawnMult);
     let reqMalletSpeed = reqBallSpeed * (massKg + 0.454) / (1.8 * massKg);
 
@@ -4300,10 +4329,12 @@ function highlightPass(swingIdx, castIdx) {
             let leanStr = cast.lean !== undefined ? `${cast.lean.toFixed(1)}° ${cast.leanDir}`.trim() : `N/A`;
             let faceDeg = cast.planeTwist !== undefined ? cast.planeTwist : cast.faceAngle;
             let faceAngleStr = fmtSignedDeg(faceDeg);
-            let pathDeg = (cast.pathAngleRads || 0) * (180.0 / Math.PI);
-            let swingPathStr = (cast.pathAngleRads !== undefined && cast.pathAngleRads !== null) ? fmtSignedDeg(pathDeg) : `N/A`;
+            let dsTwistVal = cast.downswingTwistDeg ?? cast.faceToPathDeg ?? null;
+            let dsTwistStr = fmtSignedDeg(dsTwistVal);
+            let estDistStr = (cast.estDist !== undefined && cast.estDist !== null && !isNaN(cast.estDist))
+                ? `${Number(cast.estDist).toFixed(1)} m`
+                : `--`;
             let hitMissStr = formatTargetHitMissHTML(cast);
-            let pathTwistStr = faceDeg !== undefined && faceDeg !== null ? fmtSignedDeg(faceDeg - pathDeg) : `N/A`;
             let devSigmaStr = (!cast.isWhiff && cast.trueLaunchDeg !== undefined && cast.trueLaunchDeg !== null)
                 ? fmtSignedDeg(cast.trueLaunchDeg)
                 : (cast.isWhiff ? `Mishit` : `N/A`);
@@ -4338,9 +4369,8 @@ function highlightPass(swingIdx, castIdx) {
             let targetLabelStr = getTargetDistanceLabel(cast);
             let proBadge = `<span class="text-accent">PRO</span>`;
             let dispFace     = AppConfig.isSubscribed ? faceAngleStr  : proBadge;
-            let dispPath     = AppConfig.isSubscribed ? swingPathStr  : proBadge;
+            let dispDsTwist  = AppConfig.isSubscribed ? dsTwistStr    : proBadge;
             let dispDevSigma = AppConfig.isSubscribed ? devSigmaStr   : proBadge;
-            let dispTwist    = AppConfig.isSubscribed ? pathTwistStr  : proBadge;
             let dispAoa      = AppConfig.isSubscribed ? aoaStr        : proBadge;
             let dispLean     = AppConfig.isSubscribed ? leanStr       : proBadge;
             let dispDefl     = AppConfig.isSubscribed ? deflStr       : proBadge;
@@ -4364,12 +4394,12 @@ function highlightPass(swingIdx, castIdx) {
                     <summary>More</summary>
                     <div class="card-basic-stats">
                         <div class="stat-block"><span class="stat-lbl tooltip-trigger" onclick="this.classList.toggle('active-tooltip')" data-tooltip="Angle of the mallet face relative to the target line at impact (+ Left / - Right).">Face Angle</span><span class="stat-val">${dispFace}</span></div>
-                        <div class="stat-block"><span class="stat-lbl tooltip-trigger" onclick="this.classList.toggle('active-tooltip')" data-tooltip="Horizontal travel direction of the mallet head into impact relative to the target line (+ Left / - Right).">Swing Path</span><span class="stat-val">${dispPath}</span></div>
-                        <div class="stat-block"><span class="stat-lbl tooltip-trigger" onclick="this.classList.toggle('active-tooltip')" data-tooltip="Angle of the mallet face relative to the swing path (+ Left / - Right).">Twist</span><span class="stat-val">${dispTwist}</span></div>
+                        <div class="stat-block"><span class="stat-lbl tooltip-trigger" onclick="this.classList.toggle('active-tooltip')" data-tooltip="Shaft twist from top of backswing into impact (+ Left / - Right).">Downswing Twist</span><span class="stat-val">${dispDsTwist}</span></div>
+                        <div class="stat-block"><span class="stat-lbl tooltip-trigger" onclick="this.classList.toggle('active-tooltip')" data-tooltip="Estimated ball roll distance on the selected lawn speed (m).">Est Dist</span><span class="stat-val text-accent">${estDistStr}</span></div>
                         <div class="stat-block"><span class="stat-lbl tooltip-trigger" onclick="this.classList.toggle('active-tooltip')" data-tooltip="Vertical angle of attack of the mallet head into the ball (+ Up / - Down).">Strike Angle</span><span class="stat-val text-accent">${dispAoa}</span></div>
                         <div class="stat-block"><span class="stat-lbl tooltip-trigger" onclick="this.classList.toggle('active-tooltip')" data-tooltip="Sideways tilt (roll) of the mallet head at impact (Left / Right).">Lean Angle</span><span class="stat-val text-warning">${dispLean}</span></div>
                         <div class="stat-block"><span class="stat-lbl tooltip-trigger" onclick="this.classList.toggle('active-tooltip')" data-tooltip="Degrees the mallet face twisted left (+) or right (-) during ball contact.">Deflection</span><span class="stat-val text-warning">${dispDefl}</span></div>
-                        <div class="stat-block"><span class="stat-lbl tooltip-trigger" onclick="this.classList.toggle('active-tooltip')" data-tooltip="Total horizontal ball launch angle (σ) off the target line, combining face angle, swing path, and collision deflection.">Deviation (σ)</span><span class="stat-val">${dispDevSigma}</span></div>
+                        <div class="stat-block"><span class="stat-lbl tooltip-trigger" onclick="this.classList.toggle('active-tooltip')" data-tooltip="Total horizontal ball launch angle (σ) off the target line, combining face angle and collision deflection.">Deviation (σ)</span><span class="stat-val">${dispDevSigma}</span></div>
                         <div class="stat-block"><span class="stat-lbl tooltip-trigger" onclick="this.classList.toggle('active-tooltip')" data-tooltip="Change in mallet head speed entering impact (+ accelerating through the ball / - decelerating).">Accel</span><span class="stat-val">${dispAccel}</span></div>
                         <div class="stat-block"><span class="stat-lbl tooltip-trigger" onclick="this.classList.toggle('active-tooltip')" data-tooltip="Overall cadence of the full swing cycle in beats per minute (BPM).">Tempo</span><span class="stat-val">${dispTempo}</span></div>
                         <div class="stat-block"><span class="stat-lbl tooltip-trigger" onclick="this.classList.toggle('active-tooltip')" data-tooltip="Distance the mallet travels along the swing arc during the backswing (cm).">Backswing Arc</span><span class="stat-val">${backArcStr}</span></div>
@@ -4555,12 +4585,13 @@ function handleLiveStrike(s) {
     window.pristineImpactQuat_m8 = iQuat.clone();
 
     let locTwist = getShaftTwist(iQuat);
-    window.pristinePathAngleRads = THREE.MathUtils.degToRad(s.pathAngle || 0);
+    window.pristinePathAngleRads = 0;
+    window.pristineDownswingTwistDeg = s.downswingTwist ?? s.pathAngle ?? 0;
     window.pristineAoARads = THREE.MathUtils.degToRad(s.aoaAngle || 0);
     currentSwingAoA = s.aoaAngle || 0;
     
     const hwMatchTime = (s.matchID >>> 0);
-    window.lastEdgeData = { zVel: pristineVel, dynRadius: dynRadiusM, downwardSwingTime: downTime, decelFactor: decelFact, impactTwist: locTwist, backArc: s.backArc, backswingTime: s.backswingTime, hwPathDeg: s.pathAngle, hwAoaDeg: s.aoaAngle, faultDetected: !!s.faultDetected, hwMatchTime };
+    window.lastEdgeData = { zVel: pristineVel, dynRadius: dynRadiusM, downwardSwingTime: downTime, decelFactor: decelFact, impactTwist: locTwist, backArc: s.backArc, backswingTime: s.backswingTime, hwDownswingTwistDeg: window.pristineDownswingTwistDeg, hwAoaDeg: s.aoaAngle, faultDetected: !!s.faultDetected, hwMatchTime };
     window.pristineImpactQuat = iQuat;
 
     // If the face already crossed dynamicFaceZ just before impact, upgrade that cast in-place
@@ -4586,9 +4617,7 @@ function handleLiveStrike(s) {
         recentCast.faultDetected = !!s.faultDetected;
         if (inTrainingSession && hwMatchTime >= 1700000000) recentCast.strikeEpoch = hwMatchTime;
 
-        let lawnMult = 0.50 + (AppConfig.lawnSpeed - 10) * 0.075;
-        let ballSpeedMPS = pristineVel * (AppConfig.massKg * 1.8) / (AppConfig.massKg + 0.454);
-        recentCast.estDist = (ballSpeedMPS * ballSpeedMPS) * lawnMult;
+        recentCast.estDist = calculateEstimatedDistance(pristineVel, AppConfig.massKg, AppConfig.lawnSpeed);
         currentSwingDist = recentCast.estDist;
 
         let rawMm = calculateOffCenterImpact(Math.abs(maxTwist), pristineVel);
@@ -4603,8 +4632,9 @@ function handleLiveStrike(s) {
         recentCast.rawDev = liveTargetX_cm;
         recentCast.dev = Math.abs(liveTargetX_cm);
         recentCast.dir = liveTargetX_cm > 0.1 ? 'R' : (liveTargetX_cm < -0.1 ? 'L' : 'C');
-        recentCast.pathAngleRads = window.pristinePathAngleRads;
-        let accData = calcAccuracyData(liveTargetX_cm, locTwist, window.pristinePathAngleRads, maxTwist, currentSwingDwell);
+        recentCast.downswingTwistDeg = window.pristineDownswingTwistDeg;
+        recentCast.pathAngleRads = 0;
+        let accData = calcAccuracyData(liveTargetX_cm, locTwist, 0, maxTwist, currentSwingDwell);
         accData.isWhiff = false;
         let passRating = getStarRating(liveTargetX_cm, accData.trueLaunchDeg, true);
 
@@ -4628,12 +4658,7 @@ function handleLiveStrike(s) {
 
         // If swing already finalized before this StrikePacket arrived, re-anchor trace & update cloud
         if (appState === 4.5 || appState === 5) {
-            let t0Euler = new THREE.Euler().setFromQuaternion(iQuat, 'YXZ');
-            let strikePoseEuler = new THREE.Euler().setFromQuaternion(recentCast.pivotQuat, 'YXZ');
-            strikePoseEuler.y = t0Euler.y;
-            strikePoseEuler.z = t0Euler.z;
-            strikePoseEuler.x = -THREE.MathUtils.degToRad(recentCast.aoaDeg);
-            recentCast.pivotQuat.setFromEuler(strikePoseEuler, 'YXZ');
+            recentCast.pivotQuat.copy(iQuat);
 
             solveStrikeAnchoredPose(recentCast);
             let doneIdx = window.lastCompletedSwingIdx;
@@ -4683,7 +4708,8 @@ function handleLiveStrike(s) {
         }
     } else {
         window.pendingStrikePacket = {
-            zVel: pristineVel, dynRadius: dynRadiusM, decelFactor: decelFact, locTwist: locTwist, backArc: s.backArc, backswingTime: s.backswingTime,
+            zVel: pristineVel, dynRadius: dynRadiusM, decelFactor: decelFact, locTwist: locTwist,
+            downswingTwist: window.pristineDownswingTwistDeg, backArc: s.backArc, backswingTime: s.backswingTime,
             downTime: downTime, faultDetected: !!s.faultDetected, hwMatchTime: hwMatchTime
         };
     }
@@ -4945,6 +4971,7 @@ function handleParsedTelemetry(t) {
             window.pristineImpactQuat_m8 = null;
             window.pristineStep8ms = null;
             window.pristinePathAngleRads = null;
+            window.pristineDownswingTwistDeg = null;
             window.pristineAoARads = null;
             window.strikeCastGenerated = false;
             window.followThroughComplete = false;
@@ -5068,6 +5095,7 @@ function handleParsedTelemetry(t) {
                 window.strikeCastGenerated = false;
                 
                 window.pristinePathAngleRads = null;
+                window.pristineDownswingTwistDeg = null;
                 window.pristineAoARads = null;
 
                 window.lastEdgeData = { zVel: 0, appliedForce: 0, downwardSwingTime: 0, decelFactor: 0 }; preRollBuffer = []; recordedFrames = []; rawTracePoints.length = 0; castData = [];
@@ -5267,34 +5295,8 @@ function handleParsedTelemetry(t) {
             let devCM = Math.abs(strikeX); if (devCM < (AppConfig.sweetSpot * 0.15)) devCM = 0.0;
             let dir = (devCM >= halfWidth) ? 'M' : (strikeX > 0.1 ? 'R' : (strikeX < -0.1 ? 'L' : 'C'));
 
-            // Calculate horizontal Swing Path and AoA from the active downswing points in rawTracePoints
-            let pathAngleRads = 0;
-            let aoaAngleRads = 0;
-            if (rawTracePoints.length >= 1) {
-                let startIdx = rawTracePoints.length - 1;
-                while (startIdx > 0 && (rawTracePoints.length - startIdx) < 3 && rawTracePoints[startIdx - 1]?.isForward) {
-                    startIdx--;
-                }
-                if (rawTracePoints[startIdx]?.isForward) {
-                    let pastLocal1 = rawTracePoints[startIdx].pos.clone().applyMatrix4(ghostInvMat);
-                    let pastLocal2 = centerPosition.clone().applyMatrix4(ghostInvMat);
-                    let dx = pastLocal2.x - pastLocal1.x;
-                    let dy = pastLocal2.y - pastLocal1.y;
-                    let dz = pastLocal2.z - pastLocal1.z;
-                    if (dz > 1.0) {
-                        pathAngleRads = Math.atan2(dx, dz);
-                        aoaAngleRads = Math.atan2(dy, dz);
-                    }
-                }
-            }
-
-            // --- FIX: OVERRIDE WITH PRISTINE HARDWARE PATH IF AVAILABLE ---
-            if (window.pristinePathAngleRads !== undefined && window.pristinePathAngleRads !== null) {
-                pathAngleRads = window.pristinePathAngleRads;
-            }
             let castEuler = new THREE.Euler().setFromQuaternion(iQuat, 'YXZ');
             currentSwingAoA = -THREE.MathUtils.radToDeg(castEuler.x);
-            // --------------------------------------------------------------
 
             let leanEulerNode = new THREE.Euler().setFromQuaternion(iQuat, 'YXZ');
             let rawLeanDeg = THREE.MathUtils.radToDeg(leanEulerNode.z);
@@ -5302,7 +5304,8 @@ function handleParsedTelemetry(t) {
             if (leanDeg < 0.1) leanDeg = 0.0;
             let leanDir = rawLeanDeg > 0.1 ? 'L' : (rawLeanDeg < -0.1 ? 'R' : '');
 
-            let locTwist = getShaftTwist(iQuat); 
+            let locTwist = getShaftTwist(iQuat);
+            let castDownswingTwistDeg = computeCastDownswingTwistDeg(rawTracePoints.length - 1, locTwist, rawTracePoints);
             let passForce = calculateImpactForce(currentAbsoluteSpeed);
             let snapshotPos = new THREE.Vector3(addressPivotX, pivotBaseY + currentPivotLift, 0);
 
@@ -5326,6 +5329,9 @@ function handleParsedTelemetry(t) {
                 isTrueStrike = true;
                 window.strikeCastGenerated = true; // <--- THIS LOCKS OUT GHOST SWINGS
                 locTwist = window.pendingStrikePacket.locTwist;
+                if (window.pendingStrikePacket.downswingTwist !== undefined && window.pendingStrikePacket.downswingTwist !== null) {
+                    castDownswingTwistDeg = window.pendingStrikePacket.downswingTwist;
+                }
                 
                 dynRadiusM = window.pendingStrikePacket.dynRadius;
                 decelFact = window.pendingStrikePacket.decelFactor;
@@ -5339,9 +5345,7 @@ function handleParsedTelemetry(t) {
                     snapshotPos.y = pivotBaseY + extension;
                 }
 
-                let massKg = AppConfig.massKg; let lawnMult = 0.50 + (AppConfig.lawnSpeed - 10) * 0.075;
-                let ballSpeedMPS = passSpeed * (massKg * 1.8) / (massKg + 0.454); 
-                estDist = (ballSpeedMPS * ballSpeedMPS) * lawnMult;
+                estDist = calculateEstimatedDistance(passSpeed, AppConfig.massKg, AppConfig.lawnSpeed);
                 currentSwingDist = estDist;
                 
                 window.pendingStrikePacket = null; // Consume the packet
@@ -5368,7 +5372,7 @@ function handleParsedTelemetry(t) {
             // Real strikes use measured gyro recoil; virtual casts estimate recoil from off-center contact
             let simulatedRecoil = isTrueStrike ? maxTwist : estimateVirtualRecoil(liveTargetX_cm, passSpeed);
             let effectiveDwell = isTrueStrike ? currentSwingDwell : calculateTrueDwell(passSpeed, 0, AppConfig.massKg);
-            let accData = calcAccuracyData(liveTargetX_cm, locTwist, pathAngleRads, simulatedRecoil, effectiveDwell);
+            let accData = calcAccuracyData(liveTargetX_cm, locTwist, 0, simulatedRecoil, effectiveDwell);
             if (isTrueStrike) accData.isWhiff = false;
 
             let passRating = getStarRating(liveTargetX_cm, accData.trueLaunchDeg, isTrueStrike);
@@ -5392,7 +5396,7 @@ function handleParsedTelemetry(t) {
                 rawDev: strikeX, unclampedRawDev: localFaceAtImpact.x, dev: devCM, dir: dir, lean: leanDeg, leanDir: leanDir, deflectionDeg: accData.collisionDeflection,
                 isStrike: isTrueStrike, pos: exactFacePos.clone(), rot: tempFace.getWorldQuaternion(new THREE.Quaternion()),
                 localX: strikeX, localY: strikeY, faceAngle: locTwist, planeTwist: locTwist, impactTwist: locTwist,
-                pathAngleRads: pathAngleRads, aoaDeg: isTrueStrike ? currentSwingAoA : null, passSpeed: passSpeed, passForce: passForce, dynRadius: dynRadiusM,
+                downswingTwistDeg: castDownswingTwistDeg, pathAngleRads: 0, aoaDeg: isTrueStrike ? currentSwingAoA : null, passSpeed: passSpeed, passForce: passForce, dynRadius: dynRadiusM,
                 dynSpeed: dualCastSpeed.dynSpeed, dynDist: dualCastSpeed.dynDist,
                 stars: passRating.string, starColor: passRating.color, trailIndex: Math.max(0, rawTracePoints.length - 1), pivotQuat: iQuat.clone(), pivotPos: snapshotPos, extension: extension, time: nowTime,
                 isWhiff: accData.isWhiff, estAccRange: accData.estAccRange, trueAccRange: accData.trueAccRange, trueLaunchDeg: accData.trueLaunchDeg, 
@@ -5716,9 +5720,10 @@ function smoothImpactTraceJoin(impactIdx, anchorQuat, anchorExt, anchorPivotPos 
             c.dev = devCM;
             c.dir = (devCM >= halfWidth) ? 'M' : (shiftedRawDev > 0.1 ? 'R' : (shiftedRawDev < -0.1 ? 'L' : 'C'));
 
+            c.downswingTwistDeg = computeCastDownswingTwistDeg(cIdx, updatedTwist, rawTracePoints);
             let estRecoil = estimateVirtualRecoil(shiftedRawDev, c.passSpeed || 0);
             let estDwell = calculateTrueDwell(c.passSpeed || 0, 0, AppConfig.massKg);
-            let accData = calcAccuracyData(shiftedRawDev, updatedTwist, c.pathAngleRads || 0, estRecoil, estDwell);
+            let accData = calcAccuracyData(shiftedRawDev, updatedTwist, 0, estRecoil, estDwell);
             let passRating = getStarRating(shiftedRawDev, accData.trueLaunchDeg, false);
 
             c.deflectionDeg = accData.collisionDeflection;
@@ -5797,7 +5802,7 @@ async function finalizeSwingData(nowTime) {
             rawDev: 0, unclampedRawDev: 0, dev: 0, dir: 'C', lean: leanDeg, leanDir: leanDir, deflectionDeg: 0,
             isStrike: true, pos: new THREE.Vector3(0, pivotBaseY - loadedRadius, getDynamicFaceZ()), rot: synthQuat.clone(),
             localX: 0, localY: 0, faceAngle: pkt.locTwist, planeTwist: pkt.locTwist, impactTwist: pkt.locTwist,
-            pathAngleRads: window.pristinePathAngleRads || 0, aoaDeg: currentSwingAoA,
+            downswingTwistDeg: pkt.downswingTwist ?? window.pristineDownswingTwistDeg ?? 0, pathAngleRads: 0, aoaDeg: currentSwingAoA,
             passSpeed: pkt.zVel, passForce: calculateImpactForce(pkt.zVel, AppConfig.massKg), dynRadius: pkt.dynRadius,
             stars: "", starColor: "var(--text-muted)", trailIndex: synthTrailIdx,
             pivotQuat: synthQuat, pivotPos: new THREE.Vector3(addressPivotX, pivotBaseY + synthExt, 0),
@@ -5860,12 +5865,13 @@ async function finalizeSwingData(nowTime) {
         if ((!displayPass.decelFactor) && window.lastEdgeData.decelFactor) {
             displayPass.decelFactor = window.lastEdgeData.decelFactor;
         }
-        if (window.pristinePathAngleRads !== undefined && window.pristinePathAngleRads !== null) {
-            displayPass.pathAngleRads = window.pristinePathAngleRads;
+        if (window.pristineDownswingTwistDeg !== undefined && window.pristineDownswingTwistDeg !== null) {
+            displayPass.downswingTwistDeg = window.pristineDownswingTwistDeg;
         }
+        displayPass.pathAngleRads = 0;
 
-        // Calculate total ball launch deviation angle (σ) from Face Angle, Collision Deflection, and Swing Path
-        let accData = calcAccuracyData(hwTargetX_cm, hardwareTwist, displayPass.pathAngleRads || 0, maxTwist, currentSwingDwell);
+        // Calculate total ball launch deviation angle (σ) from Face Angle and Collision Deflection
+        let accData = calcAccuracyData(hwTargetX_cm, hardwareTwist, 0, maxTwist, currentSwingDwell);
         let passRating = getStarRating(hwTargetX_cm, accData.trueLaunchDeg, true);
         
         displayPass.deflectionDeg = accData.collisionDeflection;
@@ -5894,16 +5900,9 @@ async function finalizeSwingData(nowTime) {
         }
         currentSwingAoA = displayPass.aoaDeg;
 
-        let poseEuler = new THREE.Euler().setFromQuaternion(displayPass.pivotQuat, 'YXZ');
         if (window.pristineImpactQuat) {
-            let pristineEuler = new THREE.Euler().setFromQuaternion(window.pristineImpactQuat, 'YXZ');
-            poseEuler.y = pristineEuler.y;
-            poseEuler.z = pristineEuler.z;
+            displayPass.pivotQuat.copy(window.pristineImpactQuat);
         }
-        if (displayPass.aoaDeg !== undefined && displayPass.aoaDeg !== null && !isNaN(displayPass.aoaDeg)) {
-            poseEuler.x = -THREE.MathUtils.degToRad(displayPass.aoaDeg);
-        }
-        displayPass.pivotQuat.setFromEuler(poseEuler, 'YXZ');
 
         solveStrikeAnchoredPose(displayPass);
         smoothImpactTraceJoin(displayPass.trailIndex, displayPass.pivotQuat, displayPass.extension, displayPass.pivotPos, castData);
@@ -6036,7 +6035,8 @@ async function finalizeSwingData(nowTime) {
                     speed_mps: c.passSpeed ?? null,
                     est_dist_m: c.estDist ?? null,
                     plane_twist: c.planeTwist ?? c.faceAngle ?? null,
-                    path_angle_rads: c.pathAngleRads ?? null,
+                    face_to_path_deg: c.downswingTwistDeg ?? null,
+                    path_angle_rads: null,
                     deflection_deg: c.deflectionDeg ?? null,
                     true_launch_deg: c.trueLaunchDeg ?? null,
                     true_launch_rads: c.trueLaunchRads ?? null,
@@ -6134,17 +6134,17 @@ async function finalizeSwingData(nowTime) {
         let clean = Math.abs(v) < 0.05 ? 0 : v;
         return `${clean > 0 ? '+' : ''}${clean.toFixed(1)}°`;
     };
-    let distHtml = (impactDetected && displayPass && displayPass.estDist !== undefined) ? `${displayPass.estDist.toFixed(0)}m` : `-`;
+    let estDistMetricHtml = (displayPass && displayPass.estDist !== undefined && displayPass.estDist !== null && !isNaN(displayPass.estDist))
+        ? `${Number(displayPass.estDist).toFixed(1)} m`
+        : `--`;
     let planeTwistHtml = (displayPass && displayPass.planeTwist !== undefined) ? fmtSignedDeg(displayPass.planeTwist) : `N/A`;
-    // Twist = Face-to-Path (Face Angle relative to Swing Path)
-    let approachDeg = displayPass ? ((displayPass.pathAngleRads || 0) * (180.0 / Math.PI)) : 0;
-    let swingPathHtml = (displayPass && displayPass.pathAngleRads !== undefined && displayPass.pathAngleRads !== null) ? fmtSignedDeg(approachDeg) : `N/A`;
+    let dsTwistHtml = (displayPass && (displayPass.downswingTwistDeg !== undefined && displayPass.downswingTwistDeg !== null))
+        ? fmtSignedDeg(displayPass.downswingTwistDeg)
+        : `N/A`;
     let hitMissHtml = displayPass ? formatTargetHitMissHTML(displayPass) : `N/A`;
-    let pathTwistHtml = (displayPass && displayPass.planeTwist !== undefined) ? fmtSignedDeg(displayPass.planeTwist - approachDeg) : `N/A`;
     let devSigmaHtml = (displayPass && !displayPass.isWhiff && displayPass.trueLaunchDeg !== undefined && displayPass.trueLaunchDeg !== null)
         ? fmtSignedDeg(displayPass.trueLaunchDeg)
         : (displayPass && displayPass.isWhiff ? `Mishit` : `N/A`);
-    let impactTwistHtml = (displayPass && !displayPass.isWhiff) ? `${(approachDeg > 0 ? '+' : '')}${approachDeg.toFixed(1)}°` : `--`;
     let twistDeflection = (displayPass && !displayPass.isWhiff && displayPass.deflectionDeg !== undefined && displayPass.deflectionDeg !== null)
         ? `${displayPass.isStrike ? '' : '~'}${fmtSignedDeg(displayPass.deflectionDeg)}`
         : `N/A`;
@@ -6190,9 +6190,8 @@ async function finalizeSwingData(nowTime) {
     if (!AppConfig.isSubscribed) {
         let proBadge = `<span class="text-accent">PRO</span>`;
         planeTwistHtml = proBadge;
-        swingPathHtml = proBadge;
+        dsTwistHtml = proBadge;
         devSigmaHtml = proBadge;
-        pathTwistHtml = proBadge;
         aoaHtml = proBadge;
         leanHtml = proBadge;
         twistDeflection = proBadge;
@@ -6287,12 +6286,12 @@ async function finalizeSwingData(nowTime) {
                     <summary>More</summary>
                     <div class="card-basic-stats">
                         <div class="stat-block"><span class="stat-lbl tooltip-trigger" onclick="this.classList.toggle('active-tooltip')" data-tooltip="Angle of the mallet face relative to the target line at impact (+ Left / - Right).">Face Angle</span><span class="stat-val">${planeTwistHtml}</span></div>
-                        <div class="stat-block"><span class="stat-lbl tooltip-trigger" onclick="this.classList.toggle('active-tooltip')" data-tooltip="Horizontal travel direction of the mallet head into impact relative to the target line (+ Left / - Right).">Swing Path</span><span class="stat-val">${swingPathHtml}</span></div>
-                        <div class="stat-block"><span class="stat-lbl tooltip-trigger" onclick="this.classList.toggle('active-tooltip')" data-tooltip="Angle of the mallet face relative to the swing path (+ Left / - Right).">Twist</span><span class="stat-val">${pathTwistHtml}</span></div>
+                        <div class="stat-block"><span class="stat-lbl tooltip-trigger" onclick="this.classList.toggle('active-tooltip')" data-tooltip="Shaft twist from top of backswing into impact (+ Left / - Right).">Downswing Twist</span><span class="stat-val">${dsTwistHtml}</span></div>
+                        <div class="stat-block"><span class="stat-lbl tooltip-trigger" onclick="this.classList.toggle('active-tooltip')" data-tooltip="Estimated ball roll distance on the selected lawn speed (m).">Est Dist</span><span class="stat-val text-accent">${estDistMetricHtml}</span></div>
                         <div class="stat-block"><span class="stat-lbl tooltip-trigger" onclick="this.classList.toggle('active-tooltip')" data-tooltip="Vertical angle of attack of the mallet head into the ball (+ Up / - Down).">Strike Angle</span><span class="stat-val text-accent">${aoaHtml}</span></div>
                         <div class="stat-block"><span class="stat-lbl tooltip-trigger" onclick="this.classList.toggle('active-tooltip')" data-tooltip="Sideways tilt (roll) of the mallet head at impact (Left / Right).">Lean Angle</span><span class="stat-val text-warning">${leanHtml}</span></div>
                         <div class="stat-block"><span class="stat-lbl tooltip-trigger" onclick="this.classList.toggle('active-tooltip')" data-tooltip="Degrees the mallet face twisted left (+) or right (-) during ball contact.">Deflection</span><span class="stat-val text-warning">${twistDeflection}</span></div>
-                        <div class="stat-block"><span class="stat-lbl tooltip-trigger" onclick="this.classList.toggle('active-tooltip')" data-tooltip="Total horizontal ball launch angle (σ) off the target line, combining face angle, swing path, and collision deflection.">Deviation (σ)</span><span class="stat-val">${devSigmaHtml}</span></div>
+                        <div class="stat-block"><span class="stat-lbl tooltip-trigger" onclick="this.classList.toggle('active-tooltip')" data-tooltip="Total horizontal ball launch angle (σ) off the target line, combining face angle and collision deflection.">Deviation (σ)</span><span class="stat-val">${devSigmaHtml}</span></div>
                         <div class="stat-block"><span class="stat-lbl tooltip-trigger" onclick="this.classList.toggle('active-tooltip')" data-tooltip="Change in mallet head speed entering impact (+ accelerating through the ball / - decelerating).">Accel</span><span class="stat-val">${accelHtml}</span></div>
                         <div class="stat-block"><span class="stat-lbl tooltip-trigger" onclick="this.classList.toggle('active-tooltip')" data-tooltip="Overall cadence of the full swing cycle in beats per minute (BPM).">Tempo</span><span class="stat-val">${tempoHtml}</span></div>
                         <div class="stat-block"><span class="stat-lbl tooltip-trigger" onclick="this.classList.toggle('active-tooltip')" data-tooltip="Distance the mallet travels along the swing arc during the backswing (cm).">Backswing Arc</span><span class="stat-val">${backArcMetricHtml}</span></div>
@@ -6834,9 +6833,11 @@ window.inspectReconstructedStrike = function(s, meta = {}) {
             : (offDir === 'L' ? -(offMm / 10.0) : (offMm / 10.0));
     }
 
+    const rawFallbackDefl = 0.5 * Math.abs(s.peak_twist || 0) * (dwellMs / 1000.0);
+    const signedFallbackDefl = (s.peak_twist || 0) > 0 ? -rawFallbackDefl : ((s.peak_twist || 0) < 0 ? rawFallbackDefl : 0);
     const deflDeg = (s.deflection_deg !== null && s.deflection_deg !== undefined)
         ? Number(s.deflection_deg)
-        : Math.abs(s.peak_twist || 0) * (dwellMs / 1000.0);
+        : signedFallbackDefl;
 
     const hasMatchTareSchema = (s.tare_locked !== null && s.tare_locked !== undefined) || (s.downswing_twist_deg !== null && s.downswing_twist_deg !== undefined);
     const tareLocked   = isTrainingRow ? true : (hasMatchTareSchema ? Boolean(s.tare_locked) : false);
@@ -6851,8 +6852,8 @@ window.inspectReconstructedStrike = function(s, meta = {}) {
     const launchDeg = isTrainingRow
         ? (s.true_launch_deg != null ? Number(s.true_launch_deg) : faceAngleDeg)
         : (tareLocked
-            ? (s.launch_dev_deg != null ? Number(s.launch_dev_deg) : ((0.80 * faceAngleDeg) + (0.40 * deflDeg)))
-            : (0.40 * deflDeg));
+            ? (s.launch_dev_deg != null ? Number(s.launch_dev_deg) : (faceAngleDeg + (0.25 * deflDeg)))
+            : (0.25 * deflDeg));
     const launchRads = THREE.MathUtils.degToRad(launchDeg);
 
     // 1. Reconstruct exact impact quaternion (Training uses Three.js pivot_quat; Match uses raw q0..q3)
@@ -6870,11 +6871,6 @@ window.inspectReconstructedStrike = function(s, meta = {}) {
                         (q0 * q0 + q1 * q1 + q2 * q2 + q3 * q3) > 0.01;
         if (hasQuat) {
             pivotQuat = mapFirmwareQuatToThree(q0, q1, q2, q3);
-            if (aoaVal !== null && !isNaN(aoaVal)) {
-                const impEuler = new THREE.Euler().setFromQuaternion(pivotQuat, 'YXZ');
-                impEuler.x = -THREE.MathUtils.degToRad(aoaVal);
-                pivotQuat.setFromEuler(impEuler, 'YXZ');
-            }
         } else {
             const pitch = THREE.MathUtils.degToRad(-(aoaVal || 0));
             const yaw   = THREE.MathUtils.degToRad(faceAngleDeg);
@@ -7289,7 +7285,15 @@ window.openSessionReportCard = async function(sessionId, opts = {}) {
     document.getElementById('rc-kpi-target').innerText = `${stats.hitCount}/${stats.totalSwings} @ ${stats.targetDistRange.label}`;
 
     document.getElementById('rc-kpi-sweet').innerText = stats.sweetSpotPct !== null ? `${stats.sweetSpotPct}%` : '--';
-    document.getElementById('rc-kpi-grip').innerText = stats.gripDeflPerMm !== null ? `Grip ${stats.gripDeflPerMm.toFixed(2)}°/mm` : 'Grip --';
+    const avgOffMm = (stats.avgOffCenterMm !== undefined && stats.avgOffCenterMm !== null)
+        ? stats.avgOffCenterMm
+        : (() => {
+            const vals = (stats.countedPasses || [])
+                .filter(c => c.is_strike && c.off_center_mm != null && !isNaN(c.off_center_mm))
+                .map(c => Math.abs(Number(c.off_center_mm)));
+            return vals.length ? (vals.reduce((a, b) => a + b, 0) / vals.length) : null;
+        })();
+    document.getElementById('rc-kpi-grip').innerText = avgOffMm !== null ? `Avg ${avgOffMm.toFixed(1)}mm off` : 'Avg --';
 
     document.getElementById('rc-kpi-mrd').innerText = stats.mrd80 !== null ? (stats.mrd80 >= 35 ? '35m+' : `${stats.mrd80.toFixed(1)}m`) : '--';
     if (stats.launchBiasDeg !== null) {
@@ -7308,8 +7312,7 @@ window.openSessionReportCard = async function(sessionId, opts = {}) {
         document.getElementById('rc-attr-top').innerText = `${a.topDriver.name} (${a.topDriver.pct}%)`;
         document.getElementById('rc-bar-face').style.width = `${a.facePct}%`;
         document.getElementById('rc-bar-defl').style.width = `${a.deflectionPct}%`;
-        document.getElementById('rc-bar-path').style.width = `${a.pathPct}%`;
-        document.getElementById('rc-attr-legend').innerHTML = `<span>Face ${a.facePct}%</span><span>Defl ${a.deflectionPct}%</span><span>Path ${a.pathPct}%</span>`;
+        document.getElementById('rc-attr-legend').innerHTML = `<span>Face ${a.facePct}%</span><span>Deflection ${a.deflectionPct}%</span>`;
         const dirTxt = Math.abs(a.topDriver.signed) < 0.08 ? 'balanced L/R' : (a.topDriver.signed > 0 ? 'pulling Left' : 'pushing Right');
         document.getElementById('rc-attr-callout').innerHTML = `Primary miss driver: <strong>${a.topDriver.name}</strong> (±${a.topDriver.avg.toFixed(2)}° launch impact, ${dirTxt}).`;
     } else if (!AppConfig.isSubscribed) {
@@ -7317,7 +7320,6 @@ window.openSessionReportCard = async function(sessionId, opts = {}) {
         document.getElementById('rc-attr-top').innerText = 'PRO';
         document.getElementById('rc-bar-face').style.width = '0%';
         document.getElementById('rc-bar-defl').style.width = '0%';
-        document.getElementById('rc-bar-path').style.width = '0%';
         document.getElementById('rc-attr-callout').innerText = 'Upgrade to PRO to unlock Miss Driver & Flinch breakdowns.';
     } else {
         attrSection.classList.add('hidden');

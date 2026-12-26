@@ -40,15 +40,13 @@ export function calcAccuracyData(strikeX, locTwist, pathAngleRads, maxTwistDegPe
     let estAccRange = 0.0; let trueAccRange = 0.0; let trueLaunchDeg = locTwist; let estLaunchThetaRads = 0; let trueLaunchThetaRads = 0; let collisionDeflection = 0;
     if (!isWhiff) {
         let faceAngleRads = locTwist * (Math.PI / 180.0);
-        let safePathRads = pathAngleRads || 0;
-        estLaunchThetaRads = (0.80 * faceAngleRads) + (0.20 * safePathRads);
+        estLaunchThetaRads = faceAngleRads;
         if (Math.abs(estLaunchThetaRads) < 0.0001) estAccRange = 35.0; else estAccRange = Math.min(35.0, 0.092 / Math.abs(Math.sin(estLaunchThetaRads)));
 
         collisionDeflection = calculateCollisionDeflection(maxTwistDegPerSec, dwellMs, strikeX);
 
-        let dynamicFaceAngleRads = (locTwist + (collisionDeflection * 0.5)) * (Math.PI / 180.0);
-        trueLaunchThetaRads = (0.80 * dynamicFaceAngleRads) + (0.20 * safePathRads);
-        trueLaunchDeg = trueLaunchThetaRads * (180.0 / Math.PI);
+        trueLaunchDeg = locTwist + (0.25 * collisionDeflection);
+        trueLaunchThetaRads = trueLaunchDeg * (Math.PI / 180.0);
         if (Math.abs(trueLaunchThetaRads) < 0.0001) trueAccRange = 35.0; else trueAccRange = Math.min(35.0, 0.092 / Math.abs(Math.sin(trueLaunchThetaRads)));
     }
     return { isWhiff, estAccRange, trueAccRange, trueLaunchDeg, estLaunchRads: estLaunchThetaRads, trueLaunchRads: trueLaunchThetaRads, collisionDeflection };
@@ -74,7 +72,8 @@ export function calculateMomentum(speedMps) {
 }
 
 export function calculateEstimatedDistance(velocityMps, massKg, lawnSpeedPlummers) {
-    let lawnMult = 0.50 + (lawnSpeedPlummers - 10) * 0.075;
+    let safePlummers = Math.max(1.0, lawnSpeedPlummers || 10.0);
+    let lawnMult = 0.50 * Math.pow(safePlummers / 10.0, 2);
     let ballSpeedMPS = velocityMps * (massKg * 1.8) / (massKg + 0.454);
     return (ballSpeedMPS * ballSpeedMPS) * lawnMult;
 }
@@ -98,7 +97,8 @@ export function calculateBackswingLiftCm(backArcCm, configuredRadiusCm = 127, ef
 export function calculateCollisionDeflection(maxTwistDegPerSec, dwellMs, strikeX) {
     if (!dwellMs || dwellMs <= 0) return 0;
     // strikeX > 0 means mallet is Left of ball (ball struck Right half of face) -> twists face Player Right (-)
-    let twistDeflectionVal = Math.abs(maxTwistDegPerSec) * (dwellMs / 1000.0);
+    // Symmetric Hertzian pulse ramps twist rate 0 -> peak over dwellMs, so total rotation is 0.5 * peak * t
+    let twistDeflectionVal = 0.5 * Math.abs(maxTwistDegPerSec) * (dwellMs / 1000.0);
     if (strikeX > 0) twistDeflectionVal = -twistDeflectionVal;
     return twistDeflectionVal;
 }
